@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { selectNodes, type OctreeManifest, type OctreeNode } from './octree';
+import { projectedPx, selectNodes, type OctreeManifest, type OctreeNode } from './octree';
 
 /** Full octree of given depth over a cube of half 1000, n stars per node. */
 function synth(depth: number, n = 100): OctreeManifest {
@@ -50,6 +50,11 @@ describe('selectNodes', () => {
       expect(ids.length).toBeGreaterThan(0);
       expect(new Set(ids).size).toBe(ids.length);
       expect(ids.every((i) => i in m.nodes)).toBe(true);
+      for (const id of Object.keys(m.nodes)) {
+        const px = projectedPx(m.nodes[id], cam, base.fovY, base.screenH);
+        expect(Number.isNaN(px)).toBe(false);
+        expect(px === Infinity || Number.isFinite(px)).toBe(true);
+      }
     }
   });
   it('empty manifest yields nothing', () => {
