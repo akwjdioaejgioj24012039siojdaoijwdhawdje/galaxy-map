@@ -152,3 +152,38 @@ def test_negative_ecc_null_and_no_mass_estimate_for_giant_radius():
     assert b['ecc'] is None
     assert b['radiusE'] > 14 and b['massE'] is None and 'massE' not in b['est']
     assert c['massE'] is not None and 'massE' in c['est']  # 11.2 Re is below the cutoff
+
+
+# ---- follow-up: link-rule tightening ----
+def _hyg3(*d):
+    import numpy as np
+    from pipeline.coords import equatorial_to_scene
+    n = len(d)
+    hra, hdec = np.zeros(n), np.zeros(n)
+    hra[1:] = 10.0
+    hdec[1:] = 20.0
+    return hra, hdec, equatorial_to_scene(hra, hdec, np.array(d, dtype=float))
+
+
+def test_link_hyg_far_system_not_3d_linked():
+    import numpy as np
+    from pipeline.coords import equatorial_to_scene
+    hra, hdec, hpos = _hyg3(0.0, 495.0)
+    ra, dec = np.array([10.0 + 2 / 3600.0 * 20]), np.array([20.0])  # 40" off: no sky match
+    pos = equatorial_to_scene(ra, dec, np.array([500.0]))
+    got = ex.link_hyg(ra, dec, hra, hdec, pos=pos, hyg_pos=hpos)
+    assert got.tolist() == [-1]  # 5 pc from the HYG star, system beyond 150 pc
+
+
+def test_link_hyg_one_system_per_star_closest_wins():
+    import numpy as np
+    from pipeline.coords import equatorial_to_scene
+    hra, hdec, hpos = _hyg3(0.0, 100.0)
+    ra, dec = np.array([10.0, 10.0]), np.array([20.0 + 20 / 3600.0, 20.0 + 20 / 3600.0])
+    pos = equatorial_to_scene(ra, dec, np.array([100.5, 100.2]))
+    got = ex.link_hyg(ra, dec, hra, hdec, pos=pos, hyg_pos=hpos)
+    assert got.tolist() == [-1, 1]
+    # sky match beats a closer 3D-fallback claimant
+    ra2, dec2 = np.array([10.0, 10.0]), np.array([20.0, 20.0 + 20 / 3600.0])
+    pos2 = equatorial_to_scene(ra2, dec2, np.array([100.4, 100.1]))
+    assert ex.link_hyg(ra2, dec2, hra, hdec, pos=pos2, hyg_pos=hpos).tolist() == [1, -1]

@@ -28,6 +28,8 @@ RSUN_AU = 0.00465
 MAX_MASS_EST_RADIUS_E = 14.0  # above this radius is degenerate with mass: leave massE null
 LINK_MIN_PC = 0.1
 LINK_FRAC = 0.03
+LINK_MAX_PC = 1.0
+LINK_MAX_DIST_PC = 150.0
 HAS_PLANETS_BIT = 2
 REC_BYTES = 16
 FLAGS_OFFSET = 14
@@ -170,7 +172,8 @@ def link_hyg(ra, dec, hyg_ra, hyg_dec, pos=None, hyg_pos=None):
     """HYG index for each system, -1 if none. Index 0 (Sun) is never matched.
 
     First the nearest HYG star within MATCH_ARCSEC on the sky; failing that (and when 3D positions are
-    given) the nearest HYG star in 3D within max(LINK_MIN_PC, LINK_FRAC * system distance)."""
+    given) the nearest HYG star in 3D within min(LINK_MAX_PC, max(LINK_MIN_PC, LINK_FRAC * system distance)),
+    only for systems closer than LINK_MAX_DIST_PC. Each HYG star is linked to at most one system."""
     res = np.full(len(ra), -1, dtype=np.int64)
     if len(ra) == 0 or len(hyg_ra) < 2:
         return res
@@ -183,9 +186,25 @@ def link_hyg(ra, dec, hyg_ra, hyg_dec, pos=None, hyg_pos=None):
         pos, hyg_pos = np.asarray(pos, dtype=np.float64), np.asarray(hyg_pos, dtype=np.float64)
         t3 = cKDTree(hyg_pos[1:])
         d3, j3 = t3.query(pos)
-        lim = np.maximum(LINK_MIN_PC, LINK_FRAC * np.linalg.norm(pos, axis=1))
-        fb = (res < 0) & np.isfinite(d3) & (d3 <= lim)
+        sd = np.linalg.norm(pos, axis=1)
+        lim = np.minimum(LINK_MAX_PC, np.maximum(LINK_MIN_PC, LINK_FRAC * sd))
+        fb = (res < 0) & np.isfinite(d3) & (d3 <= lim) & (sd < LINK_MAX_DIST_PC)
         res[fb] = j3[fb] + 1
+        sky = ok
+    else:
+        sd = np.zeros(len(ra))
+        sky = ok
+    # each HYG star links to at most one system: sky matches beat 3D fallback, then the closest system wins
+    best = {}
+    for i in np.flatnonzero(res >= 0):
+        key = (0 if sky[i] else 1, float(sd[i]), int(i))
+        k = int(res[i])
+        if k not in best or key < best[k][0]:
+            best[k] = (key, int(i))
+    keep = {v[1] for v in best.values()}
+    for i in np.flatnonzero(res >= 0):
+        if int(i) not in keep:
+            res[i] = -1
     return res
 
 
