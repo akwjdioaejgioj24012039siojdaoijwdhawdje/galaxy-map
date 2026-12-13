@@ -95,3 +95,60 @@ def test_link_hyg_two_arcsec():
     hra, hdec = np.array([0.0, 10.0, 50.0]), np.array([0.0, 20.0, -30.0])
     got = ex.link_hyg(np.array([10.0 + 1.0 / 3600, 50.0 + 5.0 / 3600, 0.0]), np.array([20.0, -30.0, 0.0]), hra, hdec)
     assert got.tolist() == [1, -1, -1]  # third is the Sun position: never matched
+
+
+# ---- bugfix tests (B2, B3, B8, B9) ----
+def test_link_hyg_3d_fallback_and_sun_excluded():
+    import numpy as np
+    from pipeline.coords import equatorial_to_scene
+    hra, hdec, hd = np.array([0.0, 10.0, 50.0]), np.array([0.0, 20.0, -30.0]), np.array([0.0, 1.3, 40.0])
+    hpos = equatorial_to_scene(hra, hdec, hd)
+    # system 0: 20" off on the sky (misses 2" match) but 0.03 pc from HYG 1 in 3D
+    ra = np.array([10.0, 50.0, 0.0])
+    dec = np.array([20.0 + 20 / 3600, -30.0 + 20 / 3600, 0.0])
+    dist = np.array([1.3, 40.0 + 5.0, 0.0001])  # second: 5 pc off (> 3% of 45 = 1.35) -> no link
+    pos = equatorial_to_scene(ra, dec, dist)
+    got = ex.link_hyg(ra, dec, hra, hdec, pos=pos, hyg_pos=hpos)
+    assert got.tolist() == [1, -1, -1]  # third sits at the Sun: never matched
+
+
+def test_proxima_and_eps_ind_link_and_pos_snaps(tmp_path):
+    import numpy as np
+    from pipeline.hyg import load_hyg
+    h = load_hyg(ex.HYG_SRC)
+    systems = ex.parse_oec(ex.OEC)
+    out = tmp_path / 'o'
+    out.mkdir()
+    import shutil
+    shutil.copy('public/data/hyg_stars.bin', out / 'hyg_stars.bin')
+    ex.build(out_dir=str(out))
+    data = json.load(open(out / 'systems.json'))
+    for nm in ('Alpha Centauri', 'Epsilon Indi'):  # OEC lists Proxima Cen under 'Alpha Centauri'
+        s = next(x for x in data if x['name'] == nm)
+        assert s['hyg'] is not None, nm
+        assert s['pos'] == [pytest.approx(float(c), rel=1e-3, abs=1e-3) for c in h['pos'][s['hyg']]]
+
+
+def test_malformed_system_skipped_with_warning(tmp_path):
+    import gzip
+    good = '''<system><name>G</name><rightascension>01 00 00</rightascension><declination>+10 00 00</declination>
+      <distance>10</distance><star><name>G</name><planet><name>G b</name><list>Confirmed planets</list></planet></star></system>'''
+    bad = good.replace('<name>G</name><rightascension>01 00 00', '<name>B</name><rightascension>12.5')
+    p = tmp_path / 'o.xml.gz'
+    with gzip.open(p, 'wb') as f:
+        f.write(f'<systems>{bad}{good}</systems>'.encode())
+    with pytest.warns(UserWarning):
+        out = ex.parse_oec(str(p))
+    assert [s['name'] for s in out] == ['G']
+
+
+def test_negative_ecc_null_and_no_mass_estimate_for_giant_radius():
+    s = _sys('''<system><name>E</name><rightascension>01 00 00</rightascension>
+      <declination>+10 00 00</declination><distance>10</distance>
+      <star><name>E</name><planet><name>E b</name><list>Confirmed planets</list><eccentricity>-0.08</eccentricity>
+      <radius>3.0</radius></planet>
+      <planet><name>E c</name><list>Confirmed planets</list><radius>1.0</radius></planet></star></system>''')
+    b, c = s['planets']
+    assert b['ecc'] is None
+    assert b['radiusE'] > 14 and b['massE'] is None and 'massE' not in b['est']
+    assert c['massE'] is not None and 'massE' in c['est']  # 11.2 Re is below the cutoff

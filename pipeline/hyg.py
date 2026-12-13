@@ -88,7 +88,10 @@ def _read(path: str) -> pd.DataFrame:
 def load_hyg(path: str) -> dict:
     """Stars kept in hyg_stars.bin, same row order. ra_deg/dec_deg in degrees."""
     df = _read(path)
+    ra_deg, dec_deg = df['ra'].to_numpy(np.float64) * 15.0, df['dec'].to_numpy(np.float64)
+    dist = df['dist'].to_numpy(np.float64)
     return {
+        'pos': equatorial_to_scene(ra_deg, dec_deg, dist),
         'index': np.arange(len(df), dtype=np.int64),
         'ra_deg': df['ra'].to_numpy(np.float64) * 15.0,
         'dec_deg': df['dec'].to_numpy(np.float64),

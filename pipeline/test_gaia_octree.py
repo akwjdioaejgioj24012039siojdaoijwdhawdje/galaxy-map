@@ -1,3 +1,4 @@
+import pytest
 import numpy as np
 from pipeline.gaia_octree import HygMatcher, build_octree, select_stars
 
@@ -110,3 +111,50 @@ def test_end_to_end_build(tmp_path):
                                                ('lo', '<u4'), ('hi', '<u4')])
         ids += [(int(h) << 32) | int(l) for l, h in zip(rec['lo'], rec['hi'])]
     assert sorted(ids) == sorted(sid.tolist())
+
+
+# ---- bugfix tests (B1, B4, B11) ----
+def test_crossmatch_3d_catches_high_proper_motion_duplicate():
+    from pipeline.coords import equatorial_to_scene
+    hra, hdec, hd = np.array([100.0]), np.array([-30.0]), np.array([2.0])
+    hpos = equatorial_to_scene(hra, hdec, hd)
+    m = HygMatcher(hra, hdec, np.array([11.0]), hyg_pos=hpos)
+    # Gaia epoch star moved ~20" on the sky (outside 2") but only ~0.0002 pc in 3D
+    gra, gdec = np.array([100.0, 100.0, 100.0]), np.array([-30.0 + 20 / 3600] * 3)
+    gdist = np.array([2.0, 2.0, 2.0])
+    gpos = equatorial_to_scene(gra, gdec, gdist)
+    gpos[2] = hpos[0] + [0.2, 0, 0]  # third: 0.2 pc away -> not a duplicate
+    got = m.is_match(gra, gdec, np.array([11.3, 14.0, 11.3]), pos=gpos)
+    assert list(got) == [True, False, False]  # second: magnitude differs by 3
+
+
+def test_select_stars_dedups_source_ids_within_and_across_files(tmp_path):
+    rng = np.random.default_rng(7)
+    files = []
+    for i in range(2):
+        n = 20
+        sid = np.arange(n, dtype=np.int64)
+        sid = np.concatenate([sid, sid[:5]])  # in-file duplicates
+        m = len(sid)
+        p = tmp_path / f'd{i}.npz'
+        np.savez(p, source_id=sid, ra=np.tile(np.linspace(1, 300, n), 2)[:m] * 0 + np.concatenate(
+            [np.linspace(1, 300, n), np.linspace(1, 300, n)[:5]]),
+                 dec=np.zeros(m), parallax=np.full(m, 2.0, dtype=np.float32),
+                 gmag=np.concatenate([np.linspace(5, 15, n), np.linspace(5, 15, n)[:5]]).astype(np.float32),
+                 bp_rp=np.ones(m, dtype=np.float32))
+        files.append(str(p))  # second file repeats the first entirely (cross-file dups)
+    mt = HygMatcher(np.array([200.0]), np.array([80.0]), np.array([5.0]))
+    s = select_stars(files, mt, max_stars=1000)
+    assert len(s['source_id']) == 20 and len(np.unique(s['source_id'])) == 20
+
+
+def test_non_finite_positions_rejected(tmp_path):
+    pos = np.array([[1, 2, 3], [np.nan, 0, 0]], dtype=np.float32)
+    with pytest.raises(ValueError):
+        build_octree(pos, np.array([1.0, 2.0], dtype=np.float32))
+    p = tmp_path / 'n.npz'
+    np.savez(p, source_id=np.arange(3, dtype=np.int64), ra=np.array([10.0, np.nan, 20.0]),
+             dec=np.array([0.0, 0.0, np.inf]), parallax=np.array([1.0, 1.0, 1.0], dtype=np.float32),
+             gmag=np.array([5, 6, 7], dtype=np.float32), bp_rp=np.ones(3, dtype=np.float32))
+    s = select_stars([str(p)], HygMatcher(np.array([200.0]), np.array([80.0]), np.array([5.0])), max_stars=10)
+    assert list(s['source_id']) == [0]

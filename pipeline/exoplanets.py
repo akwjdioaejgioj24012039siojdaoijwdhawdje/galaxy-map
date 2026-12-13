@@ -4,6 +4,7 @@ import json
 import math
 import os
 import sys
+import warnings
 import xml.etree.ElementTree as ET
 
 if __name__ == '__main__' and __package__ in (None, ''):  # allow `python3 pipeline/exoplanets.py`
@@ -24,6 +25,9 @@ SOLAR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'solar_system.j
 MJ_TO_ME = 317.83
 RJ_TO_RE = 11.209
 RSUN_AU = 0.00465
+MAX_MASS_EST_RADIUS_E = 14.0  # above this radius is degenerate with mass: leave massE null
+LINK_MIN_PC = 0.1
+LINK_FRAC = 0.03
 HAS_PLANETS_BIT = 2
 REC_BYTES = 16
 FLAGS_OFFSET = 14
@@ -97,10 +101,12 @@ def _make_planet(pl, star):
     massE = mass_j * MJ_TO_ME if mass_j is not None else None
     radiusE = rad_j * RJ_TO_RE if rad_j is not None else None
     a, per, ecc, teq = _num(pl, 'semimajoraxis'), _num(pl, 'period'), _num(pl, 'eccentricity'), _num(pl, 'temperature')
+    if ecc is not None and ecc < 0:
+        ecc = None
     est = []
     if radiusE is None and massE is not None and massE > 0:
         radiusE, _ = radius_from_mass(massE), est.append('radiusE')
-    elif massE is None and radiusE is not None and radiusE > 0:
+    elif massE is None and radiusE is not None and 0 < radiusE <= MAX_MASS_EST_RADIUS_E:
         massE, _ = mass_from_radius(radiusE), est.append('massE')
     sm = star['mass']
     if a is None and per is not None and per > 0 and sm is not None and sm > 0:
@@ -148,15 +154,23 @@ def parse_oec(path=OEC):
     with gzip.open(path, 'rb') as f:
         for _, el in ET.iterparse(f, events=('end',)):
             if el.tag == 'system':
-                s = parse_system(el)
+                try:
+                    s = parse_system(el)
+                except Exception as e:  # malformed RA/Dec or other bad system: skip it, keep building
+                    name = _text(el, 'name') or '?'
+                    warnings.warn(f'skipping malformed OEC system {name!r}: {e}')
+                    s = None
                 if s:
                     out.append(s)
                 el.clear()
     return out
 
 
-def link_hyg(ra, dec, hyg_ra, hyg_dec):
-    """Nearest HYG index within MATCH_ARCSEC for each (ra, dec), -1 if none. Index 0 (Sun) is never matched."""
+def link_hyg(ra, dec, hyg_ra, hyg_dec, pos=None, hyg_pos=None):
+    """HYG index for each system, -1 if none. Index 0 (Sun) is never matched.
+
+    First the nearest HYG star within MATCH_ARCSEC on the sky; failing that (and when 3D positions are
+    given) the nearest HYG star in 3D within max(LINK_MIN_PC, LINK_FRAC * system distance)."""
     res = np.full(len(ra), -1, dtype=np.int64)
     if len(ra) == 0 or len(hyg_ra) < 2:
         return res
@@ -165,6 +179,13 @@ def link_hyg(ra, dec, hyg_ra, hyg_dec):
     d, j = tree.query(_unit(np.asarray(ra), np.asarray(dec)), distance_upper_bound=chord)
     ok = np.isfinite(d)
     res[ok] = j[ok] + 1
+    if pos is not None and hyg_pos is not None:
+        pos, hyg_pos = np.asarray(pos, dtype=np.float64), np.asarray(hyg_pos, dtype=np.float64)
+        t3 = cKDTree(hyg_pos[1:])
+        d3, j3 = t3.query(pos)
+        lim = np.maximum(LINK_MIN_PC, LINK_FRAC * np.linalg.norm(pos, axis=1))
+        fb = (res < 0) & np.isfinite(d3) & (d3 <= lim)
+        res[fb] = j3[fb] + 1
     return res
 
 
@@ -175,7 +196,11 @@ def build(oec=OEC, hyg_csv=HYG_SRC, out_dir=OUT_DIR, solar=SOLAR) -> dict:
     dec = np.array([s['dec'] for s in systems])
     dist = np.array([s['dist'] for s in systems])
     pos = equatorial_to_scene(ra, dec, dist) if len(systems) else np.zeros((0, 3))
-    links = link_hyg(ra, dec, h['ra_deg'], h['dec_deg'])
+    links = link_hyg(ra, dec, h['ra_deg'], h['dec_deg'], pos=pos, hyg_pos=h['pos'])
+    pos = pos.copy()
+    for i, k in enumerate(links):
+        if k >= 0:
+            pos[i] = h['pos'][k]  # linked: system sits exactly on its HYG star
 
     with open(solar) as f:
         sol = json.load(f)
