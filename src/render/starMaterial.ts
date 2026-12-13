@@ -20,6 +20,9 @@ export interface StarPointsOptions {
   /** Alpha floor for stars fainter than magLimit, so distant populations read as a haze. */
   minAlpha?: number;
   pixelRatio?: number;
+  /** Subtract this (float64) origin from positions and place the Points there, so the GPU only
+   *  sees small local coordinates. Needed for far-away data (Gaia reaches ~19 kpc). */
+  origin?: [number, number, number];
 }
 
 /** Absolute magnitude assumed when the catalog has none (roughly Sun-like). */
@@ -78,7 +81,17 @@ export function createStarPoints(data: StarData, opts: StarPointsOptions = {}): 
     absMag[i] = absMagFromQ(data.absMagQ[i]) ?? FALLBACK_ABS_MAG;
   }
   const geom = new BufferGeometry();
-  geom.setAttribute('position', new BufferAttribute(data.pos, 3));
+  let pos = data.pos;
+  if (opts.origin) {
+    const [ox, oy, oz] = opts.origin;
+    pos = new Float32Array(data.pos.length);
+    for (let i = 0; i < data.pos.length; i += 3) {
+      pos[i] = data.pos[i] - ox;
+      pos[i + 1] = data.pos[i + 1] - oy;
+      pos[i + 2] = data.pos[i + 2] - oz;
+    }
+  }
+  geom.setAttribute('position', new BufferAttribute(pos, 3));
   geom.setAttribute('color', new BufferAttribute(color, 3));
   geom.setAttribute('absMag', new BufferAttribute(absMag, 1));
   geom.computeBoundingSphere();
@@ -97,5 +110,6 @@ export function createStarPoints(data: StarData, opts: StarPointsOptions = {}): 
   });
   const points = new Points(geom, material);
   points.frustumCulled = false;
+  if (opts.origin) points.position.set(...opts.origin);
   return points;
 }

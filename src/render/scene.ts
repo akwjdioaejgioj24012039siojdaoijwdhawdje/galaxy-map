@@ -3,6 +3,7 @@ import { Controls } from './controls';
 import { createStarPoints, FALLBACK_ABS_MAG } from './starMaterial';
 import { LabelLayer, type LabelCandidate } from './labels';
 import { HYG_FLAG_PROPER_NAME, loadHygNames, loadHygStars } from '../data/hyg';
+import { OctreeLayer } from './octreeLayer';
 import { absMagFromQ, type DecodedStars } from '../data/decode';
 
 export interface AppElements {
@@ -20,6 +21,8 @@ export class App {
   readonly labels: LabelLayer;
   hyg: DecodedStars | null = null;
   hygPoints: Points | null = null;
+  readonly gaia = new OctreeLayer(1);
+  private hygStatus = '';
   /** Resolves once the HYG stars are on screen. */
   readonly ready: Promise<void>;
 
@@ -37,7 +40,10 @@ export class App {
     window.addEventListener('resize', this.resize);
     this.resize();
     this.renderer.setAnimationLoop(this.frame);
+    this.scene.add(this.gaia.group);
+    this.gaia.onChange = () => this.updateStatus();
     this.ready = this.loadStars();
+    this.gaia.init().catch((err) => console.error('octree manifest failed to load', err));
   }
 
   private async loadStars(): Promise<void> {
@@ -48,7 +54,8 @@ export class App {
       this.hyg = hyg;
       this.hygPoints = createStarPoints(hyg, { pixelRatio: this.renderer.getPixelRatio() });
       this.scene.add(this.hygPoints);
-      this.el.status.textContent = `${hyg.bpRpQ.length.toLocaleString('en-US')} real stars (HYG)`;
+      this.hygStatus = `${hyg.bpRpQ.length.toLocaleString('en-US')} real stars (HYG)`;
+      this.updateStatus();
     } catch (err) {
       this.el.status.textContent = 'Could not load star data.';
       throw err;
@@ -77,6 +84,12 @@ export class App {
       .catch((err) => console.error('star names failed to load', err));
   }
 
+  private updateStatus(): void {
+    if (!this.hygStatus) return;
+    const g = this.gaia.loadedStarCount;
+    this.el.status.textContent = g > 0 ? `${this.hygStatus} · ${g.toLocaleString('en-US')} Gaia stars loaded` : this.hygStatus;
+  }
+
   /** Scene position of HYG star `index`. */
   starPosition(index: number, out = new Vector3()): Vector3 {
     const p = this.hyg!.pos;
@@ -88,6 +101,7 @@ export class App {
     const dt = (now - this.last) / 1000;
     this.last = now;
     this.controls.update(dt);
+    this.gaia.update(this.camera, this.height);
     this.renderer.render(this.scene, this.camera);
     this.labels.update(this.camera, this.width, this.height);
   };
@@ -100,6 +114,7 @@ export class App {
     this.renderer.setSize(this.width, this.height, false);
     this.camera.aspect = this.width / this.height;
     this.camera.updateProjectionMatrix();
+    this.gaia.setPixelRatio(pr);
     if (this.hygPoints) (this.hygPoints.material as ShaderMaterial).uniforms.uPixelRatio.value = pr;
   };
 }
