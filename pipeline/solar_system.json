@@ -1,0 +1,12 @@
+{"name":"Solar System","alt":["Sol","Sun"],"star":{"spect":"G2V","teff":5772,"mass":1,"radius":1},
+"planets":[
+{"name":"Mercury","massE":0.0553,"radiusE":0.3829,"aAU":0.3871,"periodD":87.97,"ecc":0.2056,"teqK":440},
+{"name":"Venus","massE":0.815,"radiusE":0.9499,"aAU":0.7233,"periodD":224.7,"ecc":0.0068,"teqK":230},
+{"name":"Earth","massE":1,"radiusE":1,"aAU":1,"periodD":365.25,"ecc":0.0167,"teqK":255},
+{"name":"Mars","massE":0.1075,"radiusE":0.5320,"aAU":1.5237,"periodD":687.0,"ecc":0.0934,"teqK":210},
+{"name":"Jupiter","massE":317.83,"radiusE":10.973,"aAU":5.2034,"periodD":4332.6,"ecc":0.0484,"teqK":110},
+{"name":"Saturn","massE":95.16,"radiusE":9.140,"aAU":9.5371,"periodD":10759,"ecc":0.0542,"teqK":81},
+{"name":"Uranus","massE":14.54,"radiusE":3.981,"aAU":19.191,"periodD":30688,"ecc":0.0472,"teqK":58},
+{"name":"Neptune","massE":17.15,"radiusE":3.865,"aAU":30.069,"periodD":60182,"ecc":0.0086,"teqK":46},
+{"name":"Pluto","massE":0.00218,"radiusE":0.1868,"aAU":39.482,"periodD":90560,"ecc":0.2488,"teqK":44}
+]}
