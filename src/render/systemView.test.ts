@@ -42,6 +42,15 @@ describe('orbit geometry', () => {
     expect(orbitDisplayRadius(1)).toBeCloseTo(2 + 6 * Math.log10(11), 10);
     expect(orbitDisplayRadius(30)).toBeGreaterThan(orbitDisplayRadius(5));
   });
+  it('stays finite and on the ellipse for huge mean anomalies', () => {
+    const A = 10, e = 0.9;
+    for (const M of [1e5, -1e5, 123456.789]) {
+      const [x, z] = orbitPoint(A, e, M);
+      expect(Number.isFinite(x) && Number.isFinite(z)).toBe(true);
+      const b = A * Math.sqrt(1 - e * e);
+      expect(((x + A * e) / A) ** 2 + (z / b) ** 2).toBeCloseTo(1, 6);
+    }
+  });
   it('puts the star at a focus of the ellipse', () => {
     const [x0, z0] = orbitPoint(10, 0, 1.2);
     expect(Math.hypot(x0, z0)).toBeCloseTo(10, 6);

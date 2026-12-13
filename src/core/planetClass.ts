@@ -27,6 +27,16 @@ export const PLANET_CLASS_LABELS: Record<PlanetClass, string> = {
   'unknown-rocky': 'Rocky planet (little known)',
 };
 
+const SOLAR_TYPES: Record<string, string> = {
+  Mercury: 'Terrestrial planet', Venus: 'Terrestrial planet', Earth: 'Terrestrial planet', Mars: 'Terrestrial planet',
+  Jupiter: 'Gas giant', Saturn: 'Gas giant', Uranus: 'Ice giant', Neptune: 'Ice giant', Pluto: 'Dwarf planet',
+};
+
+/** Fixed factual type of a Solar System body (no "est."); null for anything else. */
+export function solarTypeLabel(name: string): string | null {
+  return Object.hasOwn(SOLAR_TYPES, name) ? SOLAR_TYPES[name] : null;
+}
+
 export interface PlanetFacts {
   radiusE: number | null;
   massE: number | null;

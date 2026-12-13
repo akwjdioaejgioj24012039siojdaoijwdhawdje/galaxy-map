@@ -147,7 +147,8 @@ export class Controls {
     this.pitch = Math.max(-lim, Math.min(lim, this.pitch));
   }
 
-  private cancelFlight(): void {
+  /** Stop any flyTo in progress (its promise resolves) and keep the camera where it is. */
+  cancelFlight(): void {
     if (this.flight) {
       this.flight.resolve();
       this.flight = null;

@@ -1,13 +1,34 @@
 import { describe, expect, it } from 'vitest';
 import { describePlanet, GENERATED_NOTE, SOLAR_NOTE } from './planetView';
 import { planetLook } from './planetMaterial';
-import { PLANET_CLASS_LABELS, type PlanetClass } from '../core/planetClass';
+import { PLANET_CLASS_LABELS, solarTypeLabel, type PlanetClass } from '../core/planetClass';
 import type { SysPlanet } from './systemView';
 
 const base: SysPlanet = {
   name: '51 Peg b', massE: 146.2, radiusE: 14.25, aAU: 0.052, periodD: 4.231, ecc: 0, teqK: 1260, method: 'RV', year: 1995,
   est: ['radiusE'], cls: 'hot-jupiter', seed: 1, drawA: 0.052, drawP: 4.231, orbitKnown: true, phase: 0,
 };
+
+describe('Solar System planet types', () => {
+  const sol = { title: 'Solar System', generated: false, solar: true };
+  const expected: Record<string, string> = {
+    Mercury: 'Terrestrial planet', Venus: 'Terrestrial planet', Earth: 'Terrestrial planet', Mars: 'Terrestrial planet',
+    Jupiter: 'Gas giant', Saturn: 'Gas giant', Uranus: 'Ice giant', Neptune: 'Ice giant', Pluto: 'Dwarf planet',
+  };
+  for (const [name, type] of Object.entries(expected)) {
+    it(`${name} is a plain "${type}" with the generated look named separately`, () => {
+      const info = describePlanet({ ...base, name, cls: 'ice' }, sol);
+      expect(info.rows.find((r) => r.label === 'Type')).toMatchObject({ value: type, gen: false });
+      expect(info.rows.find((r) => r.label === 'Look (generated)')).toMatchObject({ value: 'Ice world', gen: true });
+      expect(info.rows.some((r) => /est\./.test(r.label) && r.label.startsWith('Type'))).toBe(false);
+      expect(solarTypeLabel(name)).toBe(type);
+    });
+  }
+  it('does not treat inherited keys or other systems as Solar System types', () => {
+    expect(solarTypeLabel('constructor')).toBeNull();
+    expect(describePlanet({ ...base, name: 'Mars' }, { title: 'X', generated: false, solar: false }).rows[0].label).toBe('Type est.');
+  });
+});
 
 describe('describePlanet', () => {
   it('marks estimated values with est. and class gen, measured ones plain', () => {

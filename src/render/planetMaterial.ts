@@ -344,6 +344,7 @@ function nudgeSolar(L: PlanetLook, name: string): void {
 
 /** 3D simplex noise (Ashima Arts / Stefan Gustavson, MIT), fBm, ridged noise and a cell hash. */
 export const NOISE_GLSL = /* glsl */ `
+float sq(float x) { return x * x; }
 vec3 n_mod289(vec3 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
 vec4 n_mod289(vec4 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
 vec4 n_permute(vec4 x) { return n_mod289(((x * 34.0) + 1.0) * x); }
@@ -431,7 +432,7 @@ float craterField(vec3 p) {
     if (d < 1.6) {
       float bowl = d < 1.0 ? (d * d - 1.0) : 0.0;
       h = min(h, bowl);
-      rimAcc = max(rimAcc, 0.35 * exp(-pow((d - 1.0) / 0.22, 2.0)));
+      rimAcc = max(rimAcc, 0.35 * exp(-sq((d - 1.0) / 0.22)));
     }
   }
   return h + rimAcc;
@@ -578,7 +579,7 @@ void main() {
     }
     if (uEmissiveMode == 1) {
       float r = ridged(o * 3.2 + 1.2 * q + uSeedOff.yxz, 4);
-      float crack = smoothstep(0.58, 0.72, r) * (0.6 + 0.4 * smoothstep(0.6, 0.0, e));
+      float crack = smoothstep(0.58, 0.72, r) * (0.6 + 0.4 * (1.0 - smoothstep(0.0, 0.6, e)));
       float pulse = 0.85 + 0.15 * sin(uTime * 0.8 + 20.0 * detail);
       emis += uEmissive * crack * 1.6 * pulse;
       col *= 1.0 - 0.6 * crack;
@@ -649,7 +650,7 @@ void main() {
   float ndl0 = dot(N0, L);
   // soft terminator, scattered light reddens it on planets with air
   float diff = clamp((ndl + 0.04) / 1.04, 0.0, 1.0) * smoothstep(-0.12, 0.08, ndl0);
-  float term = exp(-pow(ndl0 / 0.18, 2.0)) * min(uAtmStrength, 1.0);
+  float term = exp(-sq(ndl0 / 0.18)) * min(uAtmStrength, 1.0);
   vec3 light = uLightColor * diff * mix(vec3(1.0), vec3(1.0, 0.55, 0.35), term * 0.6);
   vec3 lit = col * (light + 0.012);
   // water glint
@@ -701,7 +702,7 @@ void main() {
   float diff = clamp((ndl + 0.1) / 1.1, 0.0, 1.0);
   float shade = 0.8 + 0.2 * c;
   vec3 col = uCloudColor * uLightColor * diff * shade;
-  col *= mix(vec3(1.0), vec3(1.0, 0.6, 0.4), exp(-pow(ndl / 0.15, 2.0)) * 0.6);
+  col *= mix(vec3(1.0), vec3(1.0, 0.6, 0.4), exp(-sq(ndl / 0.15)) * 0.6);
   float edge = smoothstep(0.0, 0.25, dot(N, V));
   gl_FragColor = vec4(col, a * edge * 0.95);
   #include <logdepthbuf_fragment>
@@ -722,7 +723,7 @@ void main() {
   vec3 N = normalize(vNormalW);
   vec3 V = normalize(cameraPosition - vPosW);
   float k = smoothstep(0.0, uK, -dot(V, N));
-  float glow = pow(k, 2.2);
+  float glow = pow(max(k, 0.0), 2.2);
   float day = smoothstep(-0.35, 0.45, dot(N, normalize(uLightDir)));
   vec3 col = uAtm * uLightColor * glow * day * uAtmStrength;
   gl_FragColor = vec4(col, 1.0);
@@ -757,8 +758,8 @@ ${NOISE_GLSL}
 void main() {
   float u = (vR - uInner) / (uOuter - uInner);
   float n = snoise(vec3(u * 38.0, uSeedOff.x, 0.0)) * 0.5 + snoise(vec3(u * 140.0, uSeedOff.y, 1.0)) * 0.3;
-  float dens = smoothstep(0.0, 0.06, u) * smoothstep(1.0, 0.9, u) * (0.55 + 0.45 * n);
-  dens *= 1.0 - 0.85 * exp(-pow((u - 0.63) / 0.025, 2.0)); // a Cassini-like gap
+  float dens = smoothstep(0.0, 0.06, u) * (1.0 - smoothstep(0.9, 1.0, u)) * (0.55 + 0.45 * n);
+  dens *= 1.0 - 0.85 * exp(-sq((u - 0.63) / 0.025)); // a Cassini-like gap
   dens = clamp(dens, 0.0, 1.0);
   vec3 L = normalize(uLightDir);
   // planet shadow: does the ray toward the star hit the planet?

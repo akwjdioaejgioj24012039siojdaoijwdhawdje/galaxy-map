@@ -11,7 +11,7 @@ import {
   Vector3,
   type WebGLRenderer,
 } from 'three';
-import { classifyPlanet, PLANET_CLASS_LABELS, planetSeed, radiusFromMass, type PlanetClass } from '../core/planetClass';
+import { classifyPlanet, PLANET_CLASS_LABELS, planetSeed, radiusFromMass, solarTypeLabel, type PlanetClass } from '../core/planetClass';
 import { estimateTeff, spectralClassFromTeff } from '../core/starPhysics';
 import { bpRpFromQ } from '../data/decode';
 import type { SystemPlanet, SystemRecord } from '../data/systems';
@@ -160,6 +160,8 @@ export function systemModelFor(ref: StarRef, ctx: StarContext): SystemModel {
  *  at mean anomaly `M` (Kepler's equation, Newton iterations). Returns local (x, z). */
 export function orbitPoint(A: number, e: number, M: number): [number, number] {
   const ecc = Number.isFinite(e) ? Math.min(Math.max(e, 0), 0.97) : 0;
+  const TAU = Math.PI * 2;
+  M = Number.isFinite(M) ? M - TAU * Math.floor(M / TAU) : 0; // reduce first: Newton converges poorly for huge M
   let E = ecc < 0.8 ? M : Math.PI;
   for (let i = 0; i < 8; i++) E -= (E - ecc * Math.sin(E) - M) / (1 - ecc * Math.cos(E));
   return [A * (Math.cos(E) - ecc), A * Math.sqrt(1 - ecc * ecc) * Math.sin(E)];
@@ -308,6 +310,7 @@ export class SystemView {
       } else {
         this.isOpen = true;
         const g = this.host.galaxyControls;
+        g.cancelFlight(); // a galaxy flyTo in progress would otherwise keep moving the camera we are about to save
         this.galaxySaved = { focus: g.focus.clone(), distance: g.distance, yaw: g.yaw, pitch: g.pitch };
         await this.fade(1);
       }
@@ -323,9 +326,24 @@ export class SystemView {
       if (pi >= 0) this.enterPlanet(pi);
       else this.setMode('system');
       await this.fade(0);
+    } catch (err) {
+      await this.recover();
+      throw err;
     } finally {
       this.busy = false;
     }
+  }
+
+  /** After a failure behind the black fade: bring the overlay back down and return to the galaxy
+   *  (best effort; never throws, so the original error is the one reported). */
+  private async recover(): Promise<void> {
+    this.busy = false;
+    try {
+      await this.close();
+    } catch (e) {
+      console.error('could not close the local view cleanly', e);
+    }
+    this.fadeEl.style.opacity = '0';
   }
 
   /** Planet view → system view; system view → galaxy. */
@@ -380,6 +398,9 @@ export class SystemView {
       this.speed = speed;
       this.enterPlanet(i);
       await this.fade(0);
+    } catch (err) {
+      await this.recover();
+      throw err;
     } finally {
       this.busy = false;
     }
@@ -552,8 +573,11 @@ export class SystemView {
     const src = el('div', model.generated ? 'source gen' : 'source', model.source);
     const spect = st.spect || (st.teff !== null ? `${spectralClassFromTeff(st.teff)} est.` : 'unknown');
     const teff = st.teff !== null ? `${Math.round(st.teff)} K${st.teffEst ? (model.generated ? ' (generated)' : ' est.') : ''}` : 'temperature unknown';
-    const est = model.generated || (st.teffEst && !st.spect);
-    starBits.push(el('div', est ? 'star-line gen' : 'star-line', `Star: ${spect} · ${teff}`));
+    const line = el('div', 'star-line');
+    const spectEl = el('span', model.generated || !st.spect ? 'gen' : '', spect);
+    const teffEl = el('span', model.generated || st.teffEst ? 'gen' : '', teff);
+    line.append('Star: ', spectEl, ' · ', teffEl);
+    starBits.push(line);
     const count = el('div', model.generated ? 'count gen' : 'count', model.planetsText);
     const list = el('ul', 'sys-planets');
     for (const s of this.slots) list.append(s.li);
@@ -570,7 +594,8 @@ export class SystemView {
   private planetListItem(p: SysPlanet, i: number): HTMLElement {
     const li = el('li', '');
     const b = el('button', this.model?.generated ? 'gen' : '', p.name);
-    const type = el('span', 'type gen', `${PLANET_CLASS_LABELS[p.cls]} est.`);
+    const solarType = this.model?.solar ? solarTypeLabel(p.name) : null;
+    const type = solarType ? el('span', 'type', solarType) : el('span', 'type gen', `${PLANET_CLASS_LABELS[p.cls]} est.`);
     b.append(type);
     b.addEventListener('click', () => void this.openPlanet(i));
     b.addEventListener('pointerenter', () => (this.hovered = i));

@@ -79,9 +79,9 @@ ${NOISE_GLSL}
 void main() {
   vec3 d = normalize(vDir);
   // scene axes: Y = galactic north, +X = toward the Galactic Centre
-  float band = exp(-pow(d.y / (0.1 + 0.05 * (1.0 - d.x)), 2.0));
+  float band = exp(-sq(d.y / (0.1 + 0.05 * (1.0 - d.x))));
   float n = fbm(d * 5.0, 5);
-  float dust = smoothstep(-0.1, 0.4, fbm(d * 9.0 + 3.0, 4)) * exp(-pow(d.y / 0.04, 2.0));
+  float dust = smoothstep(-0.1, 0.4, fbm(d * 9.0 + 3.0, 4)) * exp(-sq(d.y / 0.04));
   float core = 0.6 + 0.8 * smoothstep(-0.2, 1.0, d.x);
   vec3 col = mix(vec3(0.55, 0.62, 0.85), vec3(1.0, 0.85, 0.65), smoothstep(0.3, 1.0, d.x));
   float a = band * core * (0.55 + 0.45 * n) * (1.0 - 0.7 * dust);
@@ -204,8 +204,8 @@ void main() {
   float x = max(r - uCore, 0.0) / (1.0 - uCore);
   float glow = exp(-x * 7.0) * 0.9 + exp(-x * 2.2) * 0.25;
   float rays = snoise(vec3(cos(a) * 3.0, sin(a) * 3.0, uTime * 0.04)) * 0.5 + 0.5;
-  rays = pow(rays, 3.0) * exp(-x * 3.0) * 0.6;
-  float fade = smoothstep(1.0, 0.7, r);
+  rays = pow(max(rays, 0.0), 3.0) * exp(-x * 3.0) * 0.6;
+  float fade = (1.0 - smoothstep(0.7, 1.0, r));
   vec3 c = mix(uColor, vec3(1.0), exp(-x * 10.0) * 0.6) * (glow + rays) * fade;
   gl_FragColor = vec4(c, 1.0);
   #include <logdepthbuf_fragment>

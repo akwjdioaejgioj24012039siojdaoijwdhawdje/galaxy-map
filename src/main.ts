@@ -53,7 +53,8 @@ const localViews: Record<string, () => Promise<void>> = {
   'planet-51pegb': () => openNamedSystem('51 Peg', '51 Peg b'),
   'planet-gen': () => openGeneratedPlanet(),
 };
-localViews[location.hash.slice(1)]?.().catch((err) => console.error('could not open view', err));
+const viewName = location.hash.slice(1);
+(Object.hasOwn(localViews, viewName) ? localViews[viewName]() : Promise.resolve()).catch((err) => console.error('could not open view', err));
 
 /** Orbit distance when arriving at a star (pc, ~10,000 AU: the star bright in front, neighbours around). */
 const ARRIVAL_PC = 0.05;

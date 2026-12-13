@@ -1,5 +1,5 @@
 import { Color, Scene, type PerspectiveCamera, type Vector3, type WebGLRenderer, type Group } from 'three';
-import { PLANET_CLASS_LABELS } from '../core/planetClass';
+import { PLANET_CLASS_LABELS, solarTypeLabel } from '../core/planetClass';
 import { UNKNOWN, type InfoRow } from '../ui/infoPanel';
 import { createLocalSky, StarGlow, teffColor } from './localSky';
 import { PlanetObject } from './planetMaterial';
@@ -30,7 +30,13 @@ export function describePlanet(p: SysPlanet, model: Pick<SystemModel, 'title' | 
     const suffix = model.generated ? ' (generated)' : p.est.includes(field) ? ' est.' : '';
     rows.push({ label: label + suffix, value: known(v) ? text(v) : UNKNOWN, gen });
   };
-  rows.push({ label: model.generated ? 'Type (generated)' : 'Type est.', value: PLANET_CLASS_LABELS[p.cls], gen: true });
+  const solarType = model.solar ? solarTypeLabel(p.name) : null;
+  if (solarType) {
+    rows.push({ label: 'Type', value: solarType, gen: false });
+    rows.push({ label: 'Look (generated)', value: PLANET_CLASS_LABELS[p.cls], gen: true });
+  } else {
+    rows.push({ label: model.generated ? 'Type (generated)' : 'Type est.', value: PLANET_CLASS_LABELS[p.cls], gen: true });
+  }
   row('radiusE', 'Radius', p.radiusE, (v) => `${sig(v)} R⊕${v >= 4 ? ` (${sig(v / 11.209)} R♃)` : ''}`);
   row('massE', 'Mass', p.massE, (v) => `${sig(v)} M⊕${v >= 30 ? ` (${sig(v / 317.83)} M♃)` : ''}`);
   row('aAU', 'Semi-major axis', p.aAU, (v) => `${sig(v)} AU`);
