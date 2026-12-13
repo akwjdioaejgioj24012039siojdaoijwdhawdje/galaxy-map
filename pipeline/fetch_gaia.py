@@ -21,8 +21,8 @@ def one(op):
     for attempt in range(5):
         try:
             fs = fsspec.filesystem("http")
-            with fs.open(url, block_size=2**22) as f:
-                t = pq.read_table(f, columns=COLS)
+            with fs.open(url, cache_type="none") as f:
+                t = pq.read_table(f, columns=COLS, pre_buffer=False)
             break
         except Exception as e:
             time.sleep(2 + attempt * 5)
@@ -45,7 +45,7 @@ if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
     rows = list(csv.reader(io.StringIO(urllib.request.urlopen(B + "/partition_info.csv").read().decode())))[1:]
     done, kept, t0 = 0, 0, time.time()
-    with ThreadPoolExecutor(12) as ex:
+    with ThreadPoolExecutor(16) as ex:
         for n in ex.map(one, [(r[0], r[1]) for r in rows]):
             done += 1; kept += n
             if done % 50 == 0:
