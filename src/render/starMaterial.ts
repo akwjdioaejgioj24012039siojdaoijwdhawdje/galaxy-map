@@ -1,0 +1,101 @@
+import {
+  AdditiveBlending,
+  BufferAttribute,
+  BufferGeometry,
+  Points,
+  ShaderMaterial,
+} from 'three';
+import { bpRpToRGB } from '../core/starColor';
+import { absMagFromQ, bpRpFromQ } from '../data/decode';
+
+export interface StarData {
+  pos: Float32Array;
+  bpRpQ: Uint8Array;
+  absMagQ: Uint8Array;
+}
+
+export interface StarPointsOptions {
+  /** Apparent magnitude at which a star shrinks to 1 px (fainter stars keep a dim floor). */
+  magLimit?: number;
+  /** Alpha floor for stars fainter than magLimit, so distant populations read as a haze. */
+  minAlpha?: number;
+  pixelRatio?: number;
+}
+
+/** Absolute magnitude assumed when the catalog has none (roughly Sun-like). */
+export const FALLBACK_ABS_MAG = 5;
+
+const vertexShader = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_vertex>
+attribute float absMag;
+attribute vec3 color;
+uniform float uMagLimit;
+uniform float uMinAlpha;
+uniform float uPixelRatio;
+varying vec3 vColor;
+varying float vAlpha;
+void main() {
+  vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+  float d = max(length(mvPosition.xyz), 1e-9);
+  // apparent magnitude: m = M + 5 log10(d / 10 pc)
+  float m = absMag + 5.0 * (log2(d) * 0.30103 - 1.0);
+  float b = uMagLimit - m;
+  gl_PointSize = clamp(1.2 + b * 1.5, 1.0, 12.0) * uPixelRatio;
+  vAlpha = clamp(0.35 + b * 0.22, uMinAlpha, 1.0);
+  vColor = color;
+  gl_Position = projectionMatrix * mvPosition;
+  #include <logdepthbuf_vertex>
+}
+`;
+
+const fragmentShader = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_fragment>
+varying vec3 vColor;
+varying float vAlpha;
+void main() {
+  vec2 p = gl_PointCoord * 2.0 - 1.0;
+  float r2 = dot(p, p);
+  if (r2 > 1.0) discard;
+  float core = exp(-r2 * 14.0);
+  float halo = exp(-r2 * 3.5) * 0.45 * (1.0 - r2);
+  vec3 col = mix(vColor, vec3(1.0), core * 0.55);
+  gl_FragColor = vec4(col, vAlpha * clamp(core + halo, 0.0, 1.0));
+  #include <logdepthbuf_fragment>
+}
+`;
+
+export function createStarPoints(data: StarData, opts: StarPointsOptions = {}): Points {
+  const n = data.bpRpQ.length;
+  const color = new Float32Array(n * 3);
+  const absMag = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const [r, g, b] = bpRpToRGB(bpRpFromQ(data.bpRpQ[i]));
+    color[i * 3] = r;
+    color[i * 3 + 1] = g;
+    color[i * 3 + 2] = b;
+    absMag[i] = absMagFromQ(data.absMagQ[i]) ?? FALLBACK_ABS_MAG;
+  }
+  const geom = new BufferGeometry();
+  geom.setAttribute('position', new BufferAttribute(data.pos, 3));
+  geom.setAttribute('color', new BufferAttribute(color, 3));
+  geom.setAttribute('absMag', new BufferAttribute(absMag, 1));
+  geom.computeBoundingSphere();
+
+  const material = new ShaderMaterial({
+    vertexShader,
+    fragmentShader,
+    uniforms: {
+      uMagLimit: { value: opts.magLimit ?? 8 },
+      uMinAlpha: { value: opts.minAlpha ?? 0.12 },
+      uPixelRatio: { value: opts.pixelRatio ?? 1 },
+    },
+    blending: AdditiveBlending,
+    transparent: true,
+    depthWrite: false,
+  });
+  const points = new Points(geom, material);
+  points.frustumCulled = false;
+  return points;
+}
