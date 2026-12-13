@@ -5,6 +5,8 @@ import { LabelLayer, type LabelCandidate } from './labels';
 import { HYG_FLAG_PROPER_NAME, loadHygNames, loadHygStars } from '../data/hyg';
 import { OctreeLayer } from './octreeLayer';
 import { absMagFromQ, type DecodedStars } from '../data/decode';
+import { GalaxyGlow } from './galaxyGlow';
+import { SectorLayer } from './sectorLayer';
 
 export interface AppElements {
   canvas: HTMLCanvasElement;
@@ -22,6 +24,10 @@ export class App {
   hyg: DecodedStars | null = null;
   hygPoints: Points | null = null;
   readonly gaia = new OctreeLayer(1);
+  /** Generated stars in sectors far from the Sun. */
+  readonly generated = new SectorLayer(1);
+  /** Far view of the whole (generated) galaxy; built after the star fetches start. */
+  glow: GalaxyGlow | null = null;
   private hygStatus = '';
   /** Resolves once the HYG stars are on screen. */
   readonly ready: Promise<void>;
@@ -44,6 +50,11 @@ export class App {
     this.gaia.onChange = () => this.updateStatus();
     this.ready = this.loadStars();
     this.gaia.init().catch((err) => console.error('octree manifest failed to load', err));
+    this.scene.add(this.generated.group);
+    this.generated.onChange = () => this.updateStatus();
+    this.glow = new GalaxyGlow();
+    this.glow.setSize(this.width, this.height, this.renderer.getPixelRatio());
+    this.scene.add(this.glow.group);
   }
 
   private async loadStars(): Promise<void> {
@@ -87,7 +98,16 @@ export class App {
   private updateStatus(): void {
     if (!this.hygStatus) return;
     const g = this.gaia.loadedStarCount;
-    this.el.status.textContent = g > 0 ? `${this.hygStatus} · ${g.toLocaleString('en-US')} Gaia stars loaded` : this.hygStatus;
+    const real = g > 0 ? `${this.hygStatus} · ${g.toLocaleString('en-US')} Gaia stars loaded` : this.hygStatus;
+    const n = this.generated.shownStarCount;
+    if (n === 0) {
+      this.el.status.textContent = real;
+      return;
+    }
+    const gen = document.createElement('span');
+    gen.className = 'gen';
+    gen.textContent = `${n.toLocaleString('en-US')} generated stars shown`;
+    this.el.status.replaceChildren(`${real} · `, gen);
   }
 
   /** Scene position of HYG star `index`. */
@@ -102,6 +122,9 @@ export class App {
     this.last = now;
     this.controls.update(dt);
     this.gaia.update(this.camera, this.height);
+    this.generated.update(this.camera);
+    this.glow?.update(this.camera, this.height);
+    this.glow?.render(this.renderer, this.camera);
     this.renderer.render(this.scene, this.camera);
     this.labels.update(this.camera, this.width, this.height);
   };
@@ -115,6 +138,8 @@ export class App {
     this.camera.aspect = this.width / this.height;
     this.camera.updateProjectionMatrix();
     this.gaia.setPixelRatio(pr);
+    this.generated.setPixelRatio(pr);
+    this.glow?.setSize(this.width, this.height, pr);
     if (this.hygPoints) (this.hygPoints.material as ShaderMaterial).uniforms.uPixelRatio.value = pr;
   };
 }
