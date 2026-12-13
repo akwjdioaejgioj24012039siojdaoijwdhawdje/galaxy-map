@@ -5,6 +5,9 @@ import os
 import sys
 from dataclasses import dataclass, field
 
+if __name__ == '__main__' and __package__ in (None, ''):  # allow `python3 pipeline/gaia_octree.py`
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
 import numpy as np
 from scipy.spatial import cKDTree
 
@@ -75,7 +78,6 @@ def select_stars(files, matcher, max_stars=MAX_STARS) -> dict:
             kept = d
         else:
             kept = {f: np.concatenate([kept[f], d[f]]) for f in fields}
-        kept = trim(kept, 2 * max_stars) if len(kept['gmag']) > 2 * max_stars else kept
         if len(kept['gmag']) > max_stars:
             kept = trim(kept, max_stars)
     return trim(kept, max_stars)
@@ -90,7 +92,7 @@ class Node:
     children: list = field(default_factory=list)
 
 
-def build_octree(pos: np.ndarray, absg: np.ndarray, node_cap: int = 16384, max_depth: int = 10) -> list:
+def build_octree(pos: np.ndarray, absg: np.ndarray, node_cap: int = 16384, max_depth: int = 10, stats: dict = None) -> list:
     pos = np.asarray(pos, dtype=np.float32)
     absg = np.asarray(absg, dtype=np.float32)
     if len(pos) == 0:
@@ -98,13 +100,14 @@ def build_octree(pos: np.ndarray, absg: np.ndarray, node_cap: int = 16384, max_d
     half = max(1000.0, float(np.ceil(np.abs(pos).max() / 1000.0) * 1000.0))
     order = np.argsort(absg, kind='stable')  # most luminous first
     nodes = []
+    dropped = 0
     stack = [('r', (0.0, 0.0, 0.0), half, 0, order)]
     while stack:
         nid, c, h, depth, idx = stack.pop()
-        if depth >= max_depth or len(idx) <= node_cap:
-            mine, rest = idx, idx[:0]
-        else:
-            mine, rest = idx[:node_cap], idx[node_cap:]
+        mine, rest = idx[:node_cap], idx[node_cap:]
+        if depth >= max_depth and len(rest):
+            dropped += len(rest)  # cannot subdivide further: keep the most luminous, drop the rest
+            rest = idx[:0]
         node = Node(nid, c, h, mine)
         nodes.append(node)
         if len(rest):
@@ -119,6 +122,10 @@ def build_octree(pos: np.ndarray, absg: np.ndarray, node_cap: int = 16384, max_d
                 cc = (c[0] + (q if k & 1 else -q), c[1] + (q if k & 2 else -q), c[2] + (q if k & 4 else -q))
                 node.children.append(nid + str(k))
                 stack.append((nid + str(k), cc, q, depth + 1, sub))
+    if dropped:
+        print(f'build_octree: dropped {dropped} stars at max_depth={max_depth}', file=sys.stderr)
+    if stats is not None:
+        stats['dropped'] = dropped
     nodes.sort(key=lambda n: (len(n.id), n.id))
     return nodes
 
@@ -158,10 +165,11 @@ def build(raw_dir=RAW_DIR, hyg_src=HYG_SRC, out_dir=OUT_DIR, max_stars=MAX_STARS
     dist = 1000.0 / plx
     pos = equatorial_to_scene(s['ra'], s['dec'], dist).astype(np.float32)
     absg = (s['gmag'].astype(np.float64) - 5.0 * np.log10(dist) + 5.0).astype(np.float32)
-    nodes = build_octree(pos, absg, node_cap=node_cap)
+    ostats = {}
+    nodes = build_octree(pos, absg, node_cap=node_cap, stats=ostats)
     half = float(max(1000.0, np.ceil(np.abs(pos).max() / 1000.0) * 1000.0)) if len(pos) else 1000.0
     stats = write_tiles(nodes, pos, quantise_bp_rp(s['bp_rp']), quantise_absmag(absg), s['source_id'], half, out_dir)
-    stats.update(stars=int(len(pos)), files=len(files))
+    stats.update(stars=int(len(pos)), files=len(files), dropped=ostats['dropped'])
     return stats
 
 

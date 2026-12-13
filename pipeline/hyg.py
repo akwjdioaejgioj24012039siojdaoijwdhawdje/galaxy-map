@@ -4,6 +4,9 @@ import os
 import re
 import sys
 
+if __name__ == '__main__' and __package__ in (None, ''):  # allow `python3 pipeline/hyg.py`
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
 import numpy as np
 import pandas as pd
 

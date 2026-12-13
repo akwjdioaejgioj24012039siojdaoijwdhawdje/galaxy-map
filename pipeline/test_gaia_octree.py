@@ -65,3 +65,48 @@ def test_select_stars_streaming_brightest(tmp_path):
     allg = np.concatenate([np.load(f)['gmag'] for f in files])
     assert len(s['gmag']) == 100
     assert np.allclose(np.sort(s['gmag']), np.sort(allg)[:100])
+
+
+def test_max_depth_respects_cap_and_reports_dropped():
+    pos = np.zeros((500, 3), dtype=np.float32)  # coincident points can never be separated
+    absg = np.arange(500, dtype=np.float32)
+    stats = {}
+    nodes = build_octree(pos, absg, node_cap=10, max_depth=2, stats=stats)
+    assert all(len(n.idx) <= 10 for n in nodes)
+    kept = sum(len(n.idx) for n in nodes)
+    assert stats['dropped'] == 500 - kept > 0
+    # most luminous retained at the root
+    assert list(nodes[0].idx) == list(range(10))
+
+
+def test_end_to_end_build(tmp_path):
+    import json
+    from pipeline.gaia_octree import build
+    raw = tmp_path / 'raw'
+    raw.mkdir()
+    rng = np.random.default_rng(5)
+    n = 50
+    sid = (np.arange(n, dtype=np.int64) + 2**40 + 123456789)
+    data = dict(source_id=sid, ra=rng.uniform(0, 360, n), dec=rng.uniform(-60, 60, n),
+                parallax=rng.uniform(1, 5, n).astype(np.float32),
+                gmag=rng.uniform(8, 15, n).astype(np.float32), bp_rp=rng.normal(1, .5, n).astype(np.float32))
+    np.savez(raw / 'a.npz', **data)
+    np.savez(raw / 'b.tmp.npz', **{**data, 'source_id': sid + 10**6})  # must be ignored
+    hyg = tmp_path / 'hyg.csv'
+    hyg.write_text('id,hip,hd,hr,gl,bf,proper,ra,dec,dist,pmra,pmdec,rv,mag,absmag,spect,ci,x,y,z,vx,vy,vz,'
+                   'rarad,decrad,pmrarad,pmdecrad,bayer,flam,con,comp,comp_primary,base,lum,var,var_min,var_max\n')
+    out = tmp_path / 'out'
+    stats = build(str(raw), str(hyg), str(out), max_stars=1000, node_cap=20)
+    assert stats['stars'] == n and stats['files'] == 1
+    man = json.loads((out / 'manifest.json').read_text())
+    assert 'half' in man and man['nodes']
+    for nid, v in man['nodes'].items():
+        assert set(v) == {'c', 'h', 'n', 'k'}
+    ids = []
+    for nid, v in man['nodes'].items():
+        raw_bytes = (out / f'n_{nid}.bin').read_bytes()
+        assert len(raw_bytes) == 24 * v['n']
+        rec = np.frombuffer(raw_bytes, dtype=[('xyz', '<f4', 3), ('bq', 'u1'), ('aq', 'u1'), ('pad', '<u2'),
+                                               ('lo', '<u4'), ('hi', '<u4')])
+        ids += [(int(h) << 32) | int(l) for l, h in zip(rec['lo'], rec['hi'])]
+    assert sorted(ids) == sorted(sid.tolist())
