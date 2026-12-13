@@ -11,6 +11,7 @@ import { OctreeLayer } from './octreeLayer';
 import { absMagFromQ, type DecodedStars } from '../data/decode';
 import { GalaxyGlow } from './galaxyGlow';
 import { SectorLayer } from './sectorLayer';
+import { SystemView, systemModelFor } from './systemView';
 
 export interface AppElements {
   canvas: HTMLCanvasElement;
@@ -46,6 +47,8 @@ export class App {
   onSearchReady: (() => void) | null = null;
   /** Called when systems.json is loaded. */
   onSystemsLoaded: (() => void) | null = null;
+  /** System / planet view (created on first use); while it is active the galaxy is not drawn. */
+  local: SystemView | null = null;
   private hygStatus = '';
   private systemsPromise: Promise<SystemRecord[]> | null = null;
   private namesPromise: Promise<Map<number, HygNameEntry>> | null = null;
@@ -192,8 +195,13 @@ export class App {
     }
   }
 
-  /** Hook for the system view (Task 9). No-op for now. */
-  openSystem(_ref: StarRef): void {}
+  /** Fade to the system view of `ref` (optionally straight into one of its planets by name). */
+  async openSystem(ref: StarRef, opts: { planet?: string } = {}): Promise<void> {
+    // HYG stars learn their planets from systems.json
+    await this.loadSystems().catch((err) => console.error('systems.json failed to load', err));
+    this.local ??= new SystemView({ renderer: this.renderer, canvas: this.el.canvas, galaxyControls: this.controls });
+    await this.local.open(systemModelFor(ref, this.starContext), opts);
+  }
 
   private updateStatus(): void {
     if (!this.hygStatus) return;
@@ -220,6 +228,10 @@ export class App {
     const now = performance.now();
     const dt = (now - this.last) / 1000;
     this.last = now;
+    if (this.local?.active) {
+      this.local.frame(dt);
+      return;
+    }
     this.controls.update(dt);
     this.gaia.update(this.camera, this.height);
     this.generated.update(this.camera);

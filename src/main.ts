@@ -4,6 +4,9 @@ import { equatorialToScene, GALACTIC_CENTER_SCENE } from './core/coords';
 import { describeStar, InfoPanel, starName } from './ui/infoPanel';
 import { Picker } from './ui/picking';
 import { refKey, SearchBox, type StarRef } from './ui/search';
+import { generateSector } from './gen/sectors';
+import { generatePlanets } from './gen/planets';
+import { classifyPlanet } from './core/planetClass';
 
 const app = new App({
   canvas: document.getElementById('c') as HTMLCanvasElement,
@@ -24,6 +27,34 @@ const views: Record<string, () => void> = {
 };
 (views[location.hash.slice(1)] ?? views.local)();
 
+// Named system / planet views (for screenshots): `#system-sol`, `#planet-earth`, ...
+async function openNamedSystem(system: string, planet?: string): Promise<void> {
+  await app.ready;
+  const systems = await app.loadSystems();
+  const i = systems.findIndex((s) => s.name === system);
+  if (i < 0) return;
+  const hyg = systems[i].hyg;
+  await app.openSystem(hyg !== null ? { kind: 'hyg', index: hyg } : { kind: 'system', index: i }, { planet });
+}
+/** A generated star ~3.5 kpc out in the disc with a temperate or ocean planet (deterministic). */
+async function openGeneratedPlanet(): Promise<void> {
+  await app.ready;
+  for (let ix = 70; ix < 90; ix++) {
+    for (const star of generateSector(ix, 0, 0)) {
+      const p = generatePlanets(star).find((q) => ['temperate-rocky', 'ocean'].includes(classifyPlanet(q)));
+      if (p) return app.openSystem({ kind: 'gen', star }, { planet: p.name });
+    }
+  }
+}
+const localViews: Record<string, () => Promise<void>> = {
+  'system-sol': () => openNamedSystem('Solar System'),
+  'system-trappist': () => openNamedSystem('TRAPPIST-1'),
+  'planet-earth': () => openNamedSystem('Solar System', 'Earth'),
+  'planet-51pegb': () => openNamedSystem('51 Peg', '51 Peg b'),
+  'planet-gen': () => openGeneratedPlanet(),
+};
+localViews[location.hash.slice(1)]?.().catch((err) => console.error('could not open view', err));
+
 /** Orbit distance when arriving at a star (pc, ~10,000 AU: the star bright in front, neighbours around). */
 const ARRIVAL_PC = 0.05;
 
@@ -32,7 +63,7 @@ let selected: StarRef | null = null;
 
 const panel = new InfoPanel(document.getElementById('info') as HTMLElement, {
   onFly: (ref) => void flyTo(ref),
-  onOpenSystem: (ref) => app.openSystem(ref),
+  onOpenSystem: (ref) => void app.openSystem(ref),
   onClose: () => {
     selected = null;
     showSelection();
@@ -69,7 +100,7 @@ const picker = new Picker(
   () => ({ hyg: app.hyg, gaia: app.gaia, generated: app.generated, systems: app.systemLayer }),
   {
     onHover(ref, x, y) {
-      if (!ref) {
+      if (!ref || app.local?.isOpen) {
         hoverEl.hidden = true;
         app.generated.highlight(selected?.kind === 'gen' ? selected.star : null);
         return;
@@ -80,7 +111,9 @@ const picker = new Picker(
       hoverEl.hidden = false;
       if (ref.kind === 'gen') app.generated.highlight(ref.star);
     },
-    onSelect: (ref) => select(ref),
+    onSelect: (ref) => {
+      if (!app.local?.isOpen) select(ref);
+    },
   },
 );
 
@@ -98,7 +131,8 @@ app.onSearchReady = () => {
 };
 
 window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && !(e.target instanceof HTMLInputElement)) panel.hide();
+  // in the system/planet view Escape goes back (handled there)
+  if (e.key === 'Escape' && !(e.target instanceof HTMLInputElement) && !app.local?.isOpen) panel.hide();
 });
 
 const w = window as unknown as Record<string, unknown>;
