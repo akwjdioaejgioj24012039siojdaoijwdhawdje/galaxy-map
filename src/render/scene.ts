@@ -2,7 +2,11 @@ import { PerspectiveCamera, Scene, Vector3, WebGLRenderer, type Points, type Sha
 import { Controls } from './controls';
 import { createStarPoints, FALLBACK_ABS_MAG } from './starMaterial';
 import { LabelLayer, type LabelCandidate } from './labels';
-import { HYG_FLAG_PROPER_NAME, loadHygNames, loadHygStars } from '../data/hyg';
+import { HYG_FLAG_PROPER_NAME, loadHygNames, loadHygStars, type HygNameEntry } from '../data/hyg';
+import { loadSystems, type SystemRecord } from '../data/systems';
+import { SystemLayer } from './systemLayer';
+import { buildIndex, searchEntries, type Result, type SearchIndex, type StarRef } from '../ui/search';
+import { starName, type StarContext } from '../ui/infoPanel';
 import { OctreeLayer } from './octreeLayer';
 import { absMagFromQ, type DecodedStars } from '../data/decode';
 import { GalaxyGlow } from './galaxyGlow';
@@ -28,7 +32,23 @@ export class App {
   readonly generated = new SectorLayer(1);
   /** Far view of the whole (generated) galaxy; built after the star fetches start. */
   glow: GalaxyGlow | null = null;
+  /** HYG index -> names (after the first render) */
+  hygNames: Map<number, HygNameEntry> | null = null;
+  /** systems.json (loaded after the first render) */
+  systems: SystemRecord[] | null = null;
+  /** HYG index -> systems.json index */
+  hygSystem: Map<number, number> | null = null;
+  /** ring markers for exoplanet hosts that are not HYG stars */
+  systemLayer: SystemLayer | null = null;
+  /** name index, built once names and systems are loaded */
+  searchIndex: SearchIndex | null = null;
+  /** Called when the search index is ready. */
+  onSearchReady: (() => void) | null = null;
+  /** Called when systems.json is loaded. */
+  onSystemsLoaded: (() => void) | null = null;
   private hygStatus = '';
+  private systemsPromise: Promise<SystemRecord[]> | null = null;
+  private namesPromise: Promise<Map<number, HygNameEntry>> | null = null;
   /** Resolves once the HYG stars are on screen. */
   readonly ready: Promise<void>;
 
@@ -49,6 +69,8 @@ export class App {
     this.scene.add(this.gaia.group);
     this.gaia.onChange = () => this.updateStatus();
     this.ready = this.loadStars();
+    // after the first stars are drawing: planet systems, then the search index
+    this.ready.then(() => this.prepareSearch()).catch(() => {});
     this.gaia.init().catch((err) => console.error('octree manifest failed to load', err));
     this.scene.add(this.generated.group);
     this.generated.onChange = () => this.updateStatus();
@@ -72,8 +94,10 @@ export class App {
       throw err;
     }
     // names are large: fetch after the stars are drawing
-    loadHygNames()
+    this.namesPromise = loadHygNames();
+    this.namesPromise
       .then((names) => {
+        this.hygNames = names;
         const cands: LabelCandidate[] = [];
         const { pos, flags, absMagQ } = hyg;
         for (let i = 0; i < absMagQ.length; i++) {
@@ -94,6 +118,82 @@ export class App {
       })
       .catch((err) => console.error('star names failed to load', err));
   }
+
+  /** systems.json, fetched once; also builds the exoplanet-host markers. */
+  loadSystems(): Promise<SystemRecord[]> {
+    this.systemsPromise ??= loadSystems().then((systems) => {
+      this.systems = systems;
+      const map = new Map<number, number>();
+      systems.forEach((s, i) => {
+        if (s.hyg !== null) map.set(s.hyg, i);
+      });
+      this.hygSystem = map;
+      this.systemLayer = new SystemLayer(systems, this.renderer.getPixelRatio());
+      this.scene.add(this.systemLayer.points);
+      this.onSystemsLoaded?.();
+      return systems;
+    });
+    return this.systemsPromise;
+  }
+
+  private async prepareSearch(): Promise<void> {
+    try {
+      const [names, systems] = await Promise.all([
+        this.namesPromise!,
+        this.loadSystems().catch((err) => {
+          console.error('systems.json failed to load', err);
+          return [] as SystemRecord[];
+        }),
+      ]);
+      // let frames render before the one-off index build (~250 ms for ~230k names)
+      await new Promise((r) => setTimeout(r, 50));
+      this.searchIndex = buildIndex(searchEntries(names, systems));
+      this.onSearchReady?.();
+    } catch (err) {
+      console.error('search index failed to build', err);
+    }
+  }
+
+  /** Data the info panel reads. */
+  get starContext(): StarContext {
+    return { hyg: this.hyg, hygNames: this.hygNames, systems: this.systems, hygSystem: this.hygSystem };
+  }
+
+  /** Loaded Gaia star with this source_id as a search result, or null. */
+  findGaia(id: bigint): Result | null {
+    const hit = this.gaia.findById(id);
+    if (!hit) return null;
+    const node = this.gaia.getNode(hit.nodeId)!;
+    const i = hit.index;
+    const ref: StarRef = {
+      kind: 'gaia',
+      id: id.toString(),
+      pos: [node.pos[i * 3], node.pos[i * 3 + 1], node.pos[i * 3 + 2]],
+      absMagQ: node.absMagQ[i],
+      bpRpQ: node.bpRpQ[i],
+    };
+    const label = starName(ref, this.starContext);
+    return { label, ref, match: label };
+  }
+
+  /** Scene position of any star reference (NaN if its data is not loaded). */
+  refPosition(ref: StarRef, out = new Vector3()): Vector3 {
+    switch (ref.kind) {
+      case 'hyg':
+        return this.hyg && ref.index < this.hyg.absMagQ.length ? this.starPosition(ref.index, out) : out.set(NaN, NaN, NaN);
+      case 'system': {
+        const s = this.systems?.[ref.index];
+        return s ? out.set(...s.pos) : out.set(NaN, NaN, NaN);
+      }
+      case 'gaia':
+        return out.set(...ref.pos);
+      case 'gen':
+        return out.set(...ref.star.pos);
+    }
+  }
+
+  /** Hook for the system view (Task 9). No-op for now. */
+  openSystem(_ref: StarRef): void {}
 
   private updateStatus(): void {
     if (!this.hygStatus) return;
@@ -139,6 +239,7 @@ export class App {
     this.camera.updateProjectionMatrix();
     this.gaia.setPixelRatio(pr);
     this.generated.setPixelRatio(pr);
+    this.systemLayer?.setPixelRatio(pr);
     this.glow?.setSize(this.width, this.height, pr);
     if (this.hygPoints) (this.hygPoints.material as ShaderMaterial).uniforms.uPixelRatio.value = pr;
   };

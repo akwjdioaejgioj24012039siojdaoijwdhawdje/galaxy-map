@@ -25,6 +25,11 @@ export interface StarPointsOptions {
   origin?: [number, number, number];
 }
 
+/** Default magLimit (HYG layer). Picking uses the same limit: fainter stars only form the dim haze. */
+export const DEFAULT_MAG_LIMIT = 8;
+/** magLimit of the streamed layers (Gaia octree nodes, generated sectors). */
+export const STREAM_MAG_LIMIT = 9;
+
 /** Absolute magnitude assumed when the catalog has none (roughly Sun-like). */
 export const FALLBACK_ABS_MAG = 5;
 
@@ -100,7 +105,7 @@ export function createStarPoints(data: StarData, opts: StarPointsOptions = {}): 
     vertexShader,
     fragmentShader,
     uniforms: {
-      uMagLimit: { value: opts.magLimit ?? 8 },
+      uMagLimit: { value: opts.magLimit ?? DEFAULT_MAG_LIMIT },
       uMinAlpha: { value: opts.minAlpha ?? 0.12 },
       uPixelRatio: { value: opts.pixelRatio ?? 1 },
     },

@@ -1,13 +1,16 @@
 import { Group, type PerspectiveCamera, type Points, type Ray, type ShaderMaterial } from 'three';
-import { decodeStars, type DecodedStars } from '../data/decode';
+import { absMagFromQ, decodeStars, type DecodedStars } from '../data/decode';
 import { selectNodes, type OctreeManifest } from '../data/octree';
-import { createStarPoints } from './starMaterial';
+import { createStarPoints, FALLBACK_ABS_MAG, STREAM_MAG_LIMIT } from './starMaterial';
+import { ConePick } from './pickCone';
 
 const BASE = 'data/octree/';
 const UPDATE_MS = 250;
 const MAX_CONCURRENT = 6;
 const LRU_FACTOR = 1.5;
 const RETRY_MS = 5000;
+/** circumscribed-sphere radius / cube half-size (sqrt 3, plus 1% slack for float32 positions on the faces) */
+const CUBE_TO_SPHERE = Math.sqrt(3) * 1.01;
 
 interface Loaded {
   stars: DecodedStars;
@@ -18,6 +21,8 @@ interface Loaded {
 export interface OctreePick {
   nodeId: string;
   index: number;
+  /** apparent magnitude from the ray origin */
+  mag: number;
 }
 
 /** Streams Gaia octree nodes around the camera. Add `layer.group` to the scene. */
@@ -130,7 +135,7 @@ export class OctreeLayer {
     const node = this.manifest!.nodes[id];
     const points = createStarPoints(stars, {
       pixelRatio: this.pixelRatio,
-      magLimit: 9,
+      magLimit: STREAM_MAG_LIMIT,
       origin: node.c, // float64 subtraction: the GPU sees node-local coordinates only
     });
     this.group.add(points);
@@ -165,30 +170,32 @@ export class OctreeLayer {
     return this.loaded.get(id)?.stars;
   }
 
-  /** Nearest loaded star to the ray within `maxAngle` radians, or null. */
+  /** The visible (apparent mag <= the layer's magLimit) loaded star in the cone of half-angle `maxAngle`
+   *  around the ray that looks brightest, then is nearest the ray; or null. Nodes off the cone are skipped. */
   pick(ray: Ray, maxAngle = 0.004): OctreePick | null {
-    const o = ray.origin;
-    const d = ray.direction;
-    const tan2 = Math.tan(maxAngle) ** 2;
+    const cone = new ConePick(ray, maxAngle);
     let best: OctreePick | null = null;
-    let bestAng = Infinity;
     for (const [nodeId, { stars }] of this.loaded) {
-      const pos = stars.pos;
-      for (let i = 0, n = stars.bpRpQ.length; i < n; i++) {
-        const dx = pos[i * 3] - o.x;
-        const dy = pos[i * 3 + 1] - o.y;
-        const dz = pos[i * 3 + 2] - o.z;
-        const along = dx * d.x + dy * d.y + dz * d.z;
-        if (along <= 0) continue;
-        const r2 = dx * dx + dy * dy + dz * dz - along * along;
-        const a2 = r2 / (along * along); // tan^2 of the angle off the ray
-        if (a2 < tan2 && a2 < bestAng) {
-          bestAng = a2;
-          best = { nodeId, index: i };
-        }
+      const node = this.manifest?.nodes[nodeId];
+      if (node && !cone.mayHit(node.c[0], node.c[1], node.c[2], node.h * CUBE_TO_SPHERE)) continue;
+      const { pos, absMagQ } = stars;
+      for (let i = 0, n = absMagQ.length; i < n; i++) {
+        const M = absMagFromQ(absMagQ[i]) ?? FALLBACK_ABS_MAG;
+        if (cone.offer(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2], M, STREAM_MAG_LIMIT)) best = { nodeId, index: i, mag: 0 };
       }
     }
+    if (best) best.mag = cone.bestMag;
     return best;
+  }
+
+  /** Loaded star with this Gaia source_id, or null (only loaded nodes are searched). */
+  findById(id: bigint): { nodeId: string; index: number } | null {
+    for (const [nodeId, { stars }] of this.loaded) {
+      const ids = stars.ids;
+      if (!ids) continue;
+      for (let i = 0; i < ids.length; i++) if (ids[i] === id) return { nodeId, index: i };
+    }
+    return null;
   }
 
   disposeAll(): void {

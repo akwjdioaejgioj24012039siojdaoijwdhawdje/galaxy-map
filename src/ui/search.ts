@@ -1,0 +1,364 @@
+import type { GenStar } from '../gen/sectors';
+import type { HygNameEntry } from '../data/hyg';
+import type { SystemRecord } from '../data/systems';
+
+/** What a search result / pick / info panel points at. */
+export type StarRef =
+  | { kind: 'hyg'; index: number }
+  /** a systems.json entry not linked to an HYG star (its own marker) */
+  | { kind: 'system'; index: number }
+  /** snapshot of a Gaia record (the node may be evicted later) */
+  | { kind: 'gaia'; id: string; pos: [number, number, number]; absMagQ: number; bpRpQ: number }
+  | { kind: 'gen'; star: GenStar };
+
+export function refKey(r: StarRef): string {
+  switch (r.kind) {
+    case 'hyg':
+    case 'system':
+      return `${r.kind}:${r.index}`;
+    case 'gaia':
+      return `gaia:${r.id}`;
+    case 'gen':
+      return `gen:${r.star.id}`;
+  }
+}
+
+export interface IndexEntry {
+  /** the name as written (normalized inside buildIndex) */
+  key: string;
+  /** display name of the star/system it leads to */
+  label: string;
+  ref: StarRef;
+  /** 0 = proper/system/planet name (listed first), 1 = catalog id. Default 1. */
+  rank?: number;
+}
+
+export interface Result {
+  label: string;
+  ref: StarRef;
+  /** the name that matched (may be an alias of `label`) */
+  match: string;
+}
+
+interface Tier {
+  /** "\n"-separated normalized keys, with a leading and trailing "\n" */
+  text: string;
+  /** start offset of each key in `text` */
+  starts: Int32Array;
+  /** entry index of each key */
+  entry: Int32Array;
+}
+
+export interface SearchIndex {
+  readonly size: number;
+  readonly keys: string[];
+  readonly raw: string[];
+  readonly labels: string[];
+  readonly refs: StarRef[];
+  readonly ranks: Uint8Array;
+  /** one per rank, rank 0 first */
+  readonly tiers: Tier[];
+}
+
+const GREEK: Record<string, string> = {};
+for (const [full, short] of [
+  ['alpha', 'alp'], ['beta', 'bet'], ['gamma', 'gam'], ['delta', 'del'], ['epsilon', 'eps'], ['zeta', 'zet'],
+  ['eta', 'eta'], ['theta', 'the'], ['iota', 'iot'], ['kappa', 'kap'], ['lambda', 'lam'],
+  ['mu', 'mu'], ['nu', 'nu'], ['xi', 'xi'], ['omicron', 'omi'], ['pi', 'pi'], ['rho', 'rho'], ['sigma', 'sig'],
+  ['tau', 'tau'], ['upsilon', 'ups'], ['phi', 'phi'], ['chi', 'chi'], ['psi', 'psi'], ['omega', 'ome'],
+]) {
+  GREEK[full] = short;
+  GREEK[short] = short;
+}
+
+/** Search key: accents folded, lower case, punctuation/spaces removed; Greek letters and their 3-letter
+ *  forms ("alpha", "alp") become one token, "gliese"/"gl"/"gj" become "gj". */
+export function normalizeQuery(s: string): string {
+  return normalizeTokens(s).join('');
+}
+
+/** Index key without Greek component digits ("Alpha1 Cen" -> as "Alpha Cen"), or null if there are none. */
+function componentFreeKey(s: string): string | null {
+  const t = normalizeTokens(s);
+  let changed = false;
+  for (let i = 0; i < t.length; i++) {
+    const m = /^([a-z]+)\d+$/.exec(t[i]);
+    if (m && GREEK[m[1]] === m[1]) {
+      t[i] = m[1];
+      changed = true;
+    }
+  }
+  return changed ? t.join('') : null;
+}
+
+function normalizeTokens(s: string): string[] {
+  const tokens = s
+    .normalize('NFKD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/);
+  const out: string[] = [];
+  for (const t of tokens) {
+    if (!t) continue;
+    const greek = /^([a-z]+)(\d*)$/.exec(t);
+    if (greek && GREEK[greek[1]]) {
+      out.push(GREEK[greek[1]] + greek[2]);
+      continue;
+    }
+    const gl = /^(?:gliese|gl|gj)(\d.*)?$/.exec(t);
+    out.push(gl ? `gj${gl[1] ?? ''}` : t);
+  }
+  return out;
+}
+
+/** Build the name index (cheap enough for ~500k names, but run it after the first render). */
+export function buildIndex(entries: readonly IndexEntry[]): SearchIndex {
+  const keys: string[] = [];
+  const raw: string[] = [];
+  const labels: string[] = [];
+  const refs: StarRef[] = [];
+  const rankList: number[] = [];
+  const push = (k: string, e: IndexEntry): void => {
+    keys.push(k);
+    raw.push(e.key);
+    labels.push(e.label);
+    refs.push(e.ref);
+    rankList.push(Math.max(0, Math.min(255, e.rank ?? 1)));
+  };
+  for (const e of entries) {
+    const k = normalizeQuery(e.key);
+    if (!k) continue;
+    push(k, e);
+    // "alpha cen" should also find "Alpha1 Cen" / "Alpha2 Cen"
+    const alt = /[a-z]\d/i.test(e.key) ? componentFreeKey(e.key) : null;
+    if (alt && alt !== k) push(alt, e);
+  }
+  const ranks = Uint8Array.from(rankList);
+  const maxRank = keys.length ? Math.max(...new Set(rankList)) : -1;
+  const tiers: Tier[] = [];
+  for (let r = 0; r <= maxRank; r++) {
+    const parts: string[] = [];
+    const starts: number[] = [];
+    const entry: number[] = [];
+    let off = 1;
+    for (let i = 0; i < keys.length; i++) {
+      if (ranks[i] !== r) continue;
+      parts.push(keys[i]);
+      starts.push(off);
+      entry.push(i);
+      off += keys[i].length + 1;
+    }
+    if (!parts.length) continue;
+    tiers.push({ text: `\n${parts.join('\n')}\n`, starts: Int32Array.from(starts), entry: Int32Array.from(entry) });
+  }
+  return { size: keys.length, keys, raw, labels, refs, ranks, tiers };
+}
+
+/** Entry whose key contains text offset `pos`. */
+function entryAt(t: Tier, pos: number): number {
+  let lo = 0;
+  let hi = t.starts.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (t.starts[mid] <= pos) lo = mid;
+    else hi = mid - 1;
+  }
+  return t.entry[lo];
+}
+
+/** Prefix candidates considered per tier before ranking by length (bounds the work for 1-letter queries). */
+const PREFIX_SCAN = 3000;
+/** Substring occurrences examined per tier (bounds the work; dedupe and prefix hits may drop many). */
+const SUBSTRING_SCAN = 20000;
+
+/** Exact normalized matches first, then prefix matches (names before catalog ids, shorter first), then
+ *  substring matches. One result per star. Empty or punctuation-only query -> []. */
+export function search(index: SearchIndex, q: string, limit = 12): Result[] {
+  const nq = normalizeQuery(q);
+  const out: Result[] = [];
+  if (!nq || limit <= 0) return out;
+  const seen = new Set<string>();
+  const add = (i: number): boolean => {
+    const k = refKey(index.refs[i]);
+    if (!seen.has(k)) {
+      seen.add(k);
+      out.push({ label: index.labels[i], ref: index.refs[i], match: index.raw[i] });
+    }
+    return out.length >= limit;
+  };
+
+  const whole = `\n${nq}\n`;
+  for (const t of index.tiers) {
+    for (let p = t.text.indexOf(whole); p >= 0; p = t.text.indexOf(whole, p + 1)) if (add(entryAt(t, p + 1))) return out;
+  }
+
+  const needle = `\n${nq}`;
+  for (const t of index.tiers) {
+    const cands: number[] = [];
+    for (let p = t.text.indexOf(needle); p >= 0 && cands.length < PREFIX_SCAN; p = t.text.indexOf(needle, p + 1)) {
+      const i = entryAt(t, p + 1);
+      if (index.keys[i] !== nq) cands.push(i);
+    }
+    cands.sort((a, b) => {
+      const la = index.labels[a];
+      const lb = index.labels[b];
+      return index.keys[a].length - index.keys[b].length || (la < lb ? -1 : la > lb ? 1 : a - b);
+    });
+    for (const i of cands) if (add(i)) return out;
+  }
+
+  for (const t of index.tiers) {
+    let n = 0;
+    for (let p = t.text.indexOf(nq); p >= 0 && n < SUBSTRING_SCAN; p = t.text.indexOf(nq, p + 1)) {
+      n++;
+      if (t.text.charCodeAt(p - 1) === 10) continue; // a prefix match, already listed
+      if (add(entryAt(t, p))) return out;
+    }
+  }
+  return out;
+}
+
+/** Search sources: HYG display + catalog names, system names + alt names, planet names (incl. the Solar System's). */
+export function searchEntries(names: Map<number, HygNameEntry>, systems: readonly SystemRecord[]): IndexEntry[] {
+  const out: IndexEntry[] = [];
+  for (const [i, n] of names) {
+    const ref: StarRef = { kind: 'hyg', index: i };
+    if (n.name) out.push({ key: n.name, label: n.name, ref, rank: /^(HD|HIP|HR|Gliese) /.test(n.name) ? 1 : 0 });
+    if (n.altNames) for (const a of n.altNames.split('; ')) if (a) out.push({ key: a, label: n.name || a, ref, rank: 1 });
+  }
+  systems.forEach((s, i) => {
+    const ref: StarRef = s.hyg !== null ? { kind: 'hyg', index: s.hyg } : { kind: 'system', index: i };
+    const label = s.hyg !== null ? names.get(s.hyg)?.name || s.name : s.name;
+    if (s.name) out.push({ key: s.name, label, ref, rank: 0 });
+    for (const k of s.alt) if (k) out.push({ key: k, label, ref, rank: 1 });
+    for (const p of s.planets) if (p.name) out.push({ key: p.name, label, ref, rank: 0 });
+  });
+  return out;
+}
+
+const U64_MAX = (1n << 64n) - 1n;
+
+/** "Gaia DR3 <id>" (any case/spacing, "DR3" optional) or a bare number of >= 10 digits -> the id; else null. */
+export function parseGaiaQuery(q: string): bigint | null {
+  const s = q.trim().toLowerCase().replace(/\s+/g, ' ');
+  const m = /^gaia ?(?:dr3)? ?(\d{1,20})$/.exec(s) ?? /^(\d{10,20})$/.exec(s);
+  if (!m) return null;
+  const id = BigInt(m[1]);
+  return id <= U64_MAX ? id : null;
+}
+
+export interface SearchBoxOptions {
+  /** current index, or null while it is being built */
+  index(): SearchIndex | null;
+  /** loaded Gaia star with this id, as a result, or null */
+  findGaia(id: bigint): Result | null;
+  onChoose(r: Result): void;
+}
+
+/** Dropdown of results under the search input: arrows move, Enter chooses (the first by default), Esc closes. */
+export class SearchBox {
+  private readonly list: HTMLUListElement;
+  private results: Result[] = [];
+  private active = -1;
+
+  constructor(
+    private readonly input: HTMLInputElement,
+    private readonly opts: SearchBoxOptions,
+  ) {
+    this.list = document.createElement('ul');
+    this.list.id = 'search-results';
+    this.list.setAttribute('role', 'listbox');
+    this.list.hidden = true;
+    input.setAttribute('role', 'combobox');
+    input.setAttribute('aria-controls', this.list.id);
+    input.setAttribute('aria-autocomplete', 'list');
+    input.insertAdjacentElement('afterend', this.list);
+    input.addEventListener('input', () => this.update());
+    input.addEventListener('focus', () => this.update());
+    input.addEventListener('keydown', this.onKey);
+    input.addEventListener('blur', () => this.close());
+    // mousedown (not click) so the input's blur does not close the list first
+    this.list.addEventListener('mousedown', (e) => {
+      const li = (e.target as HTMLElement).closest('li');
+      const i = li ? Number(li.dataset.i) : -1;
+      if (i >= 0 && this.results[i]) {
+        e.preventDefault();
+        this.choose(i);
+      }
+    });
+  }
+
+  /** Run the query in the input (also used after the index becomes ready). */
+  update(): void {
+    const q = this.input.value;
+    const t0 = performance.now();
+    const index = this.opts.index();
+    let results: Result[] = [];
+    const gaiaId = parseGaiaQuery(q);
+    if (gaiaId !== null) {
+      const g = this.opts.findGaia(gaiaId);
+      if (g) results.push(g);
+    } else if (index) {
+      results = search(index, q);
+    }
+    this.results = results;
+    this.active = results.length ? 0 : -1;
+    this.render(q, index !== null || gaiaId !== null, gaiaId !== null);
+    this.input.dataset.searchMs = (performance.now() - t0).toFixed(2);
+  }
+
+  private render(q: string, ready: boolean, gaia: boolean): void {
+    const items: HTMLLIElement[] = this.results.map((r, i) => {
+      const li = document.createElement('li');
+      li.dataset.i = String(i);
+      li.setAttribute('role', 'option');
+      if (i === this.active) li.className = 'active';
+      li.textContent = r.label;
+      if (r.match && normalizeQuery(r.match) !== normalizeQuery(r.label)) {
+        const alias = document.createElement('span');
+        alias.className = 'alias';
+        alias.textContent = r.match;
+        li.append(alias);
+      }
+      return li;
+    });
+    if (!items.length && normalizeQuery(q)) {
+      const li = document.createElement('li');
+      li.className = 'empty';
+      li.textContent = !ready ? 'Indexing names…' : gaia ? 'No loaded Gaia star with that id' : 'No matches';
+      items.push(li);
+    }
+    this.list.replaceChildren(...items);
+    this.list.hidden = items.length === 0 || document.activeElement !== this.input;
+  }
+
+  private close(): void {
+    this.list.hidden = true;
+  }
+
+  private choose(i: number): void {
+    const r = this.results[i];
+    if (!r) return;
+    this.input.value = r.label;
+    this.close();
+    this.input.blur();
+    this.opts.onChoose(r);
+  }
+
+  private readonly onKey = (e: KeyboardEvent): void => {
+    const n = this.results.length;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!n) return;
+      this.active = (this.active + (e.key === 'ArrowDown' ? 1 : n - 1)) % n;
+      this.list.querySelectorAll('li').forEach((li, k) => li.classList.toggle('active', k === this.active));
+      this.list.hidden = false;
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      if (n) this.choose(Math.max(0, this.active));
+    } else if (e.key === 'Escape') {
+      this.close();
+      this.input.blur();
+    }
+  };
+}

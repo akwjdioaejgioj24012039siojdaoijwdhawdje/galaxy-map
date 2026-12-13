@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BufferGeometry, Float32BufferAttribute, Points, ShaderMaterial, type PerspectiveCamera } from 'three';
+import { BufferGeometry, Float32BufferAttribute, Points, Ray, ShaderMaterial, Vector3, type PerspectiveCamera } from 'three';
 import { selectNodes, type OctreeManifest, type OctreeNode } from '../data/octree';
 
 const created: { geometry: BufferGeometry; material: ShaderMaterial; geoDispose: ReturnType<typeof vi.fn>; matDispose: ReturnType<typeof vi.fn> }[] = [];
 
-vi.mock('./starMaterial', () => ({
+vi.mock('./starMaterial', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./starMaterial')>()),
   createStarPoints: () => {
     const geometry = new BufferGeometry();
     geometry.setAttribute('position', new Float32BufferAttribute([0, 0, 0], 3));
@@ -50,6 +51,22 @@ interface Pending {
 let pending: Pending[] = [];
 let clock = 0;
 let manifest: OctreeManifest;
+let nodeBuffer: () => ArrayBuffer = () => new ArrayBuffer(24);
+
+/** 24-byte octree records: pos, absolute magnitude (q = (M + 10) * 10), Gaia id. */
+function records(stars: { p: [number, number, number]; M: number; id: bigint }[]): ArrayBuffer {
+  const buf = new ArrayBuffer(stars.length * 24);
+  const dv = new DataView(buf);
+  stars.forEach((s, i) => {
+    const o = i * 24;
+    s.p.forEach((v, k) => dv.setFloat32(o + k * 4, v, true));
+    dv.setUint8(o + 12, 100);
+    dv.setUint8(o + 13, Math.round((s.M + 10) * 10));
+    dv.setUint32(o + 16, Number(s.id & 0xffffffffn), true);
+    dv.setUint32(o + 20, Number(s.id >> 32n), true);
+  });
+  return buf;
+}
 
 const cam = (x: number, y: number, z: number) => ({ position: { x, y, z }, fov: 60 }) as unknown as PerspectiveCamera;
 const tick = async () => {
@@ -73,6 +90,7 @@ async function makeLayer() {
 }
 
 beforeEach(() => {
+  nodeBuffer = () => new ArrayBuffer(24);
   pending = [];
   clock = 0;
   created.length = 0;
@@ -87,7 +105,7 @@ beforeEach(() => {
         pending.push({
           url,
           signal: init!.signal!,
-          resolve: () => resolve({ ok: true, arrayBuffer: async () => new ArrayBuffer(24) }),
+          resolve: () => resolve({ ok: true, arrayBuffer: async () => nodeBuffer() }),
         });
       });
     }),
@@ -179,5 +197,45 @@ describe('OctreeLayer streaming', () => {
     expect(layer.loadedNodeCount).toBe(0);
     expect(layer.inflightCount).toBe(0);
     for (const c of created) expect(c.geoDispose).toHaveBeenCalled();
+  });
+});
+
+describe('OctreeLayer picking', () => {
+  const ray = new Ray(new Vector3(0, 0, 0), new Vector3(1, 0, 0));
+  async function loadRoot(stars: Parameters<typeof records>[0]) {
+    manifest = synth(0);
+    nodeBuffer = () => records(stars);
+    const layer = await makeLayer();
+    layer.update(cam(0, 0, 0));
+    await flushAll();
+    expect(layer.loadedNodeCount).toBe(1);
+    return layer;
+  }
+
+  it('only returns stars bright enough to be drawn, brightest first', async () => {
+    const layer = await loadRoot([
+      { p: [100, 0.05, 0], M: 10, id: 1n }, // nearest the ray but m = 15: not drawn
+      { p: [100, 0.3, 0], M: 0, id: 2n }, // m = 5
+      { p: [100, 0.2, 0], M: 2, id: 3n }, // m = 7
+      { p: [100, 0, 1], M: -5, id: 4n }, // outside the cone
+    ]);
+    const hit = layer.pick(ray, 0.004);
+    expect(hit).not.toBeNull();
+    expect(hit!.index).toBe(1);
+    expect(hit!.mag).toBeCloseTo(5, 1);
+  });
+
+  it('returns null when every star in the cone is too faint', async () => {
+    const layer = await loadRoot([{ p: [100, 0.05, 0], M: 10, id: 1n }]);
+    expect(layer.pick(ray, 0.004)).toBeNull();
+  });
+
+  it('finds a loaded star by Gaia id', async () => {
+    const layer = await loadRoot([
+      { p: [1, 2, 3], M: 0, id: 4472832130942575872n },
+      { p: [4, 5, 6], M: 0, id: 7n },
+    ]);
+    expect(layer.findById(4472832130942575872n)).toEqual({ nodeId: 'r', index: 0 });
+    expect(layer.findById(123n)).toBeNull();
   });
 });

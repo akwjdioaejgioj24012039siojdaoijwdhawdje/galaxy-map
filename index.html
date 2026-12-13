@@ -19,7 +19,31 @@
       #search:focus { border-color: var(--accent); }
       #info { top: 16px; right: 16px; width: 300px; max-height: calc(100% - 32px); overflow: auto; padding: 14px 16px;
         border: 1px solid var(--line); border-radius: 8px; background: var(--panel); backdrop-filter: blur(8px); }
-      #info[hidden] { display: none; }
+      #info[hidden], #search-results[hidden], #hover[hidden] { display: none; }
+      #info h2 { margin: 0 24px 2px 0; font-size: 17px; font-weight: 600; color: #fff; }
+      #info .source { color: var(--dim); font-size: 12px; margin-bottom: 6px; }
+      #info .source.gen { color: var(--gen); }
+      #info .ids { color: var(--dim); font-size: 11.5px; margin-bottom: 10px; word-break: break-word; }
+      #info dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; margin: 0 0 10px; }
+      #info dt { color: var(--dim); }
+      #info dd { margin: 0; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+      #info dt.gen, #info dd.gen { color: var(--gen); }
+      #info .planets { font-weight: 600; margin-top: 4px; }
+      #info .planets.gen, #info .planet-list.gen { color: var(--gen); }
+      #info .planet-list { margin: 4px 0 0; padding-left: 18px; color: var(--fg); font-size: 12px; }
+      #info .actions { display: flex; gap: 8px; margin-top: 14px; }
+      #info button { font: inherit; color: var(--fg); background: rgba(143, 180, 255, 0.12); border: 1px solid var(--line);
+        border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+      #info button:hover { border-color: var(--accent); background: rgba(143, 180, 255, 0.22); }
+      #info button.close { position: absolute; top: 8px; right: 8px; padding: 0 7px; background: none; border: none; font-size: 18px; color: var(--dim); }
+      #search-results { list-style: none; margin: -4px 0 0; padding: 4px 0; width: 284px; max-height: 340px; overflow: auto;
+        border: 1px solid var(--line); border-radius: 6px; background: rgba(10, 14, 28, 0.92); backdrop-filter: blur(6px); }
+      #search-results li { padding: 5px 11px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      #search-results li.active, #search-results li:hover { background: rgba(143, 180, 255, 0.18); }
+      #search-results li.empty { color: var(--dim); cursor: default; background: none; }
+      #search-results .alias { color: var(--dim); font-size: 11.5px; margin-left: 8px; }
+      #hover { left: 0; top: 0; pointer-events: none; padding: 2px 7px; border-radius: 4px; background: rgba(10, 14, 28, 0.8);
+        border: 1px solid var(--line); font-size: 12px; white-space: nowrap; }
       #legend { left: 18px; bottom: 16px; display: flex; gap: 16px; color: var(--dim); font-size: 12px; }
       #legend span::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 0; }
       #legend .real::before { background: #fff; box-shadow: 0 0 6px #fff; }
@@ -39,6 +63,7 @@
       <div id="status"></div>
     </header>
     <aside id="info" class="hud" hidden></aside>
+    <div id="hover" class="hud" hidden></div>
     <footer id="legend" class="hud">
       <span class="real">Real data</span>
       <span class="gen" title="Stars far from the Sun are generated from a Milky Way density model; only the brightest ~0.2% of them are shown.">Generated (marked) · brightest ~0.2% shown</span>

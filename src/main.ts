@@ -1,6 +1,9 @@
 import { Vector3 } from 'three';
 import { App } from './render/scene';
 import { equatorialToScene, GALACTIC_CENTER_SCENE } from './core/coords';
+import { describeStar, InfoPanel, starName } from './ui/infoPanel';
+import { Picker } from './ui/picking';
+import { refKey, SearchBox, type StarRef } from './ui/search';
 
 const app = new App({
   canvas: document.getElementById('c') as HTMLCanvasElement,
@@ -21,4 +24,84 @@ const views: Record<string, () => void> = {
 };
 (views[location.hash.slice(1)] ?? views.local)();
 
-(window as unknown as { app: App }).app = app;
+/** Orbit distance when arriving at a star (pc, ~10,000 AU: the star bright in front, neighbours around). */
+const ARRIVAL_PC = 0.05;
+
+// --- selection: info panel, fly-to, highlight -------------------------------------------------
+let selected: StarRef | null = null;
+
+const panel = new InfoPanel(document.getElementById('info') as HTMLElement, {
+  onFly: (ref) => void flyTo(ref),
+  onOpenSystem: (ref) => app.openSystem(ref),
+  onClose: () => {
+    selected = null;
+    showSelection();
+  },
+});
+
+function showSelection(): void {
+  app.generated.highlight(selected?.kind === 'gen' ? selected.star : null);
+  app.systemLayer?.setSelected(selected?.kind === 'system' ? selected.index : -1);
+}
+
+function select(ref: StarRef): void {
+  selected = ref;
+  panel.show(ref, describeStar(ref, app.starContext));
+  showSelection();
+}
+
+function flyTo(ref: StarRef): Promise<void> {
+  const p = app.refPosition(ref);
+  if (![p.x, p.y, p.z].every(Number.isFinite)) return Promise.resolve();
+  return app.controls.flyTo(p, ARRIVAL_PC);
+}
+
+// planets of HYG stars come from systems.json: refresh the panel once it is loaded
+app.onSystemsLoaded = () => {
+  if (selected) select(selected);
+};
+
+// --- picking --------------------------------------------------------------------------------
+const hoverEl = document.getElementById('hover') as HTMLElement;
+const picker = new Picker(
+  app.renderer.domElement,
+  app.camera,
+  () => ({ hyg: app.hyg, gaia: app.gaia, generated: app.generated, systems: app.systemLayer }),
+  {
+    onHover(ref, x, y) {
+      if (!ref) {
+        hoverEl.hidden = true;
+        app.generated.highlight(selected?.kind === 'gen' ? selected.star : null);
+        return;
+      }
+      hoverEl.textContent = starName(ref, app.starContext);
+      hoverEl.className = ref.kind === 'gen' ? 'hud gen' : 'hud';
+      hoverEl.style.transform = `translate(${x + 14}px, ${y + 10}px)`;
+      hoverEl.hidden = false;
+      if (ref.kind === 'gen') app.generated.highlight(ref.star);
+    },
+    onSelect: (ref) => select(ref),
+  },
+);
+
+// --- search ---------------------------------------------------------------------------------
+const searchBox = new SearchBox(document.getElementById('search') as HTMLInputElement, {
+  index: () => app.searchIndex,
+  findGaia: (id) => app.findGaia(id),
+  onChoose(r) {
+    select(r.ref);
+    void flyTo(r.ref);
+  },
+});
+app.onSearchReady = () => {
+  if (document.activeElement === document.getElementById('search')) searchBox.update();
+};
+
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !(e.target instanceof HTMLInputElement)) panel.hide();
+});
+
+const w = window as unknown as Record<string, unknown>;
+w.app = app;
+// for scripts/screenshot.mjs and manual checks
+w.ui = { select, flyTo, panel, searchBox, picker, refKey };

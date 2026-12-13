@@ -10,7 +10,8 @@ import {
   type ShaderMaterial,
 } from 'three';
 import { generateSector, SECTOR_SIZE, selectSectors, type GenStar, type SectorIndex } from '../gen/sectors';
-import { createStarPoints } from './starMaterial';
+import { createStarPoints, STREAM_MAG_LIMIT } from './starMaterial';
+import { ConePick } from './pickCone';
 
 /** Generated stars around the camera (far from the Sun), drawn with the shared star shader.
  *  Sectors are selected every 250 ms (or after the camera moved 25 pc), generated nearest-first within a
@@ -29,7 +30,15 @@ const CACHE_MAX_SECTORS = 30_000;
 const key = (i: SectorIndex): string => `${i[0]},${i[1]},${i[2]}`;
 const chunkOf = (i: SectorIndex): SectorIndex => [Math.floor(i[0] / CHUNK), Math.floor(i[1] / CHUNK), Math.floor(i[2] / CHUNK)];
 
+export interface GenPick {
+  star: GenStar;
+  /** apparent magnitude from the ray origin */
+  mag: number;
+}
+
 interface Chunk {
+  /** chunk centre, scene pc */
+  c: [number, number, number];
   signature: string;
   points: Points | null;
   stars: GenStar[];
@@ -157,7 +166,7 @@ export class SectorLayer {
       if (!chunk || chunk.signature !== signature) {
         if (chunk) this.disposeChunk(chunk);
         const stars = keys.flatMap((k) => this.cache.get(k)!);
-        chunk = { signature, stars, points: stars.length ? this.makePoints(stars, c) : null };
+        chunk = { c: chunkCenter(c), signature, stars, points: stars.length ? this.makePoints(stars, c) : null };
         if (chunk.points) this.group.add(chunk.points);
         this.chunks.set(ck, chunk);
       }
@@ -170,8 +179,7 @@ export class SectorLayer {
   }
 
   private makePoints(stars: GenStar[], c: SectorIndex): Points {
-    const size = CHUNK * SECTOR_SIZE;
-    const origin: [number, number, number] = [(c[0] + 0.5) * size, (c[1] + 0.5) * size, (c[2] + 0.5) * size];
+    const origin = chunkCenter(c);
     const n = stars.length;
     const pos = new Float32Array(n * 3);
     const bpRpQ = new Uint8Array(n);
@@ -183,9 +191,9 @@ export class SectorLayer {
       pos[i * 3 + 1] = s.pos[1] - origin[1];
       pos[i * 3 + 2] = s.pos[2] - origin[2];
       bpRpQ[i] = quantize(((s.bpRp + 0.5) / 4.5) * 255);
-      absMagQ[i] = quantize((s.absMag + 10) * 10);
+      absMagQ[i] = quantizeAbsMag(s.absMag);
     }
-    const points = createStarPoints({ pos, bpRpQ, absMagQ }, { pixelRatio: this.pixelRatio, magLimit: 9 });
+    const points = createStarPoints({ pos, bpRpQ, absMagQ }, { pixelRatio: this.pixelRatio, magLimit: STREAM_MAG_LIMIT });
     points.position.set(...origin);
     return points;
   }
@@ -197,28 +205,20 @@ export class SectorLayer {
     (c.points.material as ShaderMaterial).dispose();
   }
 
-  /** Nearest shown generated star to the ray within `maxAngle` radians, or null. */
-  pick(ray: Ray, maxAngle = 0.004): GenStar | null {
-    const o = ray.origin;
-    const d = ray.direction;
-    const tan2 = Math.tan(maxAngle) ** 2;
+  /** The visible (apparent mag <= magLimit, as drawn) shown generated star in the cone of half-angle
+   *  `maxAngle` around the ray that looks brightest, then is nearest the ray; or null. */
+  pick(ray: Ray, maxAngle = 0.004): GenPick | null {
+    const cone = new ConePick(ray, maxAngle);
+    const r = CHUNK_RADIUS;
     let best: GenStar | null = null;
-    let bestAng = Infinity;
-    for (const { stars } of this.chunks.values()) {
+    for (const { c, stars } of this.chunks.values()) {
+      if (!cone.mayHit(c[0], c[1], c[2], r)) continue;
       for (const s of stars) {
-        const dx = s.pos[0] - o.x;
-        const dy = s.pos[1] - o.y;
-        const dz = s.pos[2] - o.z;
-        const along = dx * d.x + dy * d.y + dz * d.z;
-        if (along <= 0) continue;
-        const a2 = (dx * dx + dy * dy + dz * dz - along * along) / (along * along);
-        if (a2 < tan2 && a2 < bestAng) {
-          bestAng = a2;
-          best = s;
-        }
+        // the magnitude the shader draws (quantized like the GPU attribute)
+        if (cone.offer(s.pos[0], s.pos[1], s.pos[2], quantizeAbsMag(s.absMag) / 10 - 10, STREAM_MAG_LIMIT)) best = s;
       }
     }
-    return best;
+    return best ? { star: best, mag: cone.bestMag } : null;
   }
 
   /** Show the dashed "generated" ring around a star (hover/selection), or hide it with null. */
@@ -240,6 +240,15 @@ export class SectorLayer {
 }
 
 const quantize = (v: number): number => Math.min(254, Math.max(0, Math.round(v)));
+const quantizeAbsMag = (m: number): number => quantize((m + 10) * 10);
+const CHUNK_SIZE = CHUNK * SECTOR_SIZE;
+/** circumscribed-sphere radius of a chunk, with slack */
+const CHUNK_RADIUS = CHUNK_SIZE * 0.5 * Math.sqrt(3) * 1.01;
+const chunkCenter = (c: SectorIndex): [number, number, number] => [
+  (c[0] + 0.5) * CHUNK_SIZE,
+  (c[1] + 0.5) * CHUNK_SIZE,
+  (c[2] + 0.5) * CHUNK_SIZE,
+];
 
 /** Dashed ring in the legend's "generated" colour. */
 function ringTexture(): CanvasTexture {
