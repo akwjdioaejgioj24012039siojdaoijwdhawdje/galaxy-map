@@ -94,6 +94,24 @@ def load_hyg(path: str) -> dict:
     }
 
 
+def quantise_bp_rp(bp_rp: np.ndarray) -> np.ndarray:
+    """BP-RP colour -> u8: round(clamp((c+0.5)/4.5,0,1)*255) capped at 254; 255 = unknown (NaN)."""
+    bp_rp = np.asarray(bp_rp, dtype=np.float64)
+    q = np.full(bp_rp.shape, 255, dtype=np.uint8)
+    k = ~np.isnan(bp_rp)
+    q[k] = np.minimum(np.round(np.clip((bp_rp[k] + 0.5) / 4.5, 0, 1) * 255), 254).astype(np.uint8)
+    return q
+
+
+def quantise_absmag(absmag: np.ndarray) -> np.ndarray:
+    """Absolute magnitude -> u8: round(clamp((M+10)*10,0,254)); 255 = unknown (NaN)."""
+    absmag = np.asarray(absmag, dtype=np.float64)
+    q = np.full(absmag.shape, 255, dtype=np.uint8)
+    k = ~np.isnan(absmag)
+    q[k] = np.round(np.clip((absmag[k] + 10) * 10, 0, 254)).astype(np.uint8)
+    return q
+
+
 def build(src: str = SRC, out_dir: str = OUT_DIR) -> int:
     df = _read(src)
     n = len(df)
@@ -101,15 +119,8 @@ def build(src: str = SRC, out_dir: str = OUT_DIR) -> int:
                               df['dist'].to_numpy()).astype('<f4')
 
     # B-V -> Gaia-like BP-RP: rough linear approximation bp_rp = 1.06*ci + 0.06.
-    bp_rp = 1.06 * df['ci'].to_numpy(np.float64) + 0.06
-    known = ~np.isnan(bp_rp)
-    bq = np.full(n, 255, dtype=np.uint8)
-    bq[known] = np.minimum(np.round(np.clip((bp_rp[known] + 0.5) / 4.5, 0, 1) * 255), 254).astype(np.uint8)
-
-    am = df['absmag'].to_numpy(np.float64)
-    aknown = ~np.isnan(am)
-    aq = np.full(n, 255, dtype=np.uint8)
-    aq[aknown] = np.round(np.clip((am[aknown] + 10) * 10, 0, 254)).astype(np.uint8)
+    bq = quantise_bp_rp(1.06 * df['ci'].to_numpy(np.float64) + 0.06)
+    aq = quantise_absmag(df['absmag'].to_numpy(np.float64))
 
     flags = np.zeros(n, dtype='<u2')
     names = []

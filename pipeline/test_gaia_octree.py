@@ -1,0 +1,67 @@
+import numpy as np
+from pipeline.gaia_octree import HygMatcher, build_octree, select_stars
+
+
+def _synthetic(n=100_000, seed=1):
+    rng = np.random.default_rng(seed)
+    pos = (rng.normal(size=(n, 3)) * 800).astype(np.float32)
+    absg = rng.normal(5, 3, n).astype(np.float32)
+    return pos, absg
+
+
+def test_every_point_once_within_cap_and_cube():
+    pos, absg = _synthetic()
+    nodes = build_octree(pos, absg, node_cap=1000)
+    allidx = np.concatenate([n.idx for n in nodes])
+    assert len(allidx) == len(pos) and len(np.unique(allidx)) == len(pos)
+    for n in nodes:
+        assert len(n.idx) <= 1000
+        p = pos[n.idx]
+        c = np.array(n.center)
+        assert np.all(np.abs(p - c) <= n.half + 1e-3)
+    assert nodes[0].id == 'r' and nodes[0].half % 1000 == 0
+
+
+def test_luminous_first_property():
+    pos, absg = _synthetic()
+    nodes = build_octree(pos, absg, node_cap=1000)
+    by_id = {n.id: n for n in nodes}
+
+    def subtree_min(nid):
+        n = by_id[nid]
+        m = absg[n.idx].min() if len(n.idx) else np.inf
+        return min([m] + [subtree_min(k) for k in n.children])
+
+    checked = 0
+    for n in nodes:
+        for k in n.children:
+            assert absg[n.idx].max() <= subtree_min(k)
+            checked += 1
+    assert checked > 0
+
+
+def test_crossmatch_drops_close_keeps_far():
+    m = HygMatcher(np.array([10.0]), np.array([20.0]), np.array([5.0]))
+    arc = 1.0 / 3600
+    ra = np.array([10.0 + arc / np.cos(np.radians(20.0)), 10.0 + 5 * arc / np.cos(np.radians(20.0)),
+                   10.0 + arc / np.cos(np.radians(20.0))])
+    dec = np.array([20.0, 20.0, 20.0])
+    gmag = np.array([5.3, 5.3, 9.0])  # third: close but magnitude differs
+    assert list(m.is_match(ra, dec, gmag)) == [True, False, False]
+
+
+def test_select_stars_streaming_brightest(tmp_path):
+    rng = np.random.default_rng(3)
+    files = []
+    for i in range(3):
+        n = 500
+        p = tmp_path / f'f{i}.npz'
+        np.savez(p, source_id=np.arange(n, dtype=np.int64) + i * n, ra=rng.uniform(0, 360, n),
+                 dec=rng.uniform(-80, 80, n), parallax=rng.uniform(1, 5, n).astype(np.float32),
+                 gmag=rng.uniform(5, 18, n).astype(np.float32), bp_rp=rng.normal(1, .5, n).astype(np.float32))
+        files.append(str(p))
+    m = HygMatcher(np.array([400.0]), np.array([0.0]), np.array([5.0]))
+    s = select_stars(files, m, max_stars=100)
+    allg = np.concatenate([np.load(f)['gmag'] for f in files])
+    assert len(s['gmag']) == 100
+    assert np.allclose(np.sort(s['gmag']), np.sort(allg)[:100])

@@ -1,0 +1,169 @@
+"""Gaia octree tiles: brightest MAX_STARS Gaia stars (minus HYG crossmatches) -> n_<id>.bin + manifest.json."""
+import glob
+import json
+import os
+import sys
+from dataclasses import dataclass, field
+
+import numpy as np
+from scipy.spatial import cKDTree
+
+from pipeline.coords import equatorial_to_scene
+from pipeline.hyg import SRC as HYG_SRC, load_hyg, quantise_absmag, quantise_bp_rp
+
+RAW_DIR = 'raw/gaia_raw'
+OUT_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                       'public', 'data', 'octree')
+MAX_STARS = 2_000_000
+MATCH_ARCSEC = 2.0
+MATCH_DMAG = 1.5
+BYTES_PER_STAR = 24
+
+
+def _unit(ra_deg, dec_deg):
+    ra, dec = np.radians(ra_deg), np.radians(dec_deg)
+    return np.column_stack([np.cos(dec) * np.cos(ra), np.cos(dec) * np.sin(ra), np.sin(dec)])
+
+
+class HygMatcher:
+    """Flags Gaia stars lying within MATCH_ARCSEC of an HYG star with similar magnitude."""
+
+    def __init__(self, hyg_ra_deg, hyg_dec_deg, hyg_mag):
+        self.mag = np.asarray(hyg_mag, dtype=np.float64)
+        self.tree = cKDTree(_unit(hyg_ra_deg, hyg_dec_deg))
+        self.chord = 2.0 * np.sin(np.radians(MATCH_ARCSEC / 3600.0) / 2.0)
+
+    def is_match(self, ra_deg, dec_deg, gmag) -> np.ndarray:
+        n = len(ra_deg)
+        out = np.zeros(n, dtype=bool)
+        if n == 0 or len(self.mag) == 0:
+            return out
+        k = min(3, len(self.mag))
+        d, j = self.tree.query(_unit(ra_deg, dec_deg), k=k, distance_upper_bound=self.chord)
+        d, j = d.reshape(n, k), j.reshape(n, k)
+        for c in range(k):
+            found = np.isfinite(d[:, c])
+            jj = np.where(found, j[:, c], 0)
+            dm = np.abs(np.asarray(gmag, dtype=np.float64) - self.mag[jj])
+            out |= found & (dm < MATCH_DMAG)
+        return out
+
+
+def select_stars(files, matcher, max_stars=MAX_STARS) -> dict:
+    """Stream files; keep the max_stars brightest (lowest gmag) non-HYG stars. Memory bounded."""
+    fields = ('source_id', 'ra', 'dec', 'parallax', 'gmag', 'bp_rp')
+    kept = {f: np.empty(0) for f in fields}
+    kept['gmag'] = np.empty(0, dtype=np.float32)
+
+    def trim(d, limit):
+        if len(d['gmag']) <= limit:
+            return d
+        g = np.where(np.isnan(d['gmag']), np.inf, d['gmag'])
+        sel = np.argpartition(g, limit - 1)[:limit]
+        return {f: v[sel] for f, v in d.items()}
+
+    for path in files:
+        with np.load(path) as z:
+            d = {f: z[f] for f in fields}
+        ok = ~np.isnan(d['gmag']) & (d['parallax'] > 0)
+        if ok.any() and len(kept['gmag']) >= max_stars:
+            ok &= d['gmag'] < np.nanmax(kept['gmag'])  # cheap pre-filter once full
+        d = {f: v[ok] for f, v in d.items()}
+        drop = matcher.is_match(d['ra'], d['dec'], d['gmag'])
+        d = {f: v[~drop] for f, v in d.items()}
+        if len(kept['gmag']) == 0:
+            kept = d
+        else:
+            kept = {f: np.concatenate([kept[f], d[f]]) for f in fields}
+        kept = trim(kept, 2 * max_stars) if len(kept['gmag']) > 2 * max_stars else kept
+        if len(kept['gmag']) > max_stars:
+            kept = trim(kept, max_stars)
+    return trim(kept, max_stars)
+
+
+@dataclass
+class Node:
+    id: str
+    center: tuple
+    half: float
+    idx: np.ndarray  # indices (into the input arrays) of stars stored at this node, luminous first
+    children: list = field(default_factory=list)
+
+
+def build_octree(pos: np.ndarray, absg: np.ndarray, node_cap: int = 16384, max_depth: int = 10) -> list:
+    pos = np.asarray(pos, dtype=np.float32)
+    absg = np.asarray(absg, dtype=np.float32)
+    if len(pos) == 0:
+        return []
+    half = max(1000.0, float(np.ceil(np.abs(pos).max() / 1000.0) * 1000.0))
+    order = np.argsort(absg, kind='stable')  # most luminous first
+    nodes = []
+    stack = [('r', (0.0, 0.0, 0.0), half, 0, order)]
+    while stack:
+        nid, c, h, depth, idx = stack.pop()
+        if depth >= max_depth or len(idx) <= node_cap:
+            mine, rest = idx, idx[:0]
+        else:
+            mine, rest = idx[:node_cap], idx[node_cap:]
+        node = Node(nid, c, h, mine)
+        nodes.append(node)
+        if len(rest):
+            p = pos[rest]
+            code = ((p[:, 0] > c[0]).astype(np.int8) | ((p[:, 1] > c[1]).astype(np.int8) << 1)
+                    | ((p[:, 2] > c[2]).astype(np.int8) << 2))
+            for k in range(8):
+                sub = rest[code == k]
+                if len(sub) == 0:
+                    continue
+                q = h / 2.0
+                cc = (c[0] + (q if k & 1 else -q), c[1] + (q if k & 2 else -q), c[2] + (q if k & 4 else -q))
+                node.children.append(nid + str(k))
+                stack.append((nid + str(k), cc, q, depth + 1, sub))
+    nodes.sort(key=lambda n: (len(n.id), n.id))
+    return nodes
+
+
+def write_tiles(nodes, pos, bq, aq, source_id, half, out_dir=OUT_DIR) -> dict:
+    os.makedirs(out_dir, exist_ok=True)
+    for f in glob.glob(os.path.join(out_dir, 'n_*.bin')):
+        os.remove(f)
+    sid = np.asarray(source_id, dtype=np.int64).view(np.uint64)
+    manifest = {'half': half, 'nodes': {}}
+    total = 0
+    biggest = 0
+    for n in nodes:
+        i = n.idx
+        rec = np.zeros(len(i), dtype=[('xyz', '<f4', 3), ('bq', 'u1'), ('aq', 'u1'), ('pad', '<u2'),
+                                       ('lo', '<u4'), ('hi', '<u4')])
+        rec['xyz'], rec['bq'], rec['aq'] = pos[i], bq[i], aq[i]
+        rec['lo'] = (sid[i] & np.uint64(0xFFFFFFFF)).astype('<u4')
+        rec['hi'] = (sid[i] >> np.uint64(32)).astype('<u4')
+        data = rec.tobytes()
+        with open(os.path.join(out_dir, f'n_{n.id}.bin'), 'wb') as f:
+            f.write(data)
+        total += len(data)
+        biggest = max(biggest, len(data))
+        manifest['nodes'][n.id] = {'c': list(n.center), 'h': n.half, 'n': len(i), 'k': n.children}
+    with open(os.path.join(out_dir, 'manifest.json'), 'w') as f:
+        json.dump(manifest, f, separators=(',', ':'))
+    return {'nodes': len(nodes), 'total_bytes': total, 'max_file_bytes': biggest}
+
+
+def build(raw_dir=RAW_DIR, hyg_src=HYG_SRC, out_dir=OUT_DIR, max_stars=MAX_STARS, node_cap=16384) -> dict:
+    files = sorted(p for p in glob.glob(os.path.join(raw_dir, '*.npz')) if not p.endswith('.tmp.npz'))
+    h = load_hyg(hyg_src)
+    matcher = HygMatcher(h['ra_deg'], h['dec_deg'], h['mag'])
+    s = select_stars(files, matcher, max_stars)
+    plx = s['parallax'].astype(np.float64)
+    dist = 1000.0 / plx
+    pos = equatorial_to_scene(s['ra'], s['dec'], dist).astype(np.float32)
+    absg = (s['gmag'].astype(np.float64) - 5.0 * np.log10(dist) + 5.0).astype(np.float32)
+    nodes = build_octree(pos, absg, node_cap=node_cap)
+    half = float(max(1000.0, np.ceil(np.abs(pos).max() / 1000.0) * 1000.0)) if len(pos) else 1000.0
+    stats = write_tiles(nodes, pos, quantise_bp_rp(s['bp_rp']), quantise_absmag(absg), s['source_id'], half, out_dir)
+    stats.update(stars=int(len(pos)), files=len(files))
+    return stats
+
+
+if __name__ == '__main__':
+    print(build(), file=sys.stderr)
