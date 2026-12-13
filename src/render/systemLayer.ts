@@ -38,6 +38,17 @@ void main() {
 }
 `;
 
+/** Marker alpha at distance `d` from the camera (the vertex shader's fade, mirrored for picking). */
+export function markerAlpha(d: number, selected = false): number {
+  if (selected) return 1;
+  const lo = VISIBLE_PC * 0.25;
+  const t = Math.min(1, Math.max(0, (d - lo) / (VISIBLE_PC - lo)));
+  return 0.4 * (1 - t * t * (3 - 2 * t));
+}
+
+/** Below this alpha a marker is invisible and must not be pickable. */
+export const MIN_PICK_ALPHA = 0.02;
+
 export class SystemLayer {
   readonly points: Points;
   private readonly material: ShaderMaterial;
@@ -91,14 +102,13 @@ export class SystemLayer {
     const cone = new ConePick(ray, maxAngle);
     const sel = this.material.uniforms.uSelected.value as number;
     const o = ray.origin;
-    const vis2 = VISIBLE_PC * VISIBLE_PC;
     let best = -1;
     for (let k = 0; k < this.ids.length; k++) {
       const x = this.pos[k * 3];
       const y = this.pos[k * 3 + 1];
       const z = this.pos[k * 3 + 2];
       const d2 = (x - o.x) ** 2 + (y - o.y) ** 2 + (z - o.z) ** 2;
-      if (d2 > vis2 && this.ids[k] !== sel) continue;
+      if (markerAlpha(Math.sqrt(d2), this.ids[k] === sel) < MIN_PICK_ALPHA) continue;
       // markers have no magnitude: rank as equally bright sources, so the nearest one wins
       if (cone.offer(x, y, z, 0, Infinity)) best = this.ids[k];
     }

@@ -142,7 +142,8 @@ export class App {
   private async prepareSearch(): Promise<void> {
     try {
       const [names, systems] = await Promise.all([
-        this.namesPromise!,
+        // without the names file the index still covers the exoplanet systems
+        this.namesPromise!.catch(() => new Map<number, HygNameEntry>()),
         this.loadSystems().catch((err) => {
           console.error('systems.json failed to load', err);
           return [] as SystemRecord[];

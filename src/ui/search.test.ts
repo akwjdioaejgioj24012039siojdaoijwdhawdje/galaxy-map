@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildIndex, normalizeQuery, parseGaiaQuery, refKey, search, searchEntries, type IndexEntry, type StarRef } from './search';
+import { buildIndex, expandQuery, normalizeQuery, parseGaiaQuery, refKey, search, searchEntries, type IndexEntry, type StarRef } from './search';
 import type { HygNameEntry } from '../data/hyg';
 import type { SystemRecord } from '../data/systems';
 
@@ -122,6 +122,47 @@ describe('search', () => {
       worst = Math.max(worst, performance.now() - t0);
     }
     expect(worst).toBeLessThan(16);
+  });
+});
+
+describe('search as you type', () => {
+  const index = buildIndex(ENTRIES);
+  const ids = (q: string) => search(index, q).map((r) => r.label);
+
+  it('is monotonic for Greek words: no prefix of "alpha cma" loses the match once "alp" matched', () => {
+    const full = 'alpha cma';
+    let matched = false;
+    for (let n = 1; n <= full.length; n++) {
+      const q = full.slice(0, n);
+      const hits = search(index, q);
+      if (q.trim().length >= 3) matched = true;
+      if (matched) expect(hits.length, q).toBeGreaterThan(0);
+    }
+    expect(ids('alph')).toContain('Sirius');
+    expect(ids('alpha c')).toContain('Sirius');
+  });
+
+  it('is monotonic for other Greek words and Gliese', () => {
+    for (const w of ['epsilon', 'omicron', 'gliese']) {
+      const prefixes = Array.from({ length: w.length - 2 }, (_, i) => w.slice(0, i + 3));
+      for (const p of prefixes) expect(expandQuery(p), p).toBe(expandQuery(w));
+    }
+    expect(ids('gli')).toContain('Gliese 581');
+    expect(ids('glie')).toContain('Gliese 581');
+    expect(ids('gliese 5')).toContain('Gliese 581');
+  });
+
+  it('splits a leading Greek/Gliese word off joined spellings', () => {
+    expect(ids('alphacma')[0]).toBe('Sirius');
+    expect(ids('alphacentauri')).toContain('Alpha Centauri');
+    expect(ids('gliese581')).toContain('Gliese 581');
+    expect(ids('alphacm')).toContain('Sirius');
+  });
+
+  it('still finds names that merely start with a Greek word', () => {
+    const idx = buildIndex([{ key: 'Alphard', label: 'Alphard', ref: hyg(5), rank: 0 }, ...ENTRIES]);
+    expect(search(idx, 'alphard')[0].label).toBe('Alphard');
+    expect(search(idx, 'alphar')[0].label).toBe('Alphard');
   });
 });
 

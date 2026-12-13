@@ -16,7 +16,7 @@ import { estimateTeff, spectralClassFromTeff } from '../core/starPhysics';
 import { bpRpFromQ } from '../data/decode';
 import type { SystemPlanet, SystemRecord } from '../data/systems';
 import { generatePlanets } from '../gen/planets';
-import { describeStar, type StarContext } from '../ui/infoPanel';
+import { describeStar, matchSystemByPosition, type StarContext } from '../ui/infoPanel';
 import type { StarRef } from '../ui/search';
 import { Controls } from './controls';
 import { createLocalSky, disposeTree, lightColor, StarGlow, teffColor } from './localSky';
@@ -134,6 +134,7 @@ export function systemModelFor(ref: StarRef, ctx: StarContext): SystemModel {
     systemIndex = ref.index;
   } else {
     bpRp = bpRpFromQ(ref.bpRpQ);
+    systemIndex = matchSystemByPosition(ref.pos, ctx.systems);
   }
   if (systemIndex >= 0) record = ctx.systems?.[systemIndex] ?? null;
   if (record) {

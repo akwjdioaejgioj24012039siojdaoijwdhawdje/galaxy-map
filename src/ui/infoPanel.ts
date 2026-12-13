@@ -47,6 +47,34 @@ function distanceText(d: number): string {
   return `${sig(d * LY_PER_PC)} ly · ${sig(d)} pc`;
 }
 
+const ARCSEC = Math.PI / (180 * 3600);
+
+/** Index of the systems.json entry at the same place as a Gaia star, or -1: within 0.002 pc, or within
+ *  2 arcsec on the sky and 10 % in distance (Gaia and the exoplanet catalogues differ in precision). */
+export function matchSystemByPosition(pos: readonly number[], systems: readonly SystemRecord[] | null): number {
+  if (!systems || !pos.every(Number.isFinite)) return -1;
+  const d = Math.hypot(pos[0], pos[1], pos[2]);
+  let best = -1;
+  let bestSep = Infinity;
+  for (let i = 0; i < systems.length; i++) {
+    const p = systems[i].pos;
+    const sep = Math.hypot(p[0] - pos[0], p[1] - pos[1], p[2] - pos[2]);
+    let ok = sep <= 0.002;
+    if (!ok && d > 0) {
+      const ds = Math.hypot(p[0], p[1], p[2]);
+      if (ds > 0 && Math.abs(ds - d) <= 0.1 * d) {
+        const cos = (p[0] * pos[0] + p[1] * pos[1] + p[2] * pos[2]) / (ds * d);
+        ok = Math.acos(Math.min(1, Math.max(-1, cos))) <= 2 * ARCSEC;
+      }
+    }
+    if (ok && sep < bestSep) {
+      best = i;
+      bestSep = sep;
+    }
+  }
+  return best;
+}
+
 /** Display name for hover labels and results. */
 export function starName(ref: StarRef, ctx: StarContext): string {
   switch (ref.kind) {
@@ -124,6 +152,9 @@ export function describeStar(ref: StarRef, ctx: StarContext): StarInfo {
     pos = ref.pos;
     absMag = absMagFromQ(ref.absMagQ);
     bpRp = bpRpFromQ(ref.bpRpQ);
+    // a catalogued exoplanet host that is also in Gaia (>200 pc hosts are not linked to the HYG)
+    const si = matchSystemByPosition(ref.pos, ctx.systems);
+    if (si >= 0) system = ctx.systems![si];
   } else {
     source = 'Exoplanet host · planet catalogue';
     system = ctx.systems?.[ref.index] ?? null;
@@ -152,7 +183,11 @@ export function describeStar(ref: StarRef, ctx: StarContext): StarInfo {
   if (measuredTeff !== null) row('Temperature', `${Math.round(measuredTeff)} K`);
   else if (estTeff !== null) row('Temperature est.', `${Math.round(estTeff)} K`, true);
   else row('Temperature', UNKNOWN);
-  if (bpRp !== null) row('Colour BP−RP', fmt(bpRp));
+  // HYG has no BP−RP: the pipeline derives it from B−V, so it is an estimate there
+  if (bpRp !== null) {
+    if (ref.kind === 'hyg') row('Colour BP−RP est.', fmt(bpRp), true);
+    else row('Colour BP−RP', fmt(bpRp));
+  }
   if (system?.star.mass != null) row('Mass', `${sig(system.star.mass)} M☉`);
   if (system?.star.radius != null) row('Radius', `${sig(system.star.radius)} R☉`);
 

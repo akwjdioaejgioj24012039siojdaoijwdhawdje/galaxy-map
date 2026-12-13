@@ -91,12 +91,50 @@ function componentFreeKey(s: string): string | null {
   return changed ? t.join('') : null;
 }
 
-function normalizeTokens(s: string): string[] {
-  const tokens = s
+function rawTokens(s: string): string[] {
+  return s
     .normalize('NFKD')
     .replace(/[̀-ͯ]/g, '')
     .toLowerCase()
     .split(/[^a-z0-9]+/);
+}
+
+const GREEK_FULL = Object.keys(GREEK)
+  .filter((k) => k.length > GREEK[k].length)
+  .concat('gliese');
+const shortOf = (w: string): string => (w === 'gliese' ? 'gj' : GREEK[w]);
+
+/** Query-only normalization for search-as-you-type: like normalizeQuery, but a token of >= 3 letters that is
+ *  a prefix of a Greek name or "gliese" ("alph", "epsil", "gli") maps to the short form, and a leading
+ *  Greek/Gliese word is split off a longer token ("alphacma" -> "alp" + "cma"), so that every prefix of
+ *  "alpha cma" lands on the same key as the full spelling. */
+export function expandQuery(s: string): string {
+  const out: string[] = [];
+  for (const t of rawTokens(s)) {
+    if (!t) continue;
+    const m = /^([a-z]+)(\d*)$/.exec(t);
+    if (m) {
+      const [, L, D] = m;
+      if (L.length >= 3) {
+        const full = GREEK_FULL.find((w) => w.startsWith(L));
+        if (full) {
+          out.push(shortOf(full) + D);
+          continue;
+        }
+        const lead = GREEK_FULL.find((w) => L.length > w.length && L.startsWith(w));
+        if (lead) {
+          out.push(shortOf(lead), ...normalizeTokens(L.slice(lead.length) + D));
+          continue;
+        }
+      }
+    }
+    out.push(...normalizeTokens(t));
+  }
+  return out.join('');
+}
+
+function normalizeTokens(s: string): string[] {
+  const tokens = rawTokens(s);
   const out: string[] = [];
   for (const t of tokens) {
     if (!t) continue;
@@ -177,7 +215,14 @@ export function search(index: SearchIndex, q: string, limit = 12): Result[] {
   const nq = normalizeQuery(q);
   const out: Result[] = [];
   if (!nq || limit <= 0) return out;
-  const seen = new Set<string>();
+  const nx = expandQuery(q);
+  // the plain key first (names such as "Alphard" start with a Greek word), then the prefix/split reading
+  runSearch(index, nq, limit, out, new Set());
+  if (nx && nx !== nq && out.length < limit) runSearch(index, nx, limit, out, new Set(out.map((r) => refKey(r.ref))));
+  return out;
+}
+
+function runSearch(index: SearchIndex, nq: string, limit: number, out: Result[], seen: Set<string>): Result[] {
   const add = (i: number): boolean => {
     const k = refKey(index.refs[i]);
     if (!seen.has(k)) {

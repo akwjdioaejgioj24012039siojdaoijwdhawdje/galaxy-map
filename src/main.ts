@@ -100,16 +100,16 @@ const picker = new Picker(
   () => ({ hyg: app.hyg, gaia: app.gaia, generated: app.generated, systems: app.systemLayer }),
   {
     onHover(ref, x, y) {
+      // the ring follows the hovered generated star, else the selected one (also when moving to a real star)
+      app.generated.highlight(ref?.kind === 'gen' && !app.local?.isOpen ? ref.star : selected?.kind === 'gen' ? selected.star : null);
       if (!ref || app.local?.isOpen) {
         hoverEl.hidden = true;
-        app.generated.highlight(selected?.kind === 'gen' ? selected.star : null);
         return;
       }
       hoverEl.textContent = starName(ref, app.starContext);
       hoverEl.className = ref.kind === 'gen' ? 'hud gen' : 'hud';
       hoverEl.style.transform = `translate(${x + 14}px, ${y + 10}px)`;
       hoverEl.hidden = false;
-      if (ref.kind === 'gen') app.generated.highlight(ref.star);
     },
     onSelect: (ref) => {
       if (!app.local?.isOpen) select(ref);

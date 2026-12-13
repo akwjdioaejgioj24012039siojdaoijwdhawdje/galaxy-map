@@ -115,4 +115,34 @@ describe('describeStar', () => {
     expect(info.planets.text).toMatch(/\(generated\)$/);
     expect(starName({ kind: 'gen', star }, ctx)).toBe('GEN-1.2.3-4');
   });
+
+  it('shows the planets of a Gaia star that is a catalogued host (position match), else "No known planets"', () => {
+    const base = { kind: 'gaia' as const, id: '9', absMagQ: 150, bpRpQ: 100 };
+    // matched host without planets in the catalogue: still "No known planets"
+    expect(describeStar({ ...base, pos: [0.001, 0, 600] }, ctx).planets.text).toBe('No known planets');
+    // a host with planets 600 pc away
+    const withPlanets: StarContext = {
+      ...ctx,
+      systems: [...systems.slice(0, 2), { ...systems[2], planets: systems[1].planets }],
+    };
+    const hit = describeStar({ ...base, pos: [0.001, 0, 600] }, withPlanets);
+    expect(hit.planets.text).toBe('1 known planet');
+    expect(hit.planets.names).toEqual(['Test Host b']);
+    expect(hit.ids).toContain('Far Host');
+    // angular 2" and 10 % distance: 0.5 pc sideways at 600 pc is ~170", too far; 0.004 pc is ~1.4"
+    expect(describeStar({ ...base, pos: [0.004, 0, 640] }, withPlanets).planets.names).toEqual(['Test Host b']);
+    expect(describeStar({ ...base, pos: [0.5, 0, 600] }, withPlanets).planets.text).toBe('No known planets');
+    expect(describeStar({ ...base, pos: [0.004, 0, 700] }, withPlanets).planets.text).toBe('No known planets');
+    expect(describeStar({ ...base, pos: [100, 0, 0] }, withPlanets).planets.text).toBe('No known planets');
+  });
+
+  it('marks the HYG colour index as estimated (derived from B−V) but not the Gaia one', () => {
+    const h = describeStar({ kind: 'hyg', index: 1 }, ctx);
+    const c = value(h, 'Colour BP−RP est.');
+    expect(c).toBeDefined();
+    expect(c!.gen).toBe(true);
+    expect(value(h, 'Colour BP−RP')).toBeUndefined();
+    const g = describeStar({ kind: 'gaia', id: '1', pos: [100, 0, 0], absMagQ: 150, bpRpQ: 100 }, ctx);
+    expect(value(g, 'Colour BP−RP')!.gen).toBe(false);
+  });
 });
