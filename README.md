@@ -35,8 +35,8 @@ python3 -m pipeline.gaia_octree     # MAX_STARS sets how many Gaia stars ship
 python3 -m pipeline.exoplanets
 ```
 
-The build turns each `.bin` data file into base64 `.bin.json` (`scripts/bin_json.mjs`), because the web host artifacts
-answer `.bin` requests with HTTP 415.
+The build turns each `.bin` data file into base64 `.bin.json` (`scripts/bin_json.mjs`), because one web host
+answered `.bin` requests with HTTP 415 when checked.
 
 ## Known limits
 
