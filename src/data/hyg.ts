@@ -1,3 +1,4 @@
+import { fetchBinary } from './binary';
 import { decodeStars, type DecodedStars } from './decode';
 
 export const HYG_FLAG_PROPER_NAME = 1;
@@ -10,9 +11,7 @@ export interface HygNameEntry {
 }
 
 export async function loadHygStars(signal?: AbortSignal): Promise<DecodedStars> {
-  const res = await fetch('data/hyg_stars.bin', { signal });
-  if (!res.ok) throw new Error(`hyg_stars.bin: HTTP ${res.status}`);
-  return decodeStars(await res.arrayBuffer(), 16);
+  return decodeStars(await fetchBinary('data/hyg_stars.bin', signal), 16);
 }
 
 /** Loads hyg_meta.json (large, load after first render). Returns index -> names. */

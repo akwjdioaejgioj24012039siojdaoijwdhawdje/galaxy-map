@@ -1,4 +1,5 @@
 import { Group, type PerspectiveCamera, type Points, type Ray, type ShaderMaterial } from 'three';
+import { fetchBinary } from '../data/binary';
 import { absMagFromQ, decodeStars, type DecodedStars } from '../data/decode';
 import { selectNodes, type OctreeManifest } from '../data/octree';
 import { createStarPoints, FALLBACK_ABS_MAG, STREAM_MAG_LIMIT } from './starMaterial';
@@ -150,10 +151,7 @@ export class OctreeLayer {
   private fetchPack(p: number): Promise<ArrayBuffer> {
     let pack = this.packs.get(p);
     if (!pack) {
-      pack = fetch(`${BASE}p_${p}.bin`).then((res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.arrayBuffer();
-      });
+      pack = fetchBinary(`${BASE}p_${p}.bin`);
       pack.catch(() => this.packs.delete(p)); // allow a retry
       this.packs.set(p, pack);
     }

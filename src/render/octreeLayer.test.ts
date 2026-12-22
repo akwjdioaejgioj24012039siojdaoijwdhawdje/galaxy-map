@@ -108,7 +108,7 @@ beforeEach(() => {
       return new Promise((resolve) => {
         pending.push({
           url,
-          resolve: () => resolve({ ok: true, arrayBuffer: async () => nodeBuffer() }),
+          resolve: () => resolve({ ok: true, json: async () => btoa(String.fromCharCode(...new Uint8Array(nodeBuffer()))) }),
         });
       });
     }),
@@ -145,7 +145,7 @@ describe('OctreeLayer streaming', () => {
     expect(first.length).toBeGreaterThan(0);
     clock += 300;
     layer.update(cam(1e7, 0, 0)); // everything but root becomes unwanted
-    expect(first.some((p) => !p.url.endsWith(`p_${packOf.get('r')}.bin`))).toBe(true);
+    expect(first.some((p) => !p.url.endsWith(`p_${packOf.get('r')}.bin.json`))).toBe(true);
     expect(layer.inflightCount).toBeLessThanOrEqual(1);
     for (const p of first) p.resolve(); // responses arrive anyway
     await tick();
@@ -220,7 +220,7 @@ describe('OctreeLayer packs', () => {
     layer.manifest = twoNodes();
     nodeBuffer = () => records(two);
     layer.update(cam(10, 10, 10));
-    expect(pending.map((p) => p.url)).toEqual(['data/octree/p_0.bin']);
+    expect(pending.map((p) => p.url)).toEqual(['data/octree/p_0.bin.json']);
     await flushAll();
     expect(layer.loadedNodeCount).toBe(2);
     expect(layer.loadedStarCount).toBe(3);

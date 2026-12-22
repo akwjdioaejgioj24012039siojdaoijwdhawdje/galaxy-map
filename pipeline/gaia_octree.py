@@ -1,4 +1,4 @@
-"""Gaia octree tiles: brightest MAX_STARS Gaia stars (minus HYG crossmatches) -> n_<id>.bin + manifest.json."""
+"""Gaia octree tiles: brightest MAX_STARS Gaia stars (minus HYG crossmatches) -> packs p_<k>.bin + manifest.json."""
 import glob
 import json
 import os

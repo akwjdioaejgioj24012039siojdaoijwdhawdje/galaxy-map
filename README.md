@@ -35,6 +35,9 @@ python3 -m pipeline.gaia_octree     # MAX_STARS sets how many Gaia stars ship
 python3 -m pipeline.exoplanets
 ```
 
+The build turns each `.bin` data file into base64 `.bin.json` (`scripts/bin_json.mjs`), because the web host artifacts
+answer `.bin` requests with HTTP 415.
+
 ## Known limits
 
 - Gaia measured 1.8 billion sources; this build ships the brightest 2 million with trustworthy distances.
