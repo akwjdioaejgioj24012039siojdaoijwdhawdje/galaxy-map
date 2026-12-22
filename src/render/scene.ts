@@ -10,6 +10,7 @@ import { starName, type StarContext } from '../ui/infoPanel';
 import { OctreeLayer } from './octreeLayer';
 import { absMagFromQ, type DecodedStars } from '../data/decode';
 import { GalaxyGlow } from './galaxyGlow';
+import { AdaptiveQuality } from './quality';
 import { SectorLayer } from './sectorLayer';
 import { SystemView, systemModelFor } from './systemView';
 import type { StarCounts } from '../ui/hud';
@@ -52,6 +53,7 @@ export class App {
   onCounts: ((c: StarCounts) => void) | null = null;
   /** System / planet view (created on first use); while it is active the galaxy is not drawn. */
   local: SystemView | null = null;
+  private readonly quality = new AdaptiveQuality();
   private hygCount = 0;
   /** current far-view opacity of the real-star layers */
   private realFade = 1;
@@ -238,6 +240,10 @@ export class App {
     const now = performance.now();
     const dt = (now - this.last) / 1000;
     this.last = now;
+    if (this.quality.tick(dt)) {
+      this.gaia.maxStars = this.quality.current.maxStars;
+      this.resize();
+    }
     if (this.local?.active) {
       this.local.frame(dt);
       return;
@@ -255,7 +261,7 @@ export class App {
   private readonly resize = (): void => {
     this.width = window.innerWidth;
     this.height = window.innerHeight;
-    const pr = Math.min(window.devicePixelRatio, 2);
+    const pr = Math.min(window.devicePixelRatio, this.quality.current.maxPixelRatio);
     this.renderer.setPixelRatio(pr);
     this.renderer.setSize(this.width, this.height, false);
     this.camera.aspect = this.width / this.height;

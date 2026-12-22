@@ -21,7 +21,11 @@ vi.mock('./starMaterial', async (importOriginal) => ({
 
 const { OctreeLayer } = await import('./octreeLayer');
 
+/** One node per pack, except in the shared-pack test. */
+const packOf = new Map<string, number>();
+
 function synth(depth: number): OctreeManifest {
+  packOf.clear();
   const nodes: Record<string, OctreeNode> = {};
   const build = (id: string, c: [number, number, number], h: number, d: number): void => {
     const k: string[] = [];
@@ -36,7 +40,8 @@ function synth(depth: number): OctreeManifest {
         build(id + i, cc, h / 2, d + 1);
       }
     }
-    nodes[id] = { c, h, n: 1, k };
+    nodes[id] = { c, h, n: 1, k, p: packOf.size, o: 0 };
+    packOf.set(id, packOf.size);
   };
   build('r', [0, 0, 0], 1000, 0);
   return { half: 1000, nodes };
@@ -44,7 +49,6 @@ function synth(depth: number): OctreeManifest {
 
 interface Pending {
   url: string;
-  signal: AbortSignal;
   resolve: () => void;
 }
 
@@ -98,13 +102,12 @@ beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
   vi.stubGlobal(
     'fetch',
-    vi.fn((url: string, init?: { signal?: AbortSignal }) => {
+    vi.fn((url: string) => {
       if (url.endsWith('manifest.json')) return Promise.resolve({ ok: true, json: async () => manifest });
-      // The stub ignores aborts on purpose: a late response must still be discarded by the layer.
+      // Pack downloads are never aborted: a late response must be discarded by the layer.
       return new Promise((resolve) => {
         pending.push({
           url,
-          signal: init!.signal!,
           resolve: () => resolve({ ok: true, arrayBuffer: async () => nodeBuffer() }),
         });
       });
@@ -135,16 +138,15 @@ describe('OctreeLayer streaming', () => {
     expect(layer.inflightCount).toBeGreaterThan(0);
   });
 
-  it('aborts unwanted fetches and a late response does not load the node', async () => {
+  it('drops unwanted nodes and a late response does not load them', async () => {
     const layer = await makeLayer();
     layer.update(cam(10, 10, 10));
     const first = pending.slice();
     expect(first.length).toBeGreaterThan(0);
     clock += 300;
     layer.update(cam(1e7, 0, 0)); // everything but root becomes unwanted
-    const dropped = first.filter((p) => !p.url.endsWith('n_r.bin'));
-    expect(dropped.length).toBeGreaterThan(0);
-    for (const p of dropped) expect(p.signal.aborted).toBe(true);
+    expect(first.some((p) => !p.url.endsWith(`p_${packOf.get('r')}.bin`))).toBe(true);
+    expect(layer.inflightCount).toBeLessThanOrEqual(1);
     for (const p of first) p.resolve(); // responses arrive anyway
     await tick();
     const wanted = selectNodes(manifest, [1e7, 0, 0], { fovY: Math.PI / 3, screenH: 720 });
@@ -183,7 +185,7 @@ describe('OctreeLayer streaming', () => {
     expect(layer.group.children.length).toBe(layer.loadedNodeCount);
   });
 
-  it('disposeAll aborts inflight fetches, disposes everything and ignores late responses', async () => {
+  it('disposeAll drops inflight nodes, disposes everything and ignores late responses', async () => {
     const layer = await makeLayer();
     layer.update(cam(10, 10, 10));
     const early = pending.splice(0, 2);
@@ -191,7 +193,6 @@ describe('OctreeLayer streaming', () => {
     await tick();
     const rest = pending.slice();
     layer.disposeAll();
-    for (const p of rest) expect(p.signal.aborted).toBe(true);
     for (const p of rest) p.resolve();
     await tick();
     expect(layer.loadedNodeCount).toBe(0);
@@ -200,10 +201,48 @@ describe('OctreeLayer streaming', () => {
   });
 });
 
+describe('OctreeLayer packs', () => {
+  const twoNodes = (): OctreeManifest => ({
+    half: 1000,
+    nodes: {
+      r: { c: [0, 0, 0], h: 1000, n: 1, k: ['r7'], p: 0, o: 0 },
+      r7: { c: [500, 500, 500], h: 500, n: 2, k: [], p: 0, o: 24 },
+    },
+  });
+  const two = [
+    { p: [1, 2, 3] as [number, number, number], M: 0, id: 1n },
+    { p: [400, 500, 600] as [number, number, number], M: 0, id: 2n },
+    { p: [410, 510, 610] as [number, number, number], M: 0, id: 3n },
+  ];
+
+  it('downloads a shared pack once and gives each node its own records', async () => {
+    const layer = await makeLayer();
+    layer.manifest = twoNodes();
+    nodeBuffer = () => records(two);
+    layer.update(cam(10, 10, 10));
+    expect(pending.map((p) => p.url)).toEqual(['data/octree/p_0.bin']);
+    await flushAll();
+    expect(layer.loadedNodeCount).toBe(2);
+    expect(layer.loadedStarCount).toBe(3);
+    expect(layer.findById(3n)).toEqual({ nodeId: 'r7', index: 1 });
+  });
+
+  it('rejects a truncated pack instead of half-loading a node', async () => {
+    const layer = await makeLayer();
+    layer.manifest = twoNodes();
+    nodeBuffer = () => records(two.slice(0, 2));
+    layer.update(cam(10, 10, 10));
+    await flushAll();
+    expect(layer.getNode('r')).toBeDefined();
+    expect(layer.getNode('r7')).toBeUndefined();
+  });
+});
+
 describe('OctreeLayer picking', () => {
   const ray = new Ray(new Vector3(0, 0, 0), new Vector3(1, 0, 0));
   async function loadRoot(stars: Parameters<typeof records>[0]) {
     manifest = synth(0);
+    manifest.nodes.r.n = stars.length;
     nodeBuffer = () => records(stars);
     const layer = await makeLayer();
     layer.update(cam(0, 0, 0));

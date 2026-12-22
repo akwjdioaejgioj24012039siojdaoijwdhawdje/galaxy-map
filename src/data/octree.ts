@@ -7,6 +7,9 @@ export interface OctreeNode {
   n: number;
   /** child ids */
   k: string[];
+  /** pack file index, and this node's byte offset in it */
+  p: number;
+  o: number;
 }
 
 export interface OctreeManifest {

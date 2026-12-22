@@ -3,7 +3,9 @@ import { absMagFromQ, decodeStars, type DecodedStars } from '../data/decode';
 import { selectNodes, type OctreeManifest } from '../data/octree';
 import { createStarPoints, FALLBACK_ABS_MAG, STREAM_MAG_LIMIT } from './starMaterial';
 import { ConePick } from './pickCone';
+import { QUALITY_LEVELS } from './quality';
 
+const RECORD_BYTES = 24;
 const BASE = 'data/octree/';
 const UPDATE_MS = 250;
 const MAX_CONCURRENT = 6;
@@ -29,11 +31,15 @@ export interface OctreePick {
 export class OctreeLayer {
   readonly group = new Group();
   manifest: OctreeManifest | null = null;
+  /** Most stars to select at once. */
+  maxStars = QUALITY_LEVELS[0].maxStars;
   /** Called whenever the set of loaded nodes changes. */
   onChange: (() => void) | null = null;
 
   private readonly loaded = new Map<string, Loaded>(); // insertion order = LRU order (oldest first)
   private readonly inflight = new Map<string, AbortController>();
+  /** Pack files (each holds several nodes), kept once downloaded so nodes can reload without the network. */
+  private readonly packs = new Map<number, Promise<ArrayBuffer>>();
   private readonly failedAt = new Map<string, number>();
   private wanted: string[] = [];
   private wantedSet = new Set<string>();
@@ -84,6 +90,7 @@ export class OctreeLayer {
     this.wanted = selectNodes(this.manifest, [p.x, p.y, p.z], {
       fovY: (camera.fov * Math.PI) / 180,
       screenH,
+      maxStars: this.maxStars,
     });
     this.wantedSet = new Set(this.wanted);
 
@@ -120,13 +127,13 @@ export class OctreeLayer {
     const ac = new AbortController();
     this.inflight.set(id, ac);
     try {
-      const res = await fetch(`${BASE}n_${id}.bin`, { signal: ac.signal });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const buf = await res.arrayBuffer();
+      const { p, o, n } = this.manifest!.nodes[id];
+      const pack = await this.fetchPack(p);
       // dropped while downloading: never half-load
       if (ac.signal.aborted || this.inflight.get(id) !== ac || this.disposed) return;
+      if (pack.byteLength < o + n * RECORD_BYTES) throw new Error(`pack ${p} is truncated`);
       this.inflight.delete(id);
-      this.addNode(id, decodeStars(buf, 24));
+      this.addNode(id, decodeStars(pack.slice(o, o + n * RECORD_BYTES), RECORD_BYTES));
     } catch (err) {
       if (this.inflight.get(id) === ac) this.inflight.delete(id);
       if (ac.signal.aborted) return;
@@ -137,6 +144,20 @@ export class OctreeLayer {
       this.pump();
       this.evict();
     }
+  }
+
+  /** Shared by every node in the pack, so it is not aborted when one of them is no longer wanted. */
+  private fetchPack(p: number): Promise<ArrayBuffer> {
+    let pack = this.packs.get(p);
+    if (!pack) {
+      pack = fetch(`${BASE}p_${p}.bin`).then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.arrayBuffer();
+      });
+      pack.catch(() => this.packs.delete(p)); // allow a retry
+      this.packs.set(p, pack);
+    }
+    return pack;
   }
 
   private addNode(id: string, stars: DecodedStars): void {
@@ -212,6 +233,7 @@ export class OctreeLayer {
     this.disposed = true;
     for (const ac of this.inflight.values()) ac.abort();
     this.inflight.clear();
+    this.packs.clear();
     for (const id of [...this.loaded.keys()]) this.dispose(id);
   }
 }

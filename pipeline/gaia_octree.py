@@ -164,15 +164,22 @@ def build_octree(pos: np.ndarray, absg: np.ndarray, node_cap: int = 16384, max_d
     return nodes
 
 
-def write_tiles(nodes, pos, bq, aq, source_id, half, out_dir=OUT_DIR) -> dict:
+PACK_BYTES = 2_000_000
+
+
+def write_tiles(nodes, pos, bq, aq, source_id, half, out_dir=OUT_DIR, pack_bytes=PACK_BYTES) -> dict:
+    """Write node records into packs p_<k>.bin of about pack_bytes, coarse levels first and neighbours together.
+
+    Packs keep the file count low for static hosting. The manifest gives each node its pack (p) and byte offset (o).
+    """
     os.makedirs(out_dir, exist_ok=True)
-    for f in glob.glob(os.path.join(out_dir, 'n_*.bin')):
-        os.remove(f)
+    for pattern in ('n_*.bin', 'p_*.bin'):
+        for f in glob.glob(os.path.join(out_dir, pattern)):
+            os.remove(f)
     sid = np.asarray(source_id, dtype=np.int64).view(np.uint64)
     manifest = {'half': half, 'nodes': {}}
-    total = 0
-    biggest = 0
-    for n in nodes:
+    packs = [bytearray()]
+    for n in sorted(nodes, key=lambda n: (len(n.id), n.id)):
         i = n.idx
         rec = np.zeros(len(i), dtype=[('xyz', '<f4', 3), ('bq', 'u1'), ('aq', 'u1'), ('pad', '<u2'),
                                        ('lo', '<u4'), ('hi', '<u4')])
@@ -180,14 +187,18 @@ def write_tiles(nodes, pos, bq, aq, source_id, half, out_dir=OUT_DIR) -> dict:
         rec['lo'] = (sid[i] & np.uint64(0xFFFFFFFF)).astype('<u4')
         rec['hi'] = (sid[i] >> np.uint64(32)).astype('<u4')
         data = rec.tobytes()
-        with open(os.path.join(out_dir, f'n_{n.id}.bin'), 'wb') as f:
+        if packs[-1] and len(packs[-1]) + len(data) > pack_bytes:
+            packs.append(bytearray())
+        manifest['nodes'][n.id] = {'c': list(n.center), 'h': n.half, 'n': len(i), 'k': n.children,
+                                   'p': len(packs) - 1, 'o': len(packs[-1])}
+        packs[-1] += data
+    for k, data in enumerate(packs):
+        with open(os.path.join(out_dir, f'p_{k}.bin'), 'wb') as f:
             f.write(data)
-        total += len(data)
-        biggest = max(biggest, len(data))
-        manifest['nodes'][n.id] = {'c': list(n.center), 'h': n.half, 'n': len(i), 'k': n.children}
     with open(os.path.join(out_dir, 'manifest.json'), 'w') as f:
         json.dump(manifest, f, separators=(',', ':'))
-    return {'nodes': len(nodes), 'total_bytes': total, 'max_file_bytes': biggest}
+    sizes = [len(d) for d in packs]
+    return {'nodes': len(nodes), 'packs': len(packs), 'total_bytes': sum(sizes), 'max_file_bytes': max(sizes)}
 
 
 def build(raw_dir=RAW_DIR, hyg_src=HYG_SRC, out_dir=OUT_DIR, max_stars=MAX_STARS, node_cap=16384) -> dict:

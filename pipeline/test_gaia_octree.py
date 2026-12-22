@@ -102,10 +102,10 @@ def test_end_to_end_build(tmp_path):
     man = json.loads((out / 'manifest.json').read_text())
     assert 'half' in man and man['nodes']
     for nid, v in man['nodes'].items():
-        assert set(v) == {'c', 'h', 'n', 'k'}
+        assert set(v) == {'c', 'h', 'n', 'k', 'p', 'o'}
     ids = []
     for nid, v in man['nodes'].items():
-        raw_bytes = (out / f'n_{nid}.bin').read_bytes()
+        raw_bytes = (out / f"p_{v['p']}.bin").read_bytes()[v['o']:v['o'] + 24 * v['n']]
         assert len(raw_bytes) == 24 * v['n']
         rec = np.frombuffer(raw_bytes, dtype=[('xyz', '<f4', 3), ('bq', 'u1'), ('aq', 'u1'), ('pad', '<u2'),
                                                ('lo', '<u4'), ('hi', '<u4')])

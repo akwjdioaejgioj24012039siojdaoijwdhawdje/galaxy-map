@@ -17,7 +17,7 @@ function synth(depth: number, n = 100): OctreeManifest {
         build(id + i, cc, h / 2, d + 1);
       }
     }
-    nodes[id] = { c, h, n, k };
+    nodes[id] = { c, h, n, k, p: 0, o: 0 };
   };
   build('r', [0, 0, 0], 1000, 0);
   return { half: 1000, nodes };

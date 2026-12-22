@@ -25,7 +25,7 @@ describe('legendCounts', () => {
   it('sums real stars (HYG + loaded Gaia) and shows generated stars separately', () => {
     expect(legendCounts({ hyg: 109401, gaia: 1234567, generated: 0 })).toEqual({
       real: 'Real: 1,343,968 stars loaded (HYG + Gaia DR3)',
-      generated: 'Generated: none shown here',
+      generated: 'Generated: the galaxy glow only',
     });
     expect(legendCounts({ hyg: 109401, gaia: 0, generated: 45210 }).generated).toBe('Generated (est.): 45,210 stars shown');
   });

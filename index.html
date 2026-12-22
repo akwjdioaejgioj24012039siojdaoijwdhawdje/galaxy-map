@@ -108,6 +108,9 @@
       .planet-panel dt { color: var(--dim); }
       .planet-panel dd { margin: 0; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
       .planet-panel .note { margin: 8px 0 0; font-size: 12px; font-style: italic; }
+      @media (max-width: 720px) {
+        #intro { width: calc(100vw - 24px); bottom: 84px; white-space: normal; font-size: 13px; }
+      }
     </style>
   </head>
   <body>
@@ -123,7 +126,7 @@
     <footer id="legend" class="hud">
       <div class="counts">
         <span class="real" id="legend-real">Real: loading…</span>
-        <span class="gen" id="legend-gen" title="Stars far from the Sun are generated from a Milky Way density model (marked in violet); only the brightest ~0.2% of them are shown.">Generated: none shown here</span>
+        <span class="gen" id="legend-gen" title="Stars far from the Sun are generated from a Milky Way density model (marked in violet); only the brightest ~0.2% of them are shown.">Generated: the galaxy glow only</span>
         <span class="credits">Data: <a href="https://www.cosmos.esa.int/gaia">ESA/Gaia/DPAC</a> · <a href="https://github.com/astronexus/HYG-Database">HYG</a> (CC BY-SA 4.0) · <a href="https://github.com/OpenExoplanetCatalogue/open_exoplanet_catalogue">Open Exoplanet Catalogue</a></span>
       </div>
     </footer>
