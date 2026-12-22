@@ -7,6 +7,8 @@ import {
   SECTOR_STAR_BUDGET,
   expectedSectorCount,
   generateSector,
+  MIN_GEN_ABS_MAG,
+  makeStar,
   sectorCenter,
   selectSectors,
 } from './sectors';
@@ -101,5 +103,18 @@ describe('selectSectors', () => {
   });
   it('ignores non-finite camera positions', () => {
     expect(selectSectors([NaN, 0, 0])).toEqual([]);
+  });
+});
+
+describe('makeStar', () => {
+  it('clamps the most luminous generated stars to the absMag range the renderer can encode', () => {
+    // a 20 Msun O star would be ~-10.4 mag; the absMag quantisation floor is -10
+    const s = makeStar(20, false, () => 0.5);
+    expect(MIN_GEN_ABS_MAG).toBe(-10);
+    expect(s.absMag).toBe(-10);
+    expect(s.spect.startsWith('O')).toBe(true);
+  });
+  it('leaves ordinary stars unclamped', () => {
+    expect(makeStar(1, false, () => 0.5).absMag).toBeGreaterThan(4);
   });
 });

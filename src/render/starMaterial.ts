@@ -30,6 +30,19 @@ export const DEFAULT_MAG_LIMIT = 8;
 /** magLimit of the streamed layers (Gaia octree nodes, generated sectors). */
 export const STREAM_MAG_LIMIT = 9;
 
+/** Camera distance from the Sun (pc) where the real-star layers (HYG, Gaia) start / finish fading out. */
+export const REAL_FADE_START = 6000;
+export const REAL_FADE_END = 20000;
+
+/** Opacity of the real-star layers for a camera `distPc` from the Sun: 1 up to 6 kpc, smoothly 0 by 20 kpc,
+ *  so in far views the generated galaxy reads cleanly instead of the Sun's neighbourhood forming a bright
+ *  smudge (the star shader keeps a minimum alpha at any distance). Non-finite distances count as far. */
+export function realStarFade(distPc: number): number {
+  if (!(distPc < Infinity)) return 0;
+  const t = Math.min(1, Math.max(0, (distPc - REAL_FADE_START) / (REAL_FADE_END - REAL_FADE_START)));
+  return 1 - t * t * (3 - 2 * t);
+}
+
 /** Absolute magnitude assumed when the catalog has none (roughly Sun-like). */
 export const FALLBACK_ABS_MAG = 5;
 
@@ -41,6 +54,7 @@ attribute vec3 color;
 uniform float uMagLimit;
 uniform float uMinAlpha;
 uniform float uPixelRatio;
+uniform float uFade;
 varying vec3 vColor;
 varying float vAlpha;
 void main() {
@@ -50,7 +64,7 @@ void main() {
   float m = absMag + 5.0 * (log2(d) * 0.30103 - 1.0);
   float b = uMagLimit - m;
   gl_PointSize = clamp(1.2 + b * 1.5, 1.0, 12.0) * uPixelRatio;
-  vAlpha = clamp(0.35 + b * 0.22, uMinAlpha, 1.0);
+  vAlpha = clamp(0.35 + b * 0.22, uMinAlpha, 1.0) * uFade;
   vColor = color;
   gl_Position = projectionMatrix * mvPosition;
   #include <logdepthbuf_vertex>
@@ -108,6 +122,8 @@ export function createStarPoints(data: StarData, opts: StarPointsOptions = {}): 
       uMagLimit: { value: opts.magLimit ?? DEFAULT_MAG_LIMIT },
       uMinAlpha: { value: opts.minAlpha ?? 0.12 },
       uPixelRatio: { value: opts.pixelRatio ?? 1 },
+      // layer opacity (far-view fade of the real-star layers, see realStarFade)
+      uFade: { value: 1 },
     },
     blending: AdditiveBlending,
     transparent: true,

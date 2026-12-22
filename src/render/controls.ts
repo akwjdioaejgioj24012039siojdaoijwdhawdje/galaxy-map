@@ -26,6 +26,11 @@ export function flightAt(
   return { focus: out, distance: clampDist(Math.exp(l0 + (l1 - l0) * e + rise)) };
 }
 
+const isTextField = (t: EventTarget | null): boolean => {
+  const tag = (t as HTMLElement | null)?.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || (t as HTMLElement | null)?.isContentEditable === true;
+};
+
 interface Flight {
   from: Vector3;
   to: Vector3;
@@ -45,9 +50,9 @@ export class Controls {
 
   private readonly keys = new Set<string>();
   private flight: Flight | null = null;
-  private dragging = false;
-  private lastX = 0;
-  private lastY = 0;
+  /** Pointers currently down (id -> last position): one drags the view, two pinch-zoom. */
+  private readonly pointers = new Map<number, { x: number; y: number }>();
+  private pinchDist = 0;
   private readonly tmp = new Vector3();
   private readonly fwd = new Vector3();
   private readonly right = new Vector3();
@@ -59,6 +64,7 @@ export class Controls {
     dom.addEventListener('pointerdown', this.onDown);
     window.addEventListener('pointermove', this.onMove);
     window.addEventListener('pointerup', this.onUp);
+    window.addEventListener('pointercancel', this.onUp);
     dom.addEventListener('wheel', this.onWheel, { passive: false });
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
@@ -113,6 +119,7 @@ export class Controls {
     this.dom.removeEventListener('pointerdown', this.onDown);
     window.removeEventListener('pointermove', this.onMove);
     window.removeEventListener('pointerup', this.onUp);
+    window.removeEventListener('pointercancel', this.onUp);
     this.dom.removeEventListener('wheel', this.onWheel);
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
@@ -156,24 +163,41 @@ export class Controls {
   }
 
   private readonly onDown = (e: PointerEvent): void => {
-    if (e.button !== 0) return;
-    this.dragging = true;
-    this.lastX = e.clientX;
-    this.lastY = e.clientY;
+    if (e.button !== 0 || this.pointers.size >= 2) return;
+    this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (this.pointers.size === 2) {
+      this.pinchDist = this.pointerSpread();
+      this.cancelFlight();
+    }
   };
 
   private readonly onMove = (e: PointerEvent): void => {
-    if (!this.dragging) return;
-    this.yaw -= (e.clientX - this.lastX) * 0.005;
-    this.pitch += (e.clientY - this.lastY) * 0.005;
-    this.clampPitch();
-    this.lastX = e.clientX;
-    this.lastY = e.clientY;
+    const p = this.pointers.get(e.pointerId);
+    if (!p) return;
+    if (this.pointers.size === 1) {
+      this.yaw -= (e.clientX - p.x) * 0.005;
+      this.pitch += (e.clientY - p.y) * 0.005;
+      this.clampPitch();
+    }
+    p.x = e.clientX;
+    p.y = e.clientY;
+    if (this.pointers.size === 2) {
+      // pinch: finger spread scales the orbit distance (spread x2 -> half as far)
+      const d = this.pointerSpread();
+      if (this.pinchDist > 0 && d > 0) this.distance = clampDist((this.distance * this.pinchDist) / d);
+      this.pinchDist = d;
+    }
   };
 
-  private readonly onUp = (): void => {
-    this.dragging = false;
+  private readonly onUp = (e: PointerEvent): void => {
+    this.pointers.delete(e.pointerId);
+    this.pinchDist = 0;
   };
+
+  private pointerSpread(): number {
+    const [a, b] = [...this.pointers.values()];
+    return a && b ? Math.hypot(a.x - b.x, a.y - b.y) : 0;
+  }
 
   private readonly onWheel = (e: WheelEvent): void => {
     e.preventDefault();
@@ -183,7 +207,9 @@ export class Controls {
   };
 
   private readonly onKeyDown = (e: KeyboardEvent): void => {
-    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+    if (isTextField(e.target)) return;
+    // Ctrl/Cmd/Alt + key are browser or OS shortcuts (Ctrl+W, Cmd+S, ...), not flight
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     const k = e.key.toLowerCase();
     if ('wasdqe'.includes(k) && k.length === 1) {
       this.cancelFlight();

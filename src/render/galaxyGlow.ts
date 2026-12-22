@@ -24,7 +24,7 @@ import { GALACTIC_CENTER_SCENE } from '../core/coords';
 import { armInfo, BAR_ANGLE_DEG, galactocentricToScene } from '../gen/galaxyModel';
 import { gaussian, hash3, mulberry32 } from '../gen/rng';
 
-/** Far view of the whole Milky Way: 300k static glow points sampled from the galaxyModel density
+/** Far view of the whole Milky Way: ~280k static glow points sampled from the galaxyModel density
  *  (bulge/bar, old disc, young arm stars, HII knots) plus darkening dust points and an additive bulge sprite.
  *  Points within ~1.5 kpc of the camera fade out, and the real-data bubble around the Sun is suppressed while
  *  the camera is near it, so the glow never drowns real stars.
@@ -32,8 +32,6 @@ import { gaussian, hash3, mulberry32 } from '../gen/rng';
  *  The glow is rendered linearly into a half-resolution HalfFloat target (cheap fill rate) and composited
  *  with a luminance tone map (1 - exp(-k L)) so the bright bulge stays warm yellow instead of clipping to
  *  white. Call render() before the main scene render; add `group` (the composite quad) to the main scene. */
-
-export const GLOW_POINT_COUNT = 300_000;
 
 interface Population {
   n: number;
@@ -172,6 +170,9 @@ const POPULATIONS: Record<string, Population> = {
   },
 };
 
+/** Number of glow (non-dust) points. */
+export const GLOW_POINT_COUNT = Object.values(POPULATIONS).reduce((t, p) => t + p.n, 0);
+
 const DUST: Population = {
   n: 18_000,
   size: 380,
@@ -198,16 +199,22 @@ interface Sampled {
   size: Float32Array;
 }
 
-function sample(pops: Population[], seed: number): Sampled {
+/** Fills a Sampled from `pops`, yielding every ~4k points so the work can be spread over several tasks. */
+function* sampleSteps(pops: Population[], seed: number): Generator<void, Sampled> {
   const n = pops.reduce((t, p) => t + p.n, 0);
   const pos = new Float32Array(n * 3);
   const color = new Float32Array(n * 3);
   const size = new Float32Array(n);
   const rand = mulberry32(seed);
   let i = 0;
+  let nextYield = 4096;
   for (const p of pops) {
     const end = i + p.n;
     while (i < end) {
+      if (i >= nextYield) {
+        nextYield += 4096;
+        yield;
+      }
       const s = p.propose(rand);
       if (!s) continue;
       const [cx, cy, cz] = galactocentricToScene(s[0], s[1], s[2]);
@@ -226,6 +233,61 @@ function sample(pops: Population[], seed: number): Sampled {
     }
   }
   return { pos, color, size };
+}
+
+export interface GlowSamples {
+  glow: Sampled;
+  dust: Sampled;
+}
+
+function* glowSteps(seed: number): Generator<void, GlowSamples> {
+  const glow = yield* sampleSteps(Object.values(POPULATIONS), seed);
+  const dust = yield* sampleSteps([DUST], seed + 1);
+  return { glow, dust };
+}
+
+/** All glow and dust points, synchronously (~300 ms). */
+export function sampleGlow(seed: number): GlowSamples {
+  const it = glowSteps(seed);
+  for (;;) {
+    const r = it.next();
+    if (r.done) return r.value;
+  }
+}
+
+export interface ChunkOptions {
+  /** Work per task, ms. */
+  sliceMs?: number;
+  /** Schedules the next slice (default: a macrotask, so frames render between slices). */
+  yieldTask?: (fn: () => void) => void;
+}
+
+/** Same result as sampleGlow, computed in short slices across tasks so it never blocks a frame for long. */
+export function sampleGlowChunked(seed: number, opts: ChunkOptions = {}): Promise<GlowSamples> {
+  const sliceMs = opts.sliceMs ?? 8;
+  const yieldTask = opts.yieldTask ?? ((fn: () => void) => setTimeout(fn, 0));
+  const it = glowSteps(seed);
+  return new Promise((resolve, reject) => {
+    const step = (): void => {
+      try {
+        const t0 = performance.now();
+        for (;;) {
+          const r = it.next();
+          if (r.done) return resolve(r.value);
+          if (performance.now() - t0 >= sliceMs) break;
+        }
+        yieldTask(step);
+      } catch (err) {
+        reject(err);
+      }
+    };
+    yieldTask(step);
+  });
+}
+
+/** Whether the glow pass is worth drawing at this composite exposure. */
+export function glowDrawn(exposure: number): boolean {
+  return exposure > 1e-3;
 }
 
 const vertexShader = /* glsl */ `
@@ -378,29 +440,28 @@ const BULGE_SPRITE_SIZE = 6000; // pc
 const BULGE_SPRITE_OPACITY = 0.55;
 
 export class GalaxyGlow {
-  /** Composite quad; add to the main scene. */
+  /** Composite quad; add to the main scene. Hidden until the points are sampled. */
   readonly group = new Group();
+  /** Resolves once the glow points exist (sampled in slices off the critical path). */
+  readonly ready: Promise<void>;
   private readonly glowScene = new Scene();
   private readonly target = new WebGLRenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false });
   private readonly composite: Mesh<PlaneGeometry, ShaderMaterial>;
-  private readonly glow: Points;
-  private readonly dust: Points;
+  private glow: Points | null = null;
+  private dust: Points | null = null;
   private readonly bulge: Sprite;
   private pixelRatio = 1;
+  /** false while the composite exposure is ~0: the glow pass is skipped entirely */
+  private drawn = true;
 
   constructor(seed = 20261213) {
-    this.glow = makePoints(sample(Object.values(POPULATIONS), seed), glowFragment, false);
-    this.dust = makePoints(sample([DUST], seed + 1), dustFragment, true);
     this.bulge = new Sprite(
       new SpriteMaterial({ map: bulgeTexture(), blending: AdditiveBlending, depthWrite: false, depthTest: false, transparent: true }),
     );
     this.bulge.position.copy(GC);
     this.bulge.scale.setScalar(BULGE_SPRITE_SIZE);
     // draw order: glow, bulge sprite, then dust darkens both; real/generated stars draw after
-    this.glow.renderOrder = -3;
     this.bulge.renderOrder = -2;
-    this.dust.renderOrder = -1;
-    this.glowScene.add(this.glow, this.bulge, this.dust);
     this.composite = new Mesh(
       new PlaneGeometry(2, 2),
       new ShaderMaterial({
@@ -416,10 +477,19 @@ export class GalaxyGlow {
     this.composite.frustumCulled = false;
     this.composite.renderOrder = -10;
     this.group.add(this.composite);
+    this.group.visible = false;
+    this.ready = sampleGlowChunked(seed).then(({ glow, dust }) => {
+      this.glow = makePoints(glow, glowFragment, false);
+      this.dust = makePoints(dust, dustFragment, true);
+      this.glow.renderOrder = -3;
+      this.dust.renderOrder = -1;
+      this.glowScene.add(this.glow, this.bulge, this.dust);
+      this.group.visible = true;
+    });
   }
 
   get pointCount(): number {
-    return this.glow.geometry.getAttribute('position').count + this.dust.geometry.getAttribute('position').count;
+    return (this.glow?.geometry.getAttribute('position').count ?? 0) + (this.dust?.geometry.getAttribute('position').count ?? 0);
   }
 
   /** CSS size and device pixel ratio of the main canvas. */
@@ -430,7 +500,7 @@ export class GalaxyGlow {
 
   /** Render the glow into its target; call before rendering the main scene. */
   render(renderer: WebGLRenderer, camera: PerspectiveCamera): void {
-    if (!this.group.visible) return;
+    if (!this.group.visible || !this.drawn) return;
     const prev = renderer.getRenderTarget();
     renderer.setRenderTarget(this.target);
     renderer.clear(true, false, false);
@@ -439,11 +509,15 @@ export class GalaxyGlow {
   }
 
   update(camera: PerspectiveCamera, screenH: number): void {
+    if (!this.glow || !this.dust) return;
     const cam = camera.position;
     const local = 1 - smooth(6000, 15000, cam.length());
     const dGC = cam.distanceTo(GC);
     const inside = 1 - smooth(14000, 30000, dGC);
-    this.composite.material.uniforms.uExposure.value = EXPOSURE * (1 - (1 - INSIDE_EXPOSURE) * inside);
+    const exposure = EXPOSURE * (1 - (1 - INSIDE_EXPOSURE) * inside);
+    this.composite.material.uniforms.uExposure.value = exposure;
+    this.drawn = glowDrawn(exposure);
+    this.composite.visible = this.drawn;
     (this.dust.material as ShaderMaterial).uniforms.uGain.value = 1 - (1 - INSIDE_DUST) * inside;
     const scale = screenH / (2 * Math.tan((camera.fov * Math.PI) / 360));
     for (const p of [this.glow, this.dust]) {

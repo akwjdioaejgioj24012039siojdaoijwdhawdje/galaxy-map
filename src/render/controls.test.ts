@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
-import { Vector3 } from 'three';
-import { flightAt, MAX_DISTANCE, MIN_DISTANCE } from './controls';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { PerspectiveCamera, Vector3 } from 'three';
+import { Controls, flightAt, MAX_DISTANCE, MIN_DISTANCE } from './controls';
 
 describe('flightAt', () => {
   const a = new Vector3(0, 0, 0);
@@ -30,5 +30,62 @@ describe('flightAt', () => {
     const s = flightAt(a, a, 1, 1, 0.5);
     expect(s.distance).toBeCloseTo(1);
     expect(s.focus.toArray()).toEqual([0, 0, 0]);
+  });
+});
+
+describe('Controls input', () => {
+  // node has no DOM: window and the canvas are plain EventTargets, events carry the fields Controls reads
+  const ev = (type: string, fields: Record<string, unknown>): Event => Object.assign(new Event(type), fields);
+  const ptr = (type: string, id: number, x: number, y: number, pointerType = 'touch'): Event =>
+    ev(type, { pointerId: id, clientX: x, clientY: y, button: 0, pointerType, preventDefault() {} });
+
+  let win: EventTarget;
+  let dom: EventTarget;
+  let controls: Controls;
+  beforeEach(() => {
+    win = new EventTarget();
+    vi.stubGlobal('window', win);
+    dom = new EventTarget();
+    controls = new Controls(new PerspectiveCamera(), dom as unknown as HTMLElement);
+    controls.setView(new Vector3(), 10, new Vector3(1, 0, 0));
+  });
+  afterEach(() => {
+    controls.dispose();
+    vi.unstubAllGlobals();
+  });
+
+  it('flies on WASD but ignores keys held with Ctrl, Meta or Alt (browser shortcuts)', () => {
+    for (const mod of ['ctrlKey', 'metaKey', 'altKey']) {
+      win.dispatchEvent(ev('keydown', { key: 'w', [mod]: true }));
+      controls.update(0.05);
+      expect(controls.focus.length()).toBe(0);
+    }
+    win.dispatchEvent(ev('keydown', { key: 'w' }));
+    controls.update(0.05);
+    expect(controls.focus.length()).toBeGreaterThan(0);
+  });
+
+  it('stops dragging on pointercancel', () => {
+    dom.dispatchEvent(ptr('pointerdown', 1, 100, 100, 'mouse'));
+    win.dispatchEvent(ptr('pointercancel', 1, 100, 100, 'mouse'));
+    const yaw = controls.yaw;
+    win.dispatchEvent(ptr('pointermove', 1, 300, 100, 'mouse'));
+    expect(controls.yaw).toBe(yaw);
+  });
+
+  it('zooms with a two-finger pinch without rotating', () => {
+    const { yaw, pitch } = controls;
+    dom.dispatchEvent(ptr('pointerdown', 1, 100, 100));
+    dom.dispatchEvent(ptr('pointerdown', 2, 200, 100));
+    // fingers spread to twice the distance -> twice as close
+    win.dispatchEvent(ptr('pointermove', 2, 300, 100));
+    expect(controls.distance).toBeCloseTo(5);
+    expect(controls.yaw).toBe(yaw);
+    expect(controls.pitch).toBe(pitch);
+    // lifting one finger ends the pinch; the remaining finger does not jump the view
+    win.dispatchEvent(ptr('pointerup', 2, 300, 100));
+    win.dispatchEvent(ptr('pointermove', 1, 100, 100));
+    expect(controls.yaw).toBe(yaw);
+    expect(Number.isFinite(controls.distance)).toBe(true);
   });
 });

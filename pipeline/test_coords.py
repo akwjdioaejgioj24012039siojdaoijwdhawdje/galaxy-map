@@ -15,6 +15,11 @@ def test_north_galactic_pole():
     assert np.allclose(f(192.85948, 27.12825, 1.0), [0, 1, 0], atol=1e-4)
 
 
+def test_galactic_l90_maps_to_minus_z():
+    # galactic l=90, b=0 is galactic +y; scene Z = -y
+    assert np.allclose(f(318.00439, 48.32964, 100.0), [0, 0, -100], atol=1e-3)
+
+
 def test_zero_distance():
     assert np.allclose(f(0, 0, 0), [0, 0, 0])
 

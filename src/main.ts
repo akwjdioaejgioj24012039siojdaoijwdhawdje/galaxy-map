@@ -7,6 +7,7 @@ import { refKey, SearchBox, type StarRef } from './ui/search';
 import { generateSector } from './gen/sectors';
 import { generatePlanets } from './gen/planets';
 import { classifyPlanet } from './core/planetClass';
+import { legendCounts, showIntroHint, startFpsCounter } from './ui/hud';
 
 const app = new App({
   canvas: document.getElementById('c') as HTMLCanvasElement,
@@ -14,9 +15,26 @@ const app = new App({
   status: document.getElementById('status') as HTMLElement,
 });
 
+// --- HUD: legend counts, FPS, intro hint --------------------------------------------------------
+const legendReal = document.getElementById('legend-real') as HTMLElement;
+const legendGen = document.getElementById('legend-gen') as HTMLElement;
+app.onCounts = (c) => {
+  const t = legendCounts(c);
+  legendReal.textContent = t.real;
+  legendGen.textContent = t.generated;
+};
+startFpsCounter(document.getElementById('fps') as HTMLElement);
+// the error itself is shown in the HUD status line by App
+app.ready.catch(() => {});
+
 // Named starting views (URL hash), also used by scripts/screenshot.mjs.
+const GC_DIR = new Vector3(...GALACTIC_CENTER_SCENE).normalize();
+/** Orbit distance of the start view: just behind the Sun (pc), so the sky looks as from the Solar System. */
+const HOME_DISTANCE = 0.0001;
 const ORION = new Vector3(...equatorialToScene(83.8, -1.2, 1));
 const views: Record<string, () => void> = {
+  // default: at the Sun, looking toward the Galactic Centre (Sagittarius)
+  home: () => app.controls.setView(new Vector3(), HOME_DISTANCE, GC_DIR),
   orion: () => app.controls.setView(new Vector3(), 0.0001, ORION), // naked-eye sky from the Sun
   local: () => app.controls.setView(new Vector3(), 40, new Vector3(1, -0.4, 0.3)),
   bubble: () => app.controls.setView(new Vector3(), 2500, new Vector3(1, -0.5, 0.4)),
@@ -25,7 +43,11 @@ const views: Record<string, () => void> = {
   // in the disc ~3.4 kpc from the Sun (generated sectors around), looking toward the Galactic Centre
   outer: () => app.controls.setView(new Vector3(3500, 0, 0), 150, new Vector3(1, -0.12, 0.3)),
 };
-(views[location.hash.slice(1)] ?? views.local)();
+const startView = location.hash.slice(1);
+(Object.hasOwn(views, startView) ? views[startView] : views.home)();
+if (!startView || startView === 'home') {
+  showIntroHint(document.getElementById('intro') as HTMLElement, app.renderer.domElement, document.getElementById('search') as HTMLElement);
+}
 
 // Named system / planet views (for screenshots): `#system-sol`, `#planet-earth`, ...
 async function openNamedSystem(system: string, planet?: string): Promise<void> {
@@ -98,7 +120,8 @@ const hoverEl = document.getElementById('hover') as HTMLElement;
 const picker = new Picker(
   app.renderer.domElement,
   app.camera,
-  () => ({ hyg: app.hyg, gaia: app.gaia, generated: app.generated, systems: app.systemLayer }),
+  // faded-out real stars (far views) are not pickable
+  () => ({ hyg: app.hygPoints?.visible === false ? null : app.hyg, gaia: app.gaia, generated: app.generated, systems: app.systemLayer }),
   {
     onHover(ref, x, y) {
       // the ring follows the hovered generated star, else the selected one (also when moving to a real star)

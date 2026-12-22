@@ -9,7 +9,7 @@ vi.mock('./starMaterial', async (importOriginal) => ({
   createStarPoints: () => {
     const geometry = new BufferGeometry();
     geometry.setAttribute('position', new Float32BufferAttribute([0, 0, 0], 3));
-    const material = new ShaderMaterial({ uniforms: { uPixelRatio: { value: 1 } } });
+    const material = new ShaderMaterial({ uniforms: { uPixelRatio: { value: 1 }, uFade: { value: 1 } } });
     const geoDispose = vi.fn();
     const matDispose = vi.fn();
     geometry.dispose = geoDispose as unknown as () => void;
@@ -237,5 +237,25 @@ describe('OctreeLayer picking', () => {
     ]);
     expect(layer.findById(4472832130942575872n)).toEqual({ nodeId: 'r', index: 0 });
     expect(layer.findById(123n)).toBeNull();
+  });
+});
+
+describe('OctreeLayer fade', () => {
+  it('applies the far-view fade to loaded and later-loaded nodes, hiding the layer at 0', async () => {
+    const layer = await makeLayer();
+    layer.update(cam(10, 10, 10));
+    await flushAll();
+    expect(created.length).toBeGreaterThan(0);
+    layer.setFade(0.25);
+    for (const c of created) expect(c.material.uniforms.uFade.value).toBe(0.25);
+    const before = created.length;
+    clock += 300;
+    layer.update(cam(-900, -900, -900));
+    await flushAll();
+    expect(created.length).toBeGreaterThan(before);
+    for (const c of created.slice(before)) expect(c.material.uniforms.uFade.value).toBe(0.25);
+    expect(layer.group.visible).toBe(true);
+    layer.setFade(0);
+    expect(layer.group.visible).toBe(false);
   });
 });

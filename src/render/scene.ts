@@ -1,6 +1,6 @@
 import { PerspectiveCamera, Scene, Vector3, WebGLRenderer, type Points, type ShaderMaterial } from 'three';
 import { Controls } from './controls';
-import { createStarPoints, FALLBACK_ABS_MAG } from './starMaterial';
+import { createStarPoints, FALLBACK_ABS_MAG, realStarFade } from './starMaterial';
 import { LabelLayer, type LabelCandidate } from './labels';
 import { HYG_FLAG_PROPER_NAME, loadHygNames, loadHygStars, type HygNameEntry } from '../data/hyg';
 import { loadSystems, type SystemRecord } from '../data/systems';
@@ -12,6 +12,7 @@ import { absMagFromQ, type DecodedStars } from '../data/decode';
 import { GalaxyGlow } from './galaxyGlow';
 import { SectorLayer } from './sectorLayer';
 import { SystemView, systemModelFor } from './systemView';
+import type { StarCounts } from '../ui/hud';
 
 export interface AppElements {
   canvas: HTMLCanvasElement;
@@ -47,9 +48,13 @@ export class App {
   onSearchReady: (() => void) | null = null;
   /** Called when systems.json is loaded. */
   onSystemsLoaded: (() => void) | null = null;
+  /** Called whenever the number of real (loaded) or generated (shown) stars changes. */
+  onCounts: ((c: StarCounts) => void) | null = null;
   /** System / planet view (created on first use); while it is active the galaxy is not drawn. */
   local: SystemView | null = null;
-  private hygStatus = '';
+  private hygCount = 0;
+  /** current far-view opacity of the real-star layers */
+  private realFade = 1;
   private systemsPromise: Promise<SystemRecord[]> | null = null;
   private namesPromise: Promise<Map<number, HygNameEntry>> | null = null;
   /** Resolves once the HYG stars are on screen. */
@@ -72,6 +77,12 @@ export class App {
     this.scene.add(this.gaia.group);
     this.gaia.onChange = () => this.updateStatus();
     this.ready = this.loadStars();
+    this.ready.catch((err) => {
+      // shown in the HUD, not only in the console
+      el.status.textContent = "Couldn't load star data";
+      el.status.classList.add('error');
+      console.error('star data failed to load', err);
+    });
     // after the first stars are drawing: planet systems, then the search index
     this.ready.then(() => this.prepareSearch()).catch(() => {});
     this.gaia.init().catch((err) => console.error('octree manifest failed to load', err));
@@ -84,18 +95,15 @@ export class App {
 
   private async loadStars(): Promise<void> {
     this.el.status.textContent = 'Loading stars…';
-    let hyg: DecodedStars;
-    try {
-      hyg = await loadHygStars();
-      this.hyg = hyg;
-      this.hygPoints = createStarPoints(hyg, { pixelRatio: this.renderer.getPixelRatio() });
-      this.scene.add(this.hygPoints);
-      this.hygStatus = `${hyg.bpRpQ.length.toLocaleString('en-US')} real stars (HYG)`;
-      this.updateStatus();
-    } catch (err) {
-      this.el.status.textContent = 'Could not load star data.';
-      throw err;
-    }
+    const hyg = await loadHygStars();
+    this.hyg = hyg;
+    this.hygPoints = createStarPoints(hyg, { pixelRatio: this.renderer.getPixelRatio() });
+    (this.hygPoints.material as ShaderMaterial).uniforms.uFade.value = this.realFade;
+    this.hygPoints.visible = this.realFade > 0.001;
+    this.scene.add(this.hygPoints);
+    this.hygCount = hyg.bpRpQ.length;
+    this.el.status.textContent = '';
+    this.updateStatus();
     // names are large: fetch after the stars are drawing
     this.namesPromise = loadHygNames();
     this.namesPromise
@@ -205,18 +213,19 @@ export class App {
   }
 
   private updateStatus(): void {
-    if (!this.hygStatus) return;
-    const g = this.gaia.loadedStarCount;
-    const real = g > 0 ? `${this.hygStatus} · ${g.toLocaleString('en-US')} Gaia stars loaded` : this.hygStatus;
-    const n = this.generated.shownStarCount;
-    if (n === 0) {
-      this.el.status.textContent = real;
-      return;
+    this.onCounts?.({ hyg: this.hygCount, gaia: this.gaia.loadedStarCount, generated: this.generated.shownStarCount });
+  }
+
+  /** Fade the real-star layers out in far views (6..20 kpc from the Sun); the "Sol" label stays. */
+  private updateRealFade(): void {
+    const f = realStarFade(this.camera.position.length());
+    if (f === this.realFade) return;
+    this.realFade = f;
+    this.gaia.setFade(f);
+    if (this.hygPoints) {
+      (this.hygPoints.material as ShaderMaterial).uniforms.uFade.value = f;
+      this.hygPoints.visible = f > 0.001;
     }
-    const gen = document.createElement('span');
-    gen.className = 'gen';
-    gen.textContent = `${n.toLocaleString('en-US')} generated stars shown`;
-    this.el.status.replaceChildren(`${real} · `, gen);
   }
 
   /** Scene position of HYG star `index`. */
@@ -234,6 +243,7 @@ export class App {
       return;
     }
     this.controls.update(dt);
+    this.updateRealFade();
     this.gaia.update(this.camera, this.height);
     this.generated.update(this.camera);
     this.glow?.update(this.camera, this.height);

@@ -39,6 +39,7 @@ export class OctreeLayer {
   private wantedSet = new Set<string>();
   private lastUpdate = -Infinity;
   private disposed = false;
+  private fade = 1;
 
   constructor(private pixelRatio = 1, private readonly now: () => number = () => performance.now()) {}
 
@@ -64,6 +65,13 @@ export class OctreeLayer {
   setPixelRatio(pr: number): void {
     this.pixelRatio = pr;
     for (const l of this.loaded.values()) (l.points.material as ShaderMaterial).uniforms.uPixelRatio.value = pr;
+  }
+
+  /** Layer opacity (0..1, see realStarFade); at ~0 the layer is not drawn at all. */
+  setFade(f: number): void {
+    this.fade = f;
+    this.group.visible = f > 0.001;
+    for (const l of this.loaded.values()) (l.points.material as ShaderMaterial).uniforms.uFade.value = f;
   }
 
   /** Throttled (250 ms): reselect nodes for this camera and start fetching what is missing. */
@@ -138,6 +146,7 @@ export class OctreeLayer {
       magLimit: STREAM_MAG_LIMIT,
       origin: node.c, // float64 subtraction: the GPU sees node-local coordinates only
     });
+    (points.material as ShaderMaterial).uniforms.uFade.value = this.fade;
     this.group.add(points);
     this.loaded.set(id, { stars, points, n: stars.bpRpQ.length });
     this.onChange?.();
@@ -173,6 +182,7 @@ export class OctreeLayer {
   /** The visible (apparent mag <= the layer's magLimit) loaded star in the cone of half-angle `maxAngle`
    *  around the ray that looks brightest, then is nearest the ray; or null. Nodes off the cone are skipped. */
   pick(ray: Ray, maxAngle = 0.004): OctreePick | null {
+    if (!this.group.visible) return null; // faded out in far views
     const cone = new ConePick(ray, maxAngle);
     let best: OctreePick | null = null;
     for (const [nodeId, { stars }] of this.loaded) {

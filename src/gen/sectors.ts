@@ -22,6 +22,10 @@ const MIN_EXPECTED = 1e-6;
 const MIN_MASS = 0.5;
 const MAX_MASS = 20;
 const IMF_ALPHA = 2.3; // Kroupa slope above 0.5 Msun
+/** Brightest absolute magnitude a generated star gets. The star layers encode absMag as (M+10)*10 in a byte,
+ *  so anything brighter would clamp there anyway; clamping at generation keeps the info panel consistent with
+ *  what is drawn. Only the rarest ~20 Msun O stars (~-10.4 mag) are affected. */
+export const MIN_GEN_ABS_MAG = -10;
 
 export type SectorIndex = [number, number, number];
 
@@ -106,8 +110,8 @@ function bolometricCorrection(teff: number): number {
   return -(x > 0 ? 6 : 20) * x * x;
 }
 
-/** Main-sequence star (mass-luminosity / mass-radius power laws), or a red giant. */
-function makeStar(mass: number, giant: boolean, rand: () => number): Omit<GenStar, 'id' | 'pos'> {
+/** Main-sequence star (mass-luminosity / mass-radius power laws), or a red giant. absMag >= MIN_GEN_ABS_MAG. */
+export function makeStar(mass: number, giant: boolean, rand: () => number): Omit<GenStar, 'id' | 'pos'> {
   if (giant) {
     const teff = 3900 + 1200 * rand();
     return { massSun: mass, teff, absMag: -0.5 + 1.5 * rand(), bpRp: bpRpFromTeff(teff) + 0.1, spect: spectralType(teff, 'III') };
@@ -118,7 +122,7 @@ function makeStar(mass: number, giant: boolean, rand: () => number): Omit<GenSta
   return {
     massSun: mass,
     teff,
-    absMag: 4.74 - 2.5 * Math.log10(L) + bolometricCorrection(teff),
+    absMag: Math.max(MIN_GEN_ABS_MAG, 4.74 - 2.5 * Math.log10(L) + bolometricCorrection(teff)),
     bpRp: bpRpFromTeff(teff),
     spect: spectralType(teff, 'V'),
   };

@@ -43,11 +43,12 @@ if (!url) {
 if (opt.hash) url += `#${opt.hash}`;
 
 const errors = [];
-const browser = await chromium.launch({
-  executablePath: '/usr/bin/google-chrome',
-  args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'],
-});
+let browser = null;
 try {
+  browser = await chromium.launch({
+    executablePath: '/usr/bin/google-chrome',
+    args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'],
+  });
   const page = await browser.newPage({ viewport: { width: w, height: h } });
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
   page.on('pageerror', (e) => errors.push(String(e)));
@@ -62,7 +63,8 @@ try {
   await page.screenshot({ path: out });
   console.log(`saved ${out}`);
 } finally {
-  await browser.close();
+  // the preview server is killed even if the browser failed to launch
+  await browser?.close();
   server?.kill();
 }
 for (const e of errors) console.error('console error:', e);
