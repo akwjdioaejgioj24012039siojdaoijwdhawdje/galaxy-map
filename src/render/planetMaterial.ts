@@ -13,6 +13,7 @@ import {
 } from 'three';
 import type { PlanetClass } from '../core/planetClass';
 import { mulberry32 } from '../gen/rng';
+import { solarMap, type SolarMap } from './solarMaps';
 
 type RGB = [number, number, number];
 
@@ -310,7 +311,7 @@ function nudgeSolar(L: PlanetLook, name: string): void {
       ];
       L.bandContrast = 0.2;
       L.storm = 0;
-      L.rings = { inner: 1.64, outer: 2.0, color: [0.4, 0.42, 0.45] };
+      L.rings = { inner: 1.94, outer: 2.0, color: [0.4, 0.42, 0.45] };
       L.tilt = 1.706;
       break;
     case 'Neptune':
@@ -453,7 +454,9 @@ ${LOGDEPTH_VERT_HEAD}
 varying vec3 vObj;
 varying vec3 vNormalW;
 varying vec3 vPosW;
+varying vec2 vMapUv;
 void main() {
+  vMapUv = uv;
   vObj = normalize(position);
   vNormalW = normalize(mat3(modelMatrix) * normal);
   vec4 w = modelMatrix * vec4(position, 1.0);
@@ -484,6 +487,9 @@ uniform float uAtmStrength, uHaze;
 uniform float uBandFreq, uBandContrast, uTurb, uStorm;
 uniform vec3 uStormColor, uStormDir;
 uniform float uWarp, uFreq;
+uniform float uUseMap; // 1: real surface map, 2: also a water mask
+uniform sampler2D uMap, uCloudsWater;
+varying vec2 vMapUv;
 uniform float uDetail; // 1 in the planet view, lower for small planets
 varying vec3 vObj;
 varying vec3 vNormalW;
@@ -517,7 +523,17 @@ void main() {
   float wet = 0.0;
   int oct = uDetail > 0.5 ? 6 : 4;
 
-  if (uMode == 0) {
+  if (uUseMap > 0.5) {
+    // ---- real map; fine noise only stands in for detail below the map's resolution ----
+    col = texture2D(uMap, vMapUv).rgb;
+    if (uMode == 0) {
+      float fine = uDetail > 0.5 ? fbm(o * 45.0, 4) : 0.0;
+      if (uUseMap > 1.5) wet = texture2D(uCloudsWater, vMapUv).g;
+      col *= 1.0 + 0.12 * fine * (1.0 - wet);
+      // the maps carry their own shading, so only the fine grain is lit
+      bump = 0.004 * fine * (1.0 - wet);
+    }
+  } else if (uMode == 0) {
     // ---- solid surface: domain-warped fBm continents ----
     vec3 p = o * uFreq + uSeedOff;
     vec3 q = vec3(fbm(p, 3), fbm(p + vec3(5.2, 1.3, 2.8), 3), fbm(p + vec3(1.7, 9.2, 3.1), 3));
@@ -656,7 +672,7 @@ void main() {
   // water glint
   if (wet > 0.0) {
     vec3 H = normalize(L + V);
-    float spec = pow(max(dot(N, H), 0.0), 90.0) * 0.9 + pow(max(dot(N, H), 0.0), 12.0) * 0.08;
+    float spec = pow(max(dot(N, H), 0.0), 90.0) * (uUseMap > 0.5 ? 0.45 : 0.9) + pow(max(dot(N, H), 0.0), 12.0) * 0.08;
     lit += uLightColor * spec * wet * smoothstep(0.0, 0.1, ndl0);
   }
   // limb darkening for envelopes
@@ -679,6 +695,9 @@ const CLOUD_FRAG = /* glsl */ `
 ${LOGDEPTH_FRAG_HEAD}
 ${LIGHT_UNIFORMS}
 uniform float uCover;
+uniform float uUseMap;
+uniform sampler2D uCloudsWater;
+varying vec2 vMapUv;
 uniform vec3 uCloudColor;
 uniform float uDetail;
 varying vec3 vObj;
@@ -694,6 +713,7 @@ void main() {
   float streak = fbm(vec3(o.x * 3.0, o.y * 18.0, o.z * 3.0) + uSeedOff, 3);
   float thr = (0.5 - uCover) * 0.55;
   float a = smoothstep(thr, thr + 0.28, c + 0.15 * streak) * 0.92;
+  if (uUseMap > 1.5) { c = texture2D(uCloudsWater, vMapUv).r; a = smoothstep(0.08, 0.85, c) * 0.95; }
   if (uCover >= 0.99) a = 0.92 + 0.08 * c;
   vec3 N = normalize(vNormalW);
   vec3 L = normalize(uLightDir);
@@ -752,6 +772,8 @@ uniform vec3 uRingColor;
 uniform vec3 uCenter;
 uniform float uRadius;
 uniform vec3 uRingNormal;
+uniform float uUseMap;
+uniform sampler2D uRingMap;
 varying vec3 vPosW;
 varying float vR;
 ${NOISE_GLSL}
@@ -761,6 +783,12 @@ void main() {
   float dens = smoothstep(0.0, 0.06, u) * (1.0 - smoothstep(0.9, 1.0, u)) * (0.55 + 0.45 * n);
   dens *= 1.0 - 0.85 * exp(-sq((u - 0.63) / 0.025)); // a Cassini-like gap
   dens = clamp(dens, 0.0, 1.0);
+  vec3 ringCol = uRingColor * (0.75 + 0.35 * n);
+  if (uUseMap > 0.5) {
+    vec4 m = texture2D(uRingMap, vec2(u, 0.5));
+    ringCol = m.rgb * vec3(1.75, 1.66, 1.5);
+    dens = m.a * 1.1;
+  }
   vec3 L = normalize(uLightDir);
   // planet shadow: does the ray toward the star hit the planet?
   vec3 oc = vPosW - uCenter;
@@ -768,7 +796,7 @@ void main() {
   float c = dot(oc, oc) - uRadius * uRadius;
   float shadow = (b < 0.0 && b * b - c > 0.0) ? 0.08 : 1.0;
   float lit = 0.35 + 0.65 * abs(dot(normalize(uRingNormal), L));
-  vec3 col = uRingColor * (0.75 + 0.35 * n) * uLightColor * lit * shadow;
+  vec3 col = ringCol * uLightColor * lit * shadow;
   gl_FragColor = vec4(col, dens * 0.85);
   #include <logdepthbuf_fragment>
 }
@@ -802,11 +830,20 @@ function stormDir(seed: number): Vector3 {
   return new Vector3(Math.cos(lat) * Math.cos(lon), Math.sin(lat), Math.cos(lat) * Math.sin(lon));
 }
 
+/** Real-map uniforms shared by the surface and cloud shaders. */
+function mapUniforms(map?: SolarMap): Uniforms {
+  return {
+    uUseMap: { value: map ? (map.cloudsWater ? 2 : 1) : 0 },
+    uMap: { value: map?.surface ?? null },
+    uCloudsWater: { value: map?.cloudsWater ?? null },
+  };
+}
+
 /** Surface ShaderMaterial for a planet of class `cls` (generated look, deterministic in seed). */
 export function planetMaterial(
   cls: PlanetClass,
   seed: number,
-  opts: { solarName?: string; detail?: number; shared?: Uniforms; look?: PlanetLook } = {},
+  opts: { solarName?: string; detail?: number; shared?: Uniforms; look?: PlanetLook; map?: SolarMap } = {},
 ): ShaderMaterial {
   const L = opts.look ?? planetLook(cls, seed, opts.solarName);
   const shared = opts.shared ?? lightUniforms(seed);
@@ -815,6 +852,7 @@ export function planetMaterial(
     fragmentShader: SURFACE_FRAG,
     uniforms: {
       ...shared,
+      ...mapUniforms(opts.map),
       uMode: { value: L.mode },
       uPal0: { value: v3(L.palette[0]) },
       uPal1: { value: v3(L.palette[1]) },
@@ -855,6 +893,8 @@ export class PlanetObject {
   /** spins about its local Y axis */
   readonly body: Mesh;
   readonly look: PlanetLook;
+  /** shows a real map, not a generated look */
+  readonly mapped: boolean;
   private readonly clouds: Mesh | null = null;
   private readonly atmosphere: Mesh | null = null;
   private readonly ring: Mesh | null = null;
@@ -870,9 +910,20 @@ export class PlanetObject {
     const segs = opts.segments ?? 128;
     const detail = opts.detail ?? 1;
     this.look = planetLook(cls, seed, opts.solarName);
+    const map = opts.solarName ? solarMap(opts.solarName) : undefined;
+    this.mapped = !!map;
+    if (map) {
+      // haze and generated clouds would hide the map; Earth's clouds are real
+      this.look.haze = 0;
+      if (!map.cloudsWater) this.look.clouds = 0;
+      if (map.ring) this.look.rings = { ...this.look.rings!, inner: 1.24, outer: 2.35 };
+      this.look.atmStrength *= 0.7;
+      if (opts.solarName === 'Titan') Object.assign(this.look, { atmosphere: [1.0, 0.68, 0.3], atmStrength: 0.9 });
+      else if (cls === 'unknown-rocky') this.look.atmStrength = 0; // the other moons have no air
+    }
     this.shared = lightUniforms(seed);
     const sphere = new SphereGeometry(1, segs, Math.max(8, segs >> 1));
-    this.body = new Mesh(sphere, planetMaterial(cls, seed, { look: this.look, shared: this.shared, detail }));
+    this.body = new Mesh(sphere, planetMaterial(cls, seed, { look: this.look, shared: this.shared, detail, map }));
     this.group.rotation.z = this.look.tilt;
     this.group.add(this.body);
     const L = this.look;
@@ -882,7 +933,7 @@ export class PlanetObject {
         new ShaderMaterial({
           vertexShader: SPHERE_VERT,
           fragmentShader: CLOUD_FRAG,
-          uniforms: { ...this.shared, uCover: { value: L.clouds }, uCloudColor: { value: v3(L.cloudColor) }, uDetail: { value: detail } },
+          uniforms: { ...this.shared, ...mapUniforms(map), uCover: { value: L.clouds }, uCloudColor: { value: v3(L.cloudColor) }, uDetail: { value: detail } },
           transparent: true,
           depthWrite: false,
         }),
@@ -927,6 +978,8 @@ export class PlanetObject {
             uCenter: { value: new Vector3() },
             uRadius: { value: 1 },
             uRingNormal: { value: this.ringNormal },
+            uUseMap: { value: map?.ring ? 1 : 0 },
+            uRingMap: { value: map?.ring ?? null },
           },
           side: DoubleSide,
           transparent: true,
@@ -936,6 +989,11 @@ export class PlanetObject {
       this.ring.rotation.x = -Math.PI / 2; // ring plane = equator (local XZ)
       this.group.add(this.ring);
     }
+  }
+
+  /** Turn the middle of the map toward the camera, a little to the sunlit side. `viewDir`: camera -> planet. */
+  showMapCentre(viewDir: Vector3): void {
+    this.spin = Math.atan2(viewDir.z, -viewDir.x) - 0.4;
   }
 
   /** Direction toward the star (world) and its colour. */

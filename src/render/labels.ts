@@ -40,6 +40,8 @@ export function rankLabels(
 export class LabelLayer {
   private cands: LabelCandidate[] = [];
   private pool: HTMLDivElement[] = [];
+  /** HYG index whose label is hidden (it carries the selection marker's name) */
+  skip = -1;
   private readonly v = new Vector3();
 
   constructor(private readonly root: HTMLElement) {}
@@ -53,14 +55,19 @@ export class LabelLayer {
     // rank a few extra so labels behind the camera / off-screen don't eat the budget
     const ranked = rankLabels(this.cands, cam, MAX_LABELS * 3);
     let used = 0;
+    const placed: [number, number, number][] = [];
     for (const c of ranked) {
       if (used >= MAX_LABELS) break;
+      if (c.index === this.skip) continue;
       this.v.set(c.x, c.y, c.z).project(camera);
       if (this.v.z > 1 || this.v.z < -1 || Math.abs(this.v.x) > 1 || Math.abs(this.v.y) > 1) continue;
-      const el = this.pool[used] ?? this.makeLabel();
-      if (el.textContent !== c.name) el.textContent = c.name;
       const px = ((this.v.x + 1) / 2) * width;
       const py = ((1 - this.v.y) / 2) * height;
+      const w = 16 + 7 * c.name.length;
+      if (placed.some(([x, y, pw]) => Math.abs(y - py) < 16 && px < x + pw && x < px + w)) continue;
+      placed.push([px, py, w]);
+      const el = this.pool[used] ?? this.makeLabel();
+      if (el.textContent !== c.name) el.textContent = c.name;
       el.style.transform = `translate(${px.toFixed(1)}px, ${py.toFixed(1)}px)`;
       el.style.display = '';
       used++;

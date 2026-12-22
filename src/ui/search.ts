@@ -1,3 +1,4 @@
+import { MOONS } from '../data/moons';
 import type { GenStar } from '../gen/sectors';
 import type { HygNameEntry } from '../data/hyg';
 import type { SystemRecord } from '../data/systems';
@@ -277,6 +278,7 @@ export function searchEntries(names: Map<number, HygNameEntry>, systems: readonl
     if (s.name) out.push({ key: s.name, label, ref, rank: 0 });
     for (const k of s.alt) if (k) out.push({ key: k, label, ref, rank: 1 });
     for (const p of s.planets) if (p.name) out.push({ key: p.name, label, ref, rank: 0 });
+    if (i === 0) for (const m of MOONS) out.push({ key: m.name, label, ref, rank: 0 });
   });
   return out;
 }
@@ -331,6 +333,13 @@ export class SearchBox {
         this.choose(i);
       }
     });
+  }
+
+  /** Empty the box, e.g. when a star was picked in the sky instead. */
+  clear(): void {
+    this.input.value = '';
+    this.results = [];
+    this.close();
   }
 
   /** Run the query in the input (also used after the index becomes ready). */

@@ -41,8 +41,8 @@ const fmt = (n: number): string => n.toLocaleString('en-US');
 export function legendCounts(c: StarCounts): { real: string; generated: string } {
   const real = c.hyg + c.gaia;
   return {
-    real: real > 0 ? `Real: ${fmt(real)} stars loaded (HYG${c.gaia > 0 ? ' + Gaia DR3' : ''})` : 'Real: loading…',
-    generated: c.generated > 0 ? `Generated (est.): ${fmt(c.generated)} stars shown` : 'Generated: the galaxy glow only',
+    real: real > 0 ? `${fmt(real)} real stars loaded` : 'Loading stars…',
+    generated: c.generated > 0 ? `${fmt(c.generated)} invented stars nearby` : '',
   };
 }
 

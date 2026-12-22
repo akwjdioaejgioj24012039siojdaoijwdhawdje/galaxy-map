@@ -45,7 +45,7 @@ describe('describeStar', () => {
     expect(value(info, 'Apparent magnitude')!.value).toBe(UNKNOWN);
     expect(value(info, 'Temperature')!.value).toBe(UNKNOWN);
     expect(value(info, 'Spectral type')!.value).toBe(UNKNOWN);
-    expect(value(info, 'Distance from Sun')!.value).toContain('pc');
+    expect(value(info, 'Distance from Sun')!.value).toContain('light-years');
     expect(info.planets.text).toBe('No known planets');
     for (const r of info.rows) expect(r.value).not.toMatch(/NaN|undefined|null/);
   });
@@ -71,7 +71,7 @@ describe('describeStar', () => {
     expect(Math.abs(parseInt(t.value) - 5772)).toBeLessThan(300);
     expect(value(info, 'Spectral type est.')!.gen).toBe(true);
     expect(value(info, 'Apparent magnitude')!.value).toBe('10.00');
-    expect(value(info, 'Distance from Sun')!.value).toBe('326 ly · 100 pc');
+    expect(value(info, 'Distance from Sun')!.value).toBe('326 light-years');
     expect(info.planets).toEqual({ text: 'No known planets', gen: false, names: [] });
   });
 
@@ -80,7 +80,8 @@ describe('describeStar', () => {
     expect(value(info, 'Temperature')).toEqual({ label: 'Temperature', value: '5000 K', gen: false });
     expect(info.planets).toEqual({ text: '1 known planet', gen: false, names: ['Test Host b'] });
     expect(info.ids).toBe('HIP 9; Test Host; HD 1');
-    expect(value(info, 'Mass')!.value).toBe('0.9 M☉');
+    expect(info.lead).toBe('An orange star, 32.6 light-years from the Sun, with 1 known planet.');
+    expect(value(info, 'Mass')!.value).toBe('0.9 × Sun');
   });
 
   it('says the planets are loading until systems.json arrives for a flagged star', () => {

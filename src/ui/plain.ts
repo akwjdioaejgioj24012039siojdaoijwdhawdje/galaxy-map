@@ -1,0 +1,52 @@
+import type { InfoRow } from './infoPanel';
+
+export function el(tag: string, cls = '', text = ''): HTMLElement {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text) e.textContent = text;
+  return e;
+}
+
+/** A row as people read it: "Temperature est." + "5770 K" -> "Temperature", "about 5770 K". Rows of an
+ *  invented star lose their "(generated)": the panel says so once, at the top. */
+export function plainRow(r: InfoRow): { label: string; value: string } {
+  if (r.label.endsWith(' (generated)')) return { label: r.label.slice(0, -' (generated)'.length), value: r.value };
+  if (!r.label.endsWith(' est.')) return { label: r.label, value: r.value };
+  const word = r.value === 'unknown' ? '' : /^[-\d]/.test(r.value) ? 'about ' : 'probably ';
+  return { label: r.label.slice(0, -' est.'.length), value: word + r.value };
+}
+
+/** The main facts as a list, the rest folded under "More details". */
+export function factNodes(rows: readonly InfoRow[], extra: readonly HTMLElement[] = []): HTMLElement[] {
+  const list = (rs: readonly InfoRow[]): HTMLElement => {
+    const dl = el('dl', 'facts');
+    for (const r of rs) {
+      const p = plainRow(r);
+      dl.append(el('dt', '', p.label), el('dd', p.value === 'unknown' ? 'unknown' : '', p.value));
+    }
+    return dl;
+  };
+  const nodes = [list(rows.filter((r) => !r.more))];
+  const more = rows.filter((r) => r.more);
+  if (more.length || extra.length) {
+    const d = el('details', 'more');
+    d.append(el('summary', '', 'More details'));
+    if (more.length) d.append(list(more));
+    d.append(...extra);
+    nodes.push(d);
+  }
+  return nodes;
+}
+
+const COLOURS: [number, string][] = [
+  [10000, 'blue'],
+  [7500, 'blue-white'],
+  [6000, 'white'],
+  [5200, 'yellow'],
+  [3700, 'orange'],
+  [0, 'red'],
+];
+
+/** Everyday colour of a star from its temperature (K), or "" when unknown. */
+export const starColourWord = (teff: number | null): string =>
+  teff === null || !Number.isFinite(teff) ? '' : COLOURS.find(([t]) => teff >= t)![1];

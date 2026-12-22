@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np, pyarrow.parquet as pq, fsspec, pyarrow.compute as pc
 
 B = "https://stpubdata.s3.us-east-1.amazonaws.com/gaia/gaia_dr3/public/hats/gaia"
-OUT = sys.argv[1] if len(sys.argv) > 1 else "raw/gaia_raw"
+OUT = sys.argv[1] if len(sys.argv) > 1 else 'raw/gaia_raw'
 COLS = ["source_id", "ra", "dec", "parallax", "parallax_over_error", "phot_g_mean_mag", "bp_rp"]
 
 def one(op):

@@ -1,9 +1,13 @@
+import '@fontsource-variable/atkinson-hyperlegible-next';
+import './style.css';
 import { Vector3 } from 'three';
 import { App } from './render/scene';
 import { equatorialToScene, GALACTIC_CENTER_SCENE } from './core/coords';
 import { describeStar, InfoPanel, starName } from './ui/infoPanel';
 import { Picker } from './ui/picking';
+import { StarMarker } from './ui/marker';
 import { refKey, SearchBox, type StarRef } from './ui/search';
+import { MOONS } from './data/moons';
 import { generateSector } from './gen/sectors';
 import { generatePlanets } from './gen/planets';
 import { classifyPlanet } from './core/planetClass';
@@ -46,6 +50,9 @@ const views: Record<string, () => void> = {
 const startView = location.hash.slice(1);
 (Object.hasOwn(views, startView) ? views[startView] : views.home)();
 if (!startView || startView === 'home') {
+  if (matchMedia('(pointer: coarse)').matches) {
+    document.getElementById('intro-how')!.textContent = 'Drag to look, pinch to zoom, tap any star to select it.';
+  }
   showIntroHint(document.getElementById('intro') as HTMLElement, app.renderer.domElement, document.getElementById('search') as HTMLElement);
 }
 
@@ -83,18 +90,38 @@ const ARRIVAL_PC = 0.05;
 
 // --- selection: info panel, fly-to, highlight -------------------------------------------------
 let selected: StarRef | null = null;
+const labelRoot = document.getElementById('labels') as HTMLElement;
+const hoverMarker = new StarMarker(labelRoot, 'hovered', false);
+const selectedMarker = new StarMarker(labelRoot, 'selected', true);
+app.onFrame = (camera, w, h) => {
+  hoverMarker.update(camera, w, h);
+  selectedMarker.update(camera, w, h);
+};
 
 const panel = new InfoPanel(document.getElementById('info') as HTMLElement, {
   onFly: (ref) => void flyTo(ref),
-  onOpenSystem: (ref) => void app.openSystem(ref),
+  onOpenSystem: (ref, planet) => void app.openSystem(ref, { planet }),
   onClose: () => {
     selected = null;
     showSelection();
   },
 });
 
+/** Name beside a marker: Gaia stars only have a 19-digit number, so just its end is shown. */
+const markerName = (ref: StarRef): string =>
+  ref.kind === 'gaia' ? `Gaia star …${ref.id.slice(-4)}` : starName(ref, app.starContext);
+
+/** star under the pointer, so that its marker is only reset when it changes */
+let hoverKey = '';
+
 function showSelection(): void {
-  app.generated.highlight(selected?.kind === 'gen' ? selected.star : null);
+  const at = selected && app.refPosition(selected);
+  app.controls.target = at && Number.isFinite(at.x) ? at.clone() : null;
+  selectedMarker.inset = hoverMarker.inset = selected && innerWidth > 720 ? 340 : 0;
+  selectedMarker.set(at, selected ? markerName(selected) : '');
+  app.labels.skip = selected?.kind === 'hyg' ? selected.index : -1;
+  hoverMarker.set(null);
+  hoverKey = '';
   app.systemLayer?.setSelected(selected?.kind === 'system' ? selected.index : -1);
 }
 
@@ -116,27 +143,24 @@ app.onSystemsLoaded = () => {
 };
 
 // --- picking --------------------------------------------------------------------------------
-const hoverEl = document.getElementById('hover') as HTMLElement;
 const picker = new Picker(
   app.renderer.domElement,
   app.camera,
   // faded-out real stars (far views) are not pickable
   () => ({ hyg: app.hygPoints?.visible === false ? null : app.hyg, gaia: app.gaia, generated: app.generated, systems: app.systemLayer }),
   {
-    onHover(ref, x, y) {
-      // the ring follows the hovered generated star, else the selected one (also when moving to a real star)
-      app.generated.highlight(ref?.kind === 'gen' && !app.local?.isOpen ? ref.star : selected?.kind === 'gen' ? selected.star : null);
-      if (!ref || app.local?.isOpen) {
-        hoverEl.hidden = true;
-        return;
-      }
-      hoverEl.textContent = starName(ref, app.starContext);
-      hoverEl.className = ref.kind === 'gen' ? 'hud gen' : 'hud';
-      hoverEl.style.transform = `translate(${x + 14}px, ${y + 10}px)`;
-      hoverEl.hidden = false;
+    onHover(ref) {
+      const show = ref && !app.local?.isOpen && !(selected && refKey(ref) === refKey(selected)) ? ref : null;
+      const key = show ? refKey(show) : '';
+      if (key === hoverKey) return;
+      hoverKey = key;
+      app.renderer.domElement.style.cursor = show ? 'pointer' : '';
+      hoverMarker.set(show && app.refPosition(show), show ? markerName(show) : '');
     },
     onSelect: (ref) => {
-      if (!app.local?.isOpen) select(ref);
+      if (app.local?.isOpen) return;
+      select(ref);
+      searchBox.clear();
     },
   },
 );
@@ -147,6 +171,13 @@ const searchBox = new SearchBox(document.getElementById('search') as HTMLInputEl
   findGaia: (id) => app.findGaia(id),
   onChoose(r) {
     select(r.ref);
+    // a planet or moon by name: go straight to it
+    const i = r.ref.kind === 'hyg' ? app.hygSystem?.get(r.ref.index) : r.ref.kind === 'system' ? r.ref.index : undefined;
+    const isBody = i !== undefined && (app.systems?.[i].planets.some((p) => p.name === r.match) || (i === 0 && MOONS.some((m) => m.name === r.match)));
+    if (isBody) {
+      void app.openSystem(r.ref, { planet: r.match });
+      return;
+    }
     void flyTo(r.ref);
   },
 });
@@ -157,6 +188,12 @@ app.onSearchReady = () => {
 window.addEventListener('keydown', (e) => {
   // in the system/planet view Escape goes back (handled there)
   if (e.key === 'Escape' && !(e.target instanceof HTMLInputElement) && !app.local?.isOpen) panel.hide();
+});
+
+app.renderer.domElement.addEventListener('webglcontextlost', () => {
+  const s = document.getElementById('status') as HTMLElement;
+  s.textContent = 'The graphics card stopped drawing. Reload the page to continue.';
+  s.classList.add('error');
 });
 
 const w = window as unknown as Record<string, unknown>;

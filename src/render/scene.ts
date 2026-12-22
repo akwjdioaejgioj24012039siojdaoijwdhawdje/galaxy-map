@@ -51,6 +51,8 @@ export class App {
   onSystemsLoaded: (() => void) | null = null;
   /** Called whenever the number of real (loaded) or generated (shown) stars changes. */
   onCounts: ((c: StarCounts) => void) | null = null;
+  /** Called after each galaxy frame (screen markers). */
+  onFrame: ((camera: PerspectiveCamera, width: number, height: number) => void) | null = null;
   /** System / planet view (created on first use); while it is active the galaxy is not drawn. */
   local: SystemView | null = null;
   private readonly quality = new AdaptiveQuality();
@@ -256,6 +258,7 @@ export class App {
     this.glow?.render(this.renderer, this.camera);
     this.renderer.render(this.scene, this.camera);
     this.labels.update(this.camera, this.width, this.height);
+    this.onFrame?.(this.camera, this.width, this.height);
   };
 
   private readonly resize = (): void => {

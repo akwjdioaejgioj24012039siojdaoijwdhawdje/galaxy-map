@@ -88,4 +88,27 @@ describe('Controls input', () => {
     expect(controls.yaw).toBe(yaw);
     expect(Number.isFinite(controls.distance)).toBe(true);
   });
+
+  it('zooming in heads for the selected star without a camera jump; zooming out keeps the pivot', () => {
+    const camera = new PerspectiveCamera();
+    controls.dispose();
+    controls = new Controls(camera, dom as unknown as HTMLElement);
+    controls.setView(new Vector3(), 1000, new Vector3(1, -0.4, 0));
+    const star = new Vector3(300, 120, -200);
+    const before = camera.position.clone();
+    const wheel = (deltaY: number): void => {
+      dom.dispatchEvent(ev('wheel', { deltaY, deltaMode: 0, preventDefault() {} }));
+      controls.update(0.016);
+    };
+    controls.target = star;
+    wheel(100);
+    expect(controls.focus.toArray()).toEqual([0, 0, 0]);
+    wheel(-100);
+    expect(controls.focus.toArray()).toEqual(star.toArray());
+    // the camera moved along its line to the star, by one wheel step
+    const want = star.clone().sub(before).normalize();
+    expect(star.clone().sub(camera.position).normalize().dot(want)).toBeGreaterThan(0.99);
+    for (let i = 0; i < 200; i++) wheel(-600);
+    expect(camera.position.distanceTo(star)).toBeLessThan(0.001);
+  });
 });

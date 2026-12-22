@@ -1,6 +1,6 @@
 # Galaxy Map
 
-A 3D map of the Milky Way that runs in the browser. Real stars stream in as you fly, real exoplanets orbit their stars, and planet surfaces are generated to fit what is known about each planet.
+A 3D map of the Milky Way that runs in the browser. Real stars stream in as you fly, real exoplanets orbit their stars, and planets we have no pictures of get a surface generated to fit what is known about them.
 
 ## What is real and what is generated
 
@@ -11,14 +11,15 @@ A 3D map of the Milky Way that runs in the browser. Real stars stream in as you 
 | ~5,100 planets in ~3,800 systems | Open Exoplanet Catalogue, plus the Solar System |
 | Stars far from the Sun, and their planets | **Generated** from a Milky Way density model, the same every visit |
 | The glowing galaxy: arms, bar, dust | **Generated** from the same model |
-| Every planet's surface | **Generated** from size, mass, temperature and star |
+| Surfaces of the Solar System's planets, Pluto and 14 moons | Real maps (Solar System Scope, USGS); see CREDITS.md |
+| Every other planet's surface | **Generated** from size, mass, temperature and star |
 
-Generated or estimated values are violet and labelled "(generated)" or "est.". Real stars with no known planets say so; none are invented.
+Estimated values read "about" or "probably"; generated stars and planets are called invented. Real stars with no known planets say so; none are invented.
 
 ## Run it
 
 ```
-npm install
+npm install        # the processed star data is in the repository (public/data)
 npm run dev
 npm test && python3 -m pytest pipeline -q
 npm run build && node scripts/size_check.mjs
@@ -26,13 +27,20 @@ npm run build && node scripts/size_check.mjs
 
 ## Rebuild the data
 
-Needs numpy, pandas, scipy, pyarrow, fsspec and aiohttp. Paths to the raw catalogues are set at the top of each script. Order matters: `exoplanets` updates flags in the file `hyg` writes.
+Needs numpy, pandas, scipy, pyarrow, fsspec and aiohttp. The scripts read raw catalogues from `raw/`, which is not in the repository:
+
+- `raw/src/hyg_v41.csv` from <https://raw.githubusercontent.com/astronexus/HYG-Database/main/hyg/CURRENT/hygdata_v41.csv>
+- `raw/src/oec.xml.gz` from <https://raw.githubusercontent.com/OpenExoplanetCatalogue/oec_gzip/master/systems.xml.gz>
+- `raw/gaia_raw/`, which `fetch_gaia.py` fills
+
+Three Python tests need the exoplanet file and are skipped without it. Order matters: `exoplanets` updates flags in the file `hyg` writes.
 
 ```
 python3 pipeline/fetch_gaia.py      # 1 to 2 hours, resumable
 python3 -m pipeline.hyg
 python3 -m pipeline.gaia_octree     # MAX_STARS sets how many Gaia stars ship
 python3 -m pipeline.exoplanets
+python3 pipeline/solar_maps.py SRC_DIR USGS_DIR   # planet and moon maps; sources in the script
 ```
 
 The build turns each `.bin` data file into base64 `.bin.json` (`scripts/bin_json.mjs`), because one web host
@@ -47,6 +55,5 @@ answered `.bin` requests with HTTP 415 when checked.
 
 ## Credits
 
-- This work has made use of data from the European Space Agency mission Gaia (https://www.cosmos.esa.int/gaia), processed by the Gaia Data Processing and Analysis Consortium. Accessed through the MAST/STScI copy on AWS Open Data.
-- HYG database v4.1 by David Nash (astronexus), CC BY-SA 4.0. The star files here are derived from it.
-- Open Exoplanet Catalogue by Hanno Rein and contributors.
+Made with real data from ESA's Gaia mission, the HYG database, the Open Exoplanet Catalogue, Solar System Scope and USGS
+Astrogeology. Sources, licences and the changes made to each are in [CREDITS.md](CREDITS.md).

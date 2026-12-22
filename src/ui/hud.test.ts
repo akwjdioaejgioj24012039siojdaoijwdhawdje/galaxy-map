@@ -24,12 +24,12 @@ describe('FpsMeter', () => {
 describe('legendCounts', () => {
   it('sums real stars (HYG + loaded Gaia) and shows generated stars separately', () => {
     expect(legendCounts({ hyg: 109401, gaia: 1234567, generated: 0 })).toEqual({
-      real: 'Real: 1,343,968 stars loaded (HYG + Gaia DR3)',
-      generated: 'Generated: the galaxy glow only',
+      real: '1,343,968 real stars loaded',
+      generated: '',
     });
-    expect(legendCounts({ hyg: 109401, gaia: 0, generated: 45210 }).generated).toBe('Generated (est.): 45,210 stars shown');
+    expect(legendCounts({ hyg: 109401, gaia: 0, generated: 45210 }).generated).toBe('45,210 invented stars nearby');
   });
   it('handles nothing loaded yet', () => {
-    expect(legendCounts({ hyg: 0, gaia: 0, generated: 0 }).real).toBe('Real: loading…');
+    expect(legendCounts({ hyg: 0, gaia: 0, generated: 0 }).real).toBe('Loading stars…');
   });
 });

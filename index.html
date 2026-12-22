@@ -6,135 +6,33 @@
     <title>Galaxy Map</title>
     <meta name="description" content="Galaxy Map is an interactive 3D map of the Milky Way built from real stars in the ESA Gaia DR3 and HYG catalogues, plus real exoplanets. Search for any star and fly to it, open star systems to see their planets orbiting, and view generated planet surfaces. Far from the Sun the galaxy is filled in from a model and clearly marked as generated. It looks and feels like a space-game galaxy map." />
     <link rel="icon" href="data:," />
-    <style>
-      :root { --fg: #d7e3ff; --dim: #7f8bab; --panel: rgba(10, 14, 28, 0.72); --line: rgba(140, 170, 255, 0.18); --accent: #8fb4ff; --gen: #d9a6ff; }
-      html, body { margin: 0; height: 100%; background: #000; overflow: hidden; color: var(--fg);
-        font: 13px/1.4 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
-      canvas { display: block; width: 100%; height: 100%; touch-action: none; }
-      .hud { position: fixed; z-index: 2; }
-      #top { top: 16px; left: 18px; display: flex; flex-direction: column; gap: 8px; }
-      #top h1 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: 0.32em; text-transform: uppercase; color: #fff; }
-      #status { color: var(--dim); font-size: 12px; }
-      #status:empty { display: none; }
-      #status.error { color: #ff9a8a; }
-      #search { width: 260px; padding: 7px 11px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel);
-        color: var(--fg); font: inherit; outline: none; backdrop-filter: blur(6px); }
-      #search:focus { border-color: var(--accent); }
-      #info { top: 16px; right: 16px; width: 300px; max-height: calc(100% - 32px); overflow: auto; padding: 14px 16px;
-        border: 1px solid var(--line); border-radius: 8px; background: var(--panel); backdrop-filter: blur(8px); }
-      #info[hidden], #search-results[hidden], #hover[hidden] { display: none; }
-      #info h2 { margin: 0 24px 2px 0; font-size: 17px; font-weight: 600; color: #fff; }
-      #info .source { color: var(--dim); font-size: 12px; margin-bottom: 6px; }
-      #info .source.gen { color: var(--gen); }
-      #info .ids { color: var(--dim); font-size: 11.5px; margin-bottom: 10px; word-break: break-word; }
-      #info dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; margin: 0 0 10px; }
-      #info dt { color: var(--dim); }
-      #info dd { margin: 0; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
-      #info dt.gen, #info dd.gen { color: var(--gen); }
-      #info .planets { font-weight: 600; margin-top: 4px; }
-      #info .planets.gen, #info .planet-list.gen { color: var(--gen); }
-      #info .planet-list { margin: 4px 0 0; padding-left: 18px; color: var(--fg); font-size: 12px; }
-      #info .actions { display: flex; gap: 8px; margin-top: 14px; }
-      #info button { font: inherit; color: var(--fg); background: rgba(143, 180, 255, 0.12); border: 1px solid var(--line);
-        border-radius: 6px; padding: 6px 12px; cursor: pointer; }
-      #info button:hover { border-color: var(--accent); background: rgba(143, 180, 255, 0.22); }
-      #info button.close { position: absolute; top: 8px; right: 8px; padding: 0 7px; background: none; border: none; font-size: 18px; color: var(--dim); }
-      #search-results { list-style: none; margin: -4px 0 0; padding: 4px 0; width: 284px; max-height: 340px; overflow: auto;
-        border: 1px solid var(--line); border-radius: 6px; background: rgba(10, 14, 28, 0.92); backdrop-filter: blur(6px); }
-      #search-results li { padding: 5px 11px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      #search-results li.active, #search-results li:hover { background: rgba(143, 180, 255, 0.18); }
-      #search-results li.empty { color: var(--dim); cursor: default; background: none; }
-      #search-results .alias { color: var(--dim); font-size: 11.5px; margin-left: 8px; }
-      #hover { left: 0; top: 0; pointer-events: none; padding: 2px 7px; border-radius: 4px; background: rgba(10, 14, 28, 0.8);
-        border: 1px solid var(--line); font-size: 12px; white-space: nowrap; }
-      #legend { left: 18px; bottom: 16px; display: flex; gap: 16px; color: var(--dim); font-size: 12px; }
-      #legend span::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 0; }
-      #legend .real::before { background: #fff; box-shadow: 0 0 6px #fff; }
-      #legend .gen::before { border: 1px dashed var(--gen); width: 6px; height: 6px; }
-      #legend .counts { display: flex; flex-direction: column; gap: 2px; }
-      .gen { color: var(--gen); }
-      #legend .credits { font-size: 11px; opacity: 0.8; }
-      #legend .credits::before { display: none; }
-      #legend .credits a { color: inherit; pointer-events: auto; }
-      #fps { right: 10px; bottom: 8px; color: var(--dim); font-size: 11px; font-variant-numeric: tabular-nums; opacity: 0.8; pointer-events: none; }
-      #intro { left: 50%; bottom: 64px; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; padding: 8px 10px 8px 16px;
-        border: 1px solid var(--line); border-radius: 20px; background: var(--panel); backdrop-filter: blur(6px); color: var(--fg); white-space: nowrap; }
-      #intro[hidden] { display: none; }
-      #intro b { color: #fff; font-weight: 600; }
-      #intro button { font: inherit; font-size: 16px; line-height: 1; color: var(--dim); background: none; border: none; cursor: pointer; padding: 0 4px; }
-      #intro button:hover { color: var(--fg); }
-      #labels { position: fixed; inset: 0; pointer-events: none; overflow: hidden; z-index: 1; }
-      .star-label { position: absolute; left: 0; top: 0; padding-left: 9px; margin-top: -8px; white-space: nowrap;
-        font-size: 11px; letter-spacing: 0.04em; color: rgba(215, 227, 255, 0.82); text-shadow: 0 0 3px #000, 0 0 6px #000; will-change: transform; }
-      /* system / planet views */
-      body[data-view="system"] #top, body[data-view="system"] #info, body[data-view="system"] #labels,
-      body[data-view="system"] #hover, body[data-view="system"] #legend,
-      body[data-view="planet"] #top, body[data-view="planet"] #info, body[data-view="planet"] #labels,
-      body[data-view="planet"] #hover, body[data-view="planet"] #legend,
-      body[data-view="system"] #intro, body[data-view="planet"] #intro { display: none !important; }
-      .local-fade { position: fixed; inset: 0; z-index: 10; background: #000; opacity: 0; pointer-events: none; transition: opacity 0.35s ease; }
-      .sys-labels { position: fixed; inset: 0; z-index: 1; pointer-events: none; overflow: hidden; }
-      .sys-labels[hidden], .sys-ui[hidden], .planet-panel[hidden], .sys-hover-ring[hidden] { display: none; }
-      .sys-label { position: absolute; left: 0; top: 0; white-space: nowrap; font-size: 11.5px; letter-spacing: 0.03em;
-        color: rgba(215, 227, 255, 0.85); text-shadow: 0 0 3px #000, 0 0 6px #000; will-change: transform; }
-      .sys-label.gen { color: var(--gen); }
-      .sys-label.hover { color: #fff; font-weight: 600; }
-      .sys-label.star { color: #ffe6b0; font-size: 12.5px; letter-spacing: 0.08em; text-transform: uppercase; }
-      .sys-hover-ring { position: absolute; left: 0; top: 0; border: 1px solid rgba(143, 180, 255, 0.85); border-radius: 50%;
-        box-shadow: 0 0 10px rgba(143, 180, 255, 0.45); }
-      .sys-ui, .planet-panel { top: 16px; max-height: calc(100% - 32px); overflow: auto; padding: 14px 16px; border: 1px solid var(--line);
-        border-radius: 8px; background: var(--panel); backdrop-filter: blur(8px); box-sizing: border-box; }
-      .sys-ui { left: 16px; width: 300px; }
-      .planet-panel { right: 16px; width: 320px; }
-      .sys-ui h2, .planet-panel h2 { margin: 10px 0 2px; font-size: 18px; font-weight: 600; color: #fff; letter-spacing: 0.02em; }
-      .sys-ui .source, .planet-panel .source { color: var(--dim); font-size: 12px; }
-      .sys-ui .star-line { margin-top: 4px; font-size: 12px; }
-      .sys-ui .count { margin-top: 10px; font-weight: 600; }
-      .sys-ui .gen, .planet-panel .gen { color: var(--gen); }
-      .sys-ui button, .planet-panel button { font: inherit; color: var(--fg); background: rgba(143, 180, 255, 0.12); border: 1px solid var(--line);
-        border-radius: 6px; padding: 5px 11px; cursor: pointer; }
-      .sys-ui button:hover, .planet-panel button:hover { border-color: var(--accent); background: rgba(143, 180, 255, 0.22); }
-      .sys-planets { list-style: none; margin: 6px 0 0; padding: 0; }
-      .sys-planets button { display: flex; justify-content: space-between; gap: 8px; width: 100%; margin: 2px 0; padding: 4px 8px;
-        background: none; border-color: transparent; text-align: left; }
-      .sys-planets button.gen { color: var(--gen); }
-      .sys-planets .type { font-size: 11px; opacity: 0.85; white-space: nowrap; }
-      .sys-ui .time { display: flex; align-items: center; gap: 8px; margin-top: 12px; color: var(--dim); font-size: 12px; }
-      .sys-ui .time input { flex: 1; accent-color: var(--accent); }
-      .sys-ui .time .speed { min-width: 84px; text-align: right; color: var(--fg); font-variant-numeric: tabular-nums; }
-      .sys-ui .scale { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); color: #c9b98a; font-size: 11.5px; }
-      .sys-ui .hint, .planet-panel .hint { margin-top: 8px; color: var(--dim); font-size: 11px; }
-      .planet-panel dl { display: grid; grid-template-columns: 1fr auto; gap: 3px 12px; margin: 12px 0 10px; }
-      .planet-panel dt { color: var(--dim); }
-      .planet-panel dd { margin: 0; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
-      .planet-panel .note { margin: 8px 0 0; font-size: 12px; font-style: italic; }
-      @media (max-width: 720px) {
-        #intro { width: calc(100vw - 24px); bottom: 84px; white-space: normal; font-size: 13px; }
-      }
-    </style>
   </head>
   <body>
     <canvas id="c"></canvas>
     <div id="labels"></div>
     <header id="top" class="hud">
       <h1>Galaxy Map</h1>
-      <input id="search" type="search" placeholder="Search stars, planets…" autocomplete="off" spellcheck="false" />
-      <div id="status"></div>
+      <input id="search" type="search" placeholder="Find a star or planet" aria-label="Find a star or planet" autocomplete="off" spellcheck="false" />
+      <div id="status" role="status"></div>
     </header>
-    <aside id="info" class="hud" hidden></aside>
-    <div id="hover" class="hud" hidden></div>
+    <aside id="info" class="hud" aria-label="Selected star" hidden></aside>
     <footer id="legend" class="hud">
-      <div class="counts">
-        <span class="real" id="legend-real">Real: loading…</span>
-        <span class="gen" id="legend-gen" title="Stars far from the Sun are generated from a Milky Way density model (marked in violet); only the brightest ~0.2% of them are shown.">Generated: the galaxy glow only</span>
-        <span class="credits">Data: <a href="https://www.cosmos.esa.int/gaia">ESA/Gaia/DPAC</a> · <a href="https://github.com/astronexus/HYG-Database">HYG</a> (CC BY-SA 4.0) · <a href="https://github.com/OpenExoplanetCatalogue/open_exoplanet_catalogue">Open Exoplanet Catalogue</a></span>
-      </div>
+      <span id="legend-real">Loading stars…</span>
+      <span id="legend-gen"></span>
+      <details>
+        <summary>About the map</summary>
+        <div class="about">
+          <p>Near the Sun, every star is real. Farther out, surveys can’t see most stars, so a model of the Milky Way fills them in. Those are called invented here.</p>
+          <p>Values that say “about” or “probably” are estimates.</p>
+          <p>Stars: <a href="https://www.cosmos.esa.int/gaia">ESA/Gaia/DPAC</a> and <a href="https://github.com/astronexus/HYG-Database">HYG</a> (CC BY-SA 4.0). Planets: <a href="https://github.com/OpenExoplanetCatalogue/open_exoplanet_catalogue">Open Exoplanet Catalogue</a>. Maps of the planets and our Moon: <a href="https://www.solarsystemscope.com/textures">Solar System Scope</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, adapted). Maps of Pluto and the other moons: <a href="https://astrogeology.usgs.gov/">USGS Astrogeology</a>.</p>
+          <p>Drawing speed: <span id="fps">measuring</span></p>
+        </div>
+      </details>
     </footer>
     <div id="intro" class="hud" hidden>
-      <span>Facing the Galactic Centre from the Sun. <b>Drag</b> to look, <b>scroll</b> to zoom, <b>WASD</b> to fly, <b>search</b> above.</span>
-      <button type="button" aria-label="Dismiss">&times;</button>
+      <span>You’re at the Sun, facing the centre of the galaxy. <span id="intro-how">Drag to look, scroll to zoom, WASD to fly. Click any star to select it.</span></span>
+      <button type="button" class="close" aria-label="Dismiss">&times;</button>
     </div>
-    <div id="fps" class="hud" aria-hidden="true"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

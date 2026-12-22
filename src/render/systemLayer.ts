@@ -19,7 +19,7 @@ void main() {
   float d = length(mv.xyz);
   bool sel = abs(aSys - uSelected) < 0.5;
   vAlpha = sel ? 1.0 : 0.4 * (1.0 - smoothstep(uVisible * 0.25, uVisible, d));
-  gl_PointSize = vAlpha > 0.0 ? (sel ? 16.0 : 9.0) * uPixelRatio : 0.0;
+  gl_PointSize = vAlpha > 0.0 ? 9.0 * uPixelRatio : 0.0;
   gl_Position = projectionMatrix * mv;
   #include <logdepthbuf_vertex>
 }

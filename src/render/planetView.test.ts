@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { describePlanet, GENERATED_NOTE, SOLAR_NOTE } from './planetView';
+import { describePlanet, GENERATED_NOTE, MAP_NOTE, SOLAR_NOTE } from './planetView';
 import { planetLook } from './planetMaterial';
 import { PLANET_CLASS_LABELS, solarTypeLabel, type PlanetClass } from '../core/planetClass';
 import type { SysPlanet } from './systemView';
@@ -24,6 +24,12 @@ describe('Solar System planet types', () => {
       expect(solarTypeLabel(name)).toBe(type);
     });
   }
+  it('drops the generated look once a real map is shown', () => {
+    const info = describePlanet({ ...base, name: 'Mars', cls: 'ice', radiusE: 0.532 }, sol, true);
+    expect(info.note).toBe(MAP_NOTE);
+    expect(info.rows.some((r) => r.label.startsWith('Look'))).toBe(false);
+    expect(info.rows.find((r) => r.label.startsWith('Radius'))?.value).toBe('0.532 × Earth');
+  });
   it('does not treat inherited keys or other systems as Solar System types', () => {
     expect(solarTypeLabel('constructor')).toBeNull();
     expect(describePlanet({ ...base, name: 'Mars' }, { title: 'X', generated: false, solar: false }).rows[0].label).toBe('Type est.');
@@ -37,7 +43,7 @@ describe('describePlanet', () => {
     expect(r('Radius est.')).toMatchObject({ gen: true });
     expect(r('Mass')).toMatchObject({ gen: false });
     expect(r('Type est.')).toMatchObject({ value: 'Hot Jupiter', gen: true });
-    expect(r('Discovered')?.value).toBe('RV · 1995');
+    expect(r('Discovered')?.value).toBe('1995, by the wobble of its star');
     expect(info.note).toBe(GENERATED_NOTE);
     expect(GENERATED_NOTE).toBe('Surface is generated from the data above; no real image of this planet exists');
   });

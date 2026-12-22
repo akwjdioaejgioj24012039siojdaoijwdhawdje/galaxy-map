@@ -13,15 +13,18 @@ import {
 } from 'three';
 import { classifyPlanet, PLANET_CLASS_LABELS, planetSeed, radiusFromMass, solarTypeLabel, type PlanetClass } from '../core/planetClass';
 import { estimateTeff, spectralClassFromTeff } from '../core/starPhysics';
+import { MOONS, moonsOf } from '../data/moons';
 import { bpRpFromQ } from '../data/decode';
 import type { SystemPlanet, SystemRecord } from '../data/systems';
 import { generatePlanets } from '../gen/planets';
 import { describeStar, matchSystemByPosition, type StarContext } from '../ui/infoPanel';
+import { el } from '../ui/plain';
 import type { StarRef } from '../ui/search';
 import { Controls } from './controls';
 import { createLocalSky, disposeTree, lightColor, StarGlow, teffColor } from './localSky';
 import { PlanetObject } from './planetMaterial';
 import { PlanetView } from './planetView';
+import { loadSolarMaps } from './solarMaps';
 
 // --- model (pure) -------------------------------------------------------------------------------
 
@@ -51,7 +54,7 @@ export interface SysPlanet extends SystemPlanet {
 
 export interface SystemModel {
   title: string;
-  /** e.g. "Real star · HYG catalogue" */
+  /** e.g. "From the HYG star catalogue" */
   source: string;
   /** the star (and its planets) are generated */
   generated: boolean;
@@ -152,7 +155,7 @@ export function systemModelFor(ref: StarRef, ctx: StarContext): SystemModel {
   const solar = record !== null && systemIndex === 0;
   // the catalogue's system name ("Solar System", "51 Peg") reads better than a bare HYG id
   const title = record ? record.name : info.title;
-  if (solar && planets.some((p) => p.name === 'Pluto')) planetsText = `${planets.length - 1} planets + dwarf planet Pluto`;
+  if (solar && planets.some((p) => p.name === 'Pluto')) planetsText = `${planets.length - 1} planets and dwarf planet Pluto`;
   return { title, source: info.source, generated: false, solar, star: { name: title, teff, teffEst, spect, massSun, radiusSun }, planets, planetsText };
 }
 
@@ -201,8 +204,11 @@ export function speedText(daysPerSec: number): string {
   return `${s(daysPerSec / DAYS_PER_YEAR)} years / s`;
 }
 
-export const SCALE_NOTE =
-  'Distances and sizes not to scale: orbit radius = 2 + 6·log10(1 + 10·a/AU), planets enlarged.';
+/** orbit radius = 2 + 6·log10(1 + 10·a/AU), planets enlarged */
+export const SCALE_NOTE = 'Not to scale. Planets are enlarged and wide orbits pulled in so everything fits.';
+
+/** Phones: width (px) up to which panels are bottom sheets and the view is centred above them. */
+const PHONE_WIDTH = 720;
 
 // --- view ---------------------------------------------------------------------------------------
 
@@ -218,6 +224,7 @@ export interface LocalViewHost {
 interface PlanetSlot {
   p: SysPlanet;
   obj: PlanetObject;
+  orbit: LineLoop;
   A: number;
   size: number;
   label: HTMLElement;
@@ -226,14 +233,9 @@ interface PlanetSlot {
 }
 
 const FADE_MS = 350;
+const ORBIT_COLOR = 0xb9c0cc;
+const SELECTED_COLOR = 0xffc65c;
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
-
-function el(tag: string, cls = '', text = ''): HTMLElement {
-  const e = document.createElement(tag);
-  if (cls) e.className = cls;
-  if (text) e.textContent = text;
-  return e;
-}
 
 /** The system view (a local scene in its own frame, star at the origin) and, through PlanetView, the
  *  planet view. The galaxy is faded out while it is open and comes back at the same place. */
@@ -262,6 +264,11 @@ export class SystemView {
   private baseSpeed = 1;
   private time = 0;
   private hovered = -1;
+  /** the planet being visited, or last visited: ringed in the view and marked in the list */
+  private selected = -1;
+  /** name of the moon being visited, or '' */
+  private selectedMoon = '';
+  private viewKey = '';
   private busy = false;
   private downX = NaN;
   private downY = NaN;
@@ -273,6 +280,8 @@ export class SystemView {
   private readonly labels: HTMLElement;
   private readonly fadeEl: HTMLElement;
   private readonly hoverRing: HTMLElement;
+  private readonly selectRing: HTMLElement;
+  private readonly backBtn: HTMLElement;
   private readonly slider: HTMLInputElement;
   private readonly speedOut: HTMLElement;
 
@@ -282,6 +291,10 @@ export class SystemView {
     this.labels = el('div', 'sys-labels');
     this.hoverRing = el('div', 'sys-hover-ring');
     this.hoverRing.hidden = true;
+    this.selectRing = el('div', 'sys-hover-ring selected');
+    this.selectRing.hidden = true;
+    this.backBtn = el('button', 'back');
+    this.backBtn.addEventListener('click', () => this.back());
     this.ui = el('section', 'hud sys-ui');
     this.ui.hidden = true;
     this.slider = document.createElement('input');
@@ -291,7 +304,7 @@ export class SystemView {
     this.slider.value = '50';
     this.slider.addEventListener('input', () => this.setSpeedFromSlider());
     this.speedOut = el('span', 'speed');
-    this.labels.append(this.hoverRing);
+    this.labels.append(this.hoverRing, this.selectRing);
     document.body.append(this.labels, this.ui, this.fadeEl);
     this.planetView = new PlanetView(host.renderer, this.camera, {
       onBack: () => this.back(),
@@ -310,10 +323,13 @@ export class SystemView {
       } else {
         this.isOpen = true;
         const g = this.host.galaxyControls;
+        g.enabled = false;
         g.cancelFlight(); // a galaxy flyTo in progress would otherwise keep moving the camera we are about to save
         this.galaxySaved = { focus: g.focus.clone(), distance: g.distance, yaw: g.yaw, pitch: g.pitch };
         await this.fade(1);
       }
+      // real maps for our own planets; if they are slow or fail, the generated looks are shown
+      if (model.solar) await Promise.race([loadSolarMaps(model.planets.map((p) => p.name)), sleep(6000)]);
       this.build(model);
       this.active = true;
       window.addEventListener('keydown', this.onKey);
@@ -322,8 +338,10 @@ export class SystemView {
       c.addEventListener('pointerdown', this.onPointerDown);
       c.addEventListener('pointerup', this.onPointerUp);
       c.addEventListener('pointerleave', this.onPointerLeave);
-      const pi = opts.planet ? model.planets.findIndex((p) => p.name === opts.planet) : -1;
-      if (pi >= 0) this.enterPlanet(pi);
+      const moon = model.solar ? MOONS.find((m) => m.name === opts.planet)?.name : undefined;
+      const host = moon ? MOONS.find((m) => m.name === moon)!.planet : opts.planet;
+      const pi = host ? model.planets.findIndex((p) => p.name === host) : -1;
+      if (pi >= 0) await this.enterPlanet(pi, moon);
       else this.setMode('system');
       await this.fade(0);
     } catch (err) {
@@ -371,6 +389,7 @@ export class SystemView {
         g.pitch = s.pitch;
         g.update(0);
       }
+      g.enabled = true;
       window.removeEventListener('keydown', this.onKey);
       const c = this.host.canvas;
       c.removeEventListener('pointermove', this.onPointerMove);
@@ -385,10 +404,18 @@ export class SystemView {
   }
 
   /** Fly toward planet `i`, then show the planet view. */
-  async openPlanet(i: number): Promise<void> {
-    if (this.busy || this.mode !== 'system' || !this.slots[i] || !this.controls) return;
+  async openPlanet(i: number, moon = ''): Promise<void> {
+    if (this.busy || this.mode === 'galaxy' || !this.slots[i] || !this.controls) return;
+    if (this.mode === 'planet' && i === this.selected && moon === this.selectedMoon) return;
     this.busy = true;
+    this.select(i, moon);
     try {
+      if (this.mode === 'planet') {
+        await this.fade(1);
+        await this.enterPlanet(i, moon);
+        await this.fade(0);
+        return;
+      }
       const s = this.slots[i];
       const speed = this.speed;
       this.speed = 0;
@@ -396,7 +423,7 @@ export class SystemView {
       await this.controls.flyTo(s.obj.group.position.clone(), s.size * 5, 1100);
       await this.fade(1);
       this.speed = speed;
-      this.enterPlanet(i);
+      await this.enterPlanet(i, moon);
       await this.fade(0);
     } catch (err) {
       await this.recover();
@@ -411,8 +438,14 @@ export class SystemView {
     const r = this.host.renderer;
     const size = r.getSize(this.size2);
     const aspect = size.x / Math.max(1, size.y);
-    if (this.camera.aspect !== aspect) {
+    const key = `${size.x}x${size.y}${this.mode}`;
+    if (this.viewKey !== key) {
+      this.viewKey = key;
       this.camera.aspect = aspect;
+      if (size.x <= PHONE_WIDTH) this.camera.setViewOffset(size.x, size.y, 0, size.y * 0.2, size.x, size.y);
+      // the system panel covers the left side: centre the orbits in what is left
+      else if (this.mode === 'system') this.camera.setViewOffset(size.x, size.y, -155, 0, size.x, size.y);
+      else this.camera.clearViewOffset();
       this.camera.updateProjectionMatrix();
     }
     this.time += dt;
@@ -453,13 +486,14 @@ export class SystemView {
       const obj = new PlanetObject(p.cls, p.seed, { solarName: model.solar ? p.name : undefined, segments: 48, detail: 0 });
       obj.group.scale.setScalar(sizes[i]);
       this.root.add(obj.group);
-      this.root.add(this.orbitLine(A, p.ecc ?? 0, p.orbitKnown));
+      const orbit = this.orbitLine(A, p.ecc ?? 0, p.orbitKnown);
+      this.root.add(orbit);
       const label = el('div', model.generated ? 'sys-label gen' : 'sys-label', p.name);
       this.labels.append(label);
       const li = this.planetListItem(p, i);
-      return { p, obj, A, size: sizes[i], label, li, screen: { x: 0, y: 0, r: 0, front: false } };
+      return { p, obj, orbit, A, size: sizes[i], label, li, screen: { x: 0, y: 0, r: 0, front: false } };
     });
-    const starLabel = el('div', 'sys-label star', model.title);
+    const starLabel = el('div', 'sys-label star', model.solar ? 'Sun' : model.title);
     starLabel.dataset.star = '1';
     this.labels.append(starLabel);
     // time: the innermost planet goes round in ~10 s at the default speed
@@ -471,9 +505,12 @@ export class SystemView {
     this.buildUi(model);
     this.controls?.dispose();
     this.controls = new Controls(this.camera, this.host.canvas);
-    this.controls.setView(new Vector3(), outer * 1.75 + 1, new Vector3(0.15, -0.5, -1));
+    // tall screens need more distance to fit the orbits' width
+    const narrow = Math.max(1, (0.85 * window.innerHeight) / Math.max(1, window.innerWidth));
+    this.controls.setView(new Vector3(), (outer * 1.75 + 1) * narrow, new Vector3(0.15, -0.5, -1));
     this.systemSaved = null;
     this.hovered = -1;
+    this.select(-1);
     this.placePlanets(0);
   }
 
@@ -489,9 +526,9 @@ export class SystemView {
     const g = new BufferGeometry();
     g.setAttribute('position', new Float32BufferAttribute(pts, 3));
     const m = new LineBasicMaterial({
-      color: this.model?.generated ? 0xb98ce0 : 0x7f9fe0,
+      color: ORBIT_COLOR,
       transparent: true,
-      opacity: known ? 0.38 : 0.16,
+      opacity: known ? 0.3 : 0.14,
       depthWrite: false,
     });
     return new LineLoop(g, m);
@@ -513,7 +550,8 @@ export class SystemView {
     cam.updateMatrixWorld();
     const pxPerUnit = h / 2 / Math.tan((cam.fov * Math.PI) / 360);
     const placed: [number, number][] = [];
-    const order = this.slots.map((_, i) => i).sort((a, b) => (a === this.hovered ? -1 : b === this.hovered ? 1 : a - b));
+    const rank = (i: number): number => (i === this.hovered ? -2 : i === this.selected ? -1 : i);
+    const order = this.slots.map((_, i) => i).sort((a, b) => rank(a) - rank(b));
     for (const i of order) {
       const s = this.slots[i];
       const v = this.tmp.copy(s.obj.group.position).project(cam);
@@ -523,12 +561,13 @@ export class SystemView {
       const y = (-v.y * 0.5 + 0.5) * h;
       s.screen = { x, y, r: (s.size * pxPerUnit) / Math.max(dist, 1e-6), front };
       const clash = placed.some(([px, py]) => Math.abs(px - x) < 70 && Math.abs(py - y) < 16);
-      const show = front && (i === this.hovered || !clash);
+      const show = front && (rank(i) < 0 || !clash);
       s.label.style.display = show ? '' : 'none';
       if (show) {
         placed.push([x, y]);
         s.label.style.transform = `translate(${x + s.screen.r + 6}px, ${y - 8}px)`;
         s.label.classList.toggle('hover', i === this.hovered);
+        s.label.classList.toggle('selected', i === this.selected);
       }
     }
     const starLabel = this.labels.querySelector<HTMLElement>('[data-star]');
@@ -538,13 +577,34 @@ export class SystemView {
       starLabel.style.display = show ? '' : 'none';
       starLabel.style.transform = `translate(${(v.x * 0.5 + 0.5) * w + 14}px, ${(-v.y * 0.5 + 0.5) * h + 12}px)`;
     }
-    const hs = this.slots[this.hovered];
-    if (hs && hs.screen.front) {
-      const r = Math.max(9, hs.screen.r + 5);
-      this.hoverRing.hidden = false;
-      this.hoverRing.style.width = this.hoverRing.style.height = `${2 * r}px`;
-      this.hoverRing.style.transform = `translate(${hs.screen.x - r}px, ${hs.screen.y - r}px)`;
-    } else this.hoverRing.hidden = true;
+    this.placeRing(this.hoverRing, this.hovered === this.selected ? undefined : this.slots[this.hovered], 5);
+    this.placeRing(this.selectRing, this.slots[this.selected], 7);
+  }
+
+  private placeRing(ring: HTMLElement, s: PlanetSlot | undefined, gap: number): void {
+    ring.hidden = !s?.screen.front;
+    if (!s || ring.hidden) return;
+    const r = Math.max(4 + gap, s.screen.r + gap);
+    ring.style.width = ring.style.height = `${2 * r}px`;
+    ring.style.transform = `translate(${s.screen.x - r}px, ${s.screen.y - r}px)`;
+  }
+
+  /** Mark planet `i` (-1: none) in the list and on its orbit. */
+  private select(i: number, moon = ''): void {
+    this.selected = i;
+    this.selectedMoon = moon;
+    this.slots.forEach((s, k) => {
+      const on = k === i;
+      const m = s.orbit.material as LineBasicMaterial;
+      m.color.setHex(on ? SELECTED_COLOR : ORBIT_COLOR);
+      m.opacity = on ? 0.8 : s.p.orbitKnown ? 0.3 : 0.14;
+      s.li.classList.toggle('open', on);
+      s.li.querySelectorAll('button').forEach((b) => {
+        if (on && (b.dataset.moon ?? '') === moon) b.setAttribute('aria-current', 'true');
+        else b.removeAttribute('aria-current');
+      });
+    });
+    if (i >= 0) this.slots[i].li.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'center' });
   }
 
   private pickPlanet(clientX: number, clientY: number): number {
@@ -565,42 +625,49 @@ export class SystemView {
   }
 
   private buildUi(model: SystemModel): void {
-    const back = el('button', 'back', '← Back to galaxy');
-    back.addEventListener('click', () => this.back());
-    const title = el('h2', '', model.title);
     const st = model.star;
-    const starBits: HTMLElement[] = [];
-    const src = el('div', model.generated ? 'source gen' : 'source', model.source);
-    const spect = st.spect || (st.teff !== null ? `${spectralClassFromTeff(st.teff)} est.` : 'unknown');
-    const teff = st.teff !== null ? `${Math.round(st.teff)} K${st.teffEst ? (model.generated ? ' (generated)' : ' est.') : ''}` : 'temperature unknown';
-    const line = el('div', 'star-line');
-    const spectEl = el('span', model.generated || !st.spect ? 'gen' : '', spect);
-    const teffEl = el('span', model.generated || st.teffEst ? 'gen' : '', teff);
-    line.append('Star: ', spectEl, ' · ', teffEl);
-    starBits.push(line);
-    const count = el('div', model.generated ? 'count gen' : 'count', model.planetsText);
-    const list = el('ul', 'sys-planets');
-    for (const s of this.slots) list.append(s.li);
-    const time = el('label', 'time');
-    time.append(el('span', '', 'Time'), this.slider, this.speedOut);
-    const scale = el('div', 'scale', SCALE_NOTE);
-    const hint = el('div', 'hint', `Drag to orbit · scroll to zoom${this.slots.length ? ' · click a planet' : ''} · Esc to go back`);
-    const nodes: HTMLElement[] = [back, title, src, ...starBits, count];
-    if (this.slots.length) nodes.push(list, time);
-    nodes.push(scale, hint);
+    const bits: string[] = [];
+    if (st.spect) bits.push(`type ${st.spect}`);
+    else if (st.teff !== null) bits.push(`probably type ${spectralClassFromTeff(st.teff)}`);
+    if (st.teff !== null) bits.push(`${st.teffEst && !model.generated ? 'about ' : ''}${Math.round(st.teff)} K`);
+    const nodes: HTMLElement[] = [this.backBtn, el('h2', '', model.title)];
+    if (bits.length) nodes.push(el('p', 'lead', `Star: ${bits.join(', ')}`));
+    if (model.generated) nodes.push(el('p', 'invented', 'This star and its planets are invented.'));
+    nodes.push(el('h3', '', model.planetsText.replace(' (generated)', '')));
+    if (this.slots.length) {
+      const list = el('ul', 'sys-planets');
+      for (const s of this.slots) list.append(s.li);
+      const time = el('label', 'time system-only');
+      time.append(el('span', '', 'Speed'), this.slider, this.speedOut);
+      nodes.push(list, time);
+    }
+    nodes.push(el('p', 'hint system-only', SCALE_NOTE));
     this.ui.replaceChildren(...nodes);
+    this.ui.scrollTop = 0;
   }
 
   private planetListItem(p: SysPlanet, i: number): HTMLElement {
-    const li = el('li', '');
-    const b = el('button', this.model?.generated ? 'gen' : '', p.name);
+    const li = el('li');
+    const b = el('button', '', p.name);
     const solarType = this.model?.solar ? solarTypeLabel(p.name) : null;
-    const type = solarType ? el('span', 'type', solarType) : el('span', 'type gen', `${PLANET_CLASS_LABELS[p.cls]} est.`);
-    b.append(type);
+    b.append(el('span', 'type', solarType ?? PLANET_CLASS_LABELS[p.cls].replace(' (little known)', '')));
     b.addEventListener('click', () => void this.openPlanet(i));
     b.addEventListener('pointerenter', () => (this.hovered = i));
     b.addEventListener('pointerleave', () => (this.hovered = -1));
     li.append(b);
+    const moons = this.model?.solar ? moonsOf(p.name) : [];
+    if (moons.length) {
+      const ul = el('ul', 'moons');
+      for (const m of moons) {
+        const mb = el('button', '', m.name);
+        mb.dataset.moon = m.name;
+        mb.addEventListener('click', () => void this.openPlanet(i, m.name));
+        const mli = el('li');
+        mli.append(mb);
+        ul.append(mli);
+      }
+      li.append(ul);
+    }
     return li;
   }
 
@@ -609,19 +676,23 @@ export class SystemView {
     this.speedOut.textContent = speedText(this.speed);
   }
 
-  private enterPlanet(i: number): void {
+  private async enterPlanet(i: number, moonName = ''): Promise<void> {
     const s = this.slots[i];
+    this.select(i, moonName);
     const model = this.model!;
+    const moon = MOONS.find((m) => m.name === moonName);
+    if (moon) await Promise.race([loadSolarMaps([moon.name]), sleep(6000)]);
     const pos = s.obj.group.position;
     // direction toward the star as seen from the planet (falls back to a fixed one before placement)
     const toStar = pos.lengthSq() > 0 ? pos.clone().negate().normalize() : new Vector3(-1, 0.1, 0.3).normalize();
-    this.planetView.open(model, s.p, toStar, this.lightCol);
+    // see the day side at ~3/4 phase, a little from above
+    const viewDir = toStar.clone().applyAxisAngle(new Vector3(0, 1, 0), 1.2);
+    viewDir.y += 0.25;
+    viewDir.negate();
+    this.planetView.open(model, s.p, toStar, this.lightCol, viewDir, moon);
     if (this.controls) {
       if (!this.systemSaved) this.saveSystemCamera();
-      // see the day side at ~3/4 phase, a little from above
-      const camDir = toStar.clone().applyAxisAngle(new Vector3(0, 1, 0), 1.2);
-      camDir.y += 0.25;
-      this.controls.setView(new Vector3(), this.planetView.viewDistance, camDir.negate());
+      this.controls.setView(new Vector3(), this.planetView.viewDistance, viewDir);
     }
     this.hovered = -1;
     this.setMode('planet');
@@ -655,7 +726,8 @@ export class SystemView {
   private setMode(mode: LocalMode): void {
     this.mode = mode;
     document.body.dataset.view = mode === 'galaxy' ? '' : mode;
-    this.ui.hidden = mode !== 'system';
+    this.ui.hidden = mode === 'galaxy';
+    this.backBtn.textContent = mode === 'planet' ? 'Back to system' : 'Back to the galaxy';
     this.labels.hidden = mode !== 'system';
     this.onModeChange?.(mode);
   }
@@ -670,8 +742,9 @@ export class SystemView {
     disposeTree(this.root);
     this.star = null;
     this.slots = [];
-    this.labels.replaceChildren(this.hoverRing);
-    this.hoverRing.hidden = true;
+    this.labels.replaceChildren(this.hoverRing, this.selectRing);
+    this.hoverRing.hidden = this.selectRing.hidden = true;
+    this.selected = -1;
     this.model = null;
   }
 

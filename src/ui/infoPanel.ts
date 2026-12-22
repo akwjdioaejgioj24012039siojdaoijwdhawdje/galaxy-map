@@ -4,6 +4,7 @@ import type { SystemRecord } from '../data/systems';
 import { generatePlanets } from '../gen/planets';
 import { apparentMag, estimateTeff, LY_PER_PC, spectralClassFromTeff } from '../core/starPhysics';
 import type { StarRef } from './search';
+import { el, factNodes, starColourWord } from './plain';
 
 /** What the info panel needs to know about the loaded data (all optional while loading). */
 export interface StarContext {
@@ -19,11 +20,17 @@ export interface InfoRow {
   value: string;
   /** generated or estimated: shown with class `gen` */
   gen: boolean;
+  /** shown under "More details" */
+  more?: boolean;
 }
+
+export const INVENTED_STAR = 'This star is invented. Real surveys cannot see most stars this far out, so a model of the Milky Way fills them in.';
 
 export interface StarInfo {
   title: string;
-  /** e.g. "Real star · HYG catalogue" */
+  /** one plain sentence, e.g. "A red star, 40.5 light-years from the Sun, with 7 known planets." */
+  lead: string;
+  /** e.g. "From the HYG star catalogue" */
   source: string;
   /** source is generated */
   generated: boolean;
@@ -44,7 +51,15 @@ const sig = (v: number): string =>
 function distanceText(d: number): string {
   if (!Number.isFinite(d)) return UNKNOWN;
   if (d < 1e-3) return 'here (the Sun)';
-  return `${sig(d * LY_PER_PC)} ly · ${sig(d)} pc`;
+  return `${sig(d * LY_PER_PC)} light-years`;
+}
+
+function leadText(teff: number | null, d: number, planets: number, known: string): string {
+  const colour = starColourWord(teff);
+  const star = colour ? `${/^[aeiou]/.test(colour) ? 'An' : 'A'} ${colour} star` : 'A star';
+  const where = !Number.isFinite(d) ? '' : d < 1e-3 ? ', our own' : `, ${distanceText(d)} from the Sun`;
+  const with_ = planets ? `${where ? ',' : ''} with ${planets} ${known}planet${planets === 1 ? '' : 's'}` : '';
+  return `${star}${where}${with_}.`;
 }
 
 const ARCSEC = Math.PI / (180 * 3600);
@@ -95,6 +110,9 @@ export function describeStar(ref: StarRef, ctx: StarContext): StarInfo {
   const row = (label: string, value: string, gen = false): void => {
     rows.push({ label, value, gen });
   };
+  const more = (label: string, value: string, gen = false): void => {
+    rows.push({ label, value, gen, more: true });
+  };
   const title = starName(ref, ctx);
 
   let pos: [number, number, number] = [NaN, NaN, NaN];
@@ -111,13 +129,14 @@ export function describeStar(ref: StarRef, ctx: StarContext): StarInfo {
     const d = Math.hypot(...s.pos);
     const ps = generatePlanets(s);
     row('Distance from Sun (generated)', distanceText(d), true);
-    row('Apparent magnitude (generated)', fmt(apparentMag(s.absMag, d)), true);
-    row('Absolute magnitude (generated)', fmt(s.absMag), true);
+    more('Apparent magnitude (generated)', fmt(apparentMag(s.absMag, d)), true);
+    more('Absolute magnitude (generated)', fmt(s.absMag), true);
     row('Spectral type (generated)', s.spect || UNKNOWN, true);
     row('Temperature (generated)', `${Math.round(s.teff)} K`, true);
-    row('Mass (generated)', `${sig(s.massSun)} M☉`, true);
+    row('Mass (generated)', `${sig(s.massSun)} × Sun`, true);
     return {
       title,
+      lead: leadText(s.teff, d, ps.length, ''),
       source: 'Generated star',
       generated: true,
       ids: '',
@@ -132,7 +151,7 @@ export function describeStar(ref: StarRef, ctx: StarContext): StarInfo {
   }
 
   if (ref.kind === 'hyg') {
-    source = 'Real star · HYG catalogue';
+    source = 'From the HYG star catalogue';
     const h = ctx.hyg;
     if (h && ref.index >= 0 && ref.index < h.absMagQ.length) {
       pos = [h.pos[ref.index * 3], h.pos[ref.index * 3 + 1], h.pos[ref.index * 3 + 2]];
@@ -148,7 +167,7 @@ export function describeStar(ref: StarRef, ctx: StarContext): StarInfo {
       planets = { text: 'Known planets: loading…', gen: false, names: [] };
     }
   } else if (ref.kind === 'gaia') {
-    source = 'Real star · Gaia DR3';
+    source = 'Measured by the Gaia space telescope';
     pos = ref.pos;
     absMag = absMagFromQ(ref.absMagQ);
     bpRp = bpRpFromQ(ref.bpRpQ);
@@ -156,7 +175,7 @@ export function describeStar(ref: StarRef, ctx: StarContext): StarInfo {
     const si = matchSystemByPosition(ref.pos, ctx.systems);
     if (si >= 0) system = ctx.systems![si];
   } else {
-    source = 'Exoplanet host · planet catalogue';
+    source = 'From the Open Exoplanet Catalogue';
     system = ctx.systems?.[ref.index] ?? null;
     if (system) pos = system.pos;
   }
@@ -171,8 +190,9 @@ export function describeStar(ref: StarRef, ctx: StarContext): StarInfo {
 
   const d = Math.hypot(...pos);
   row('Distance from Sun', distanceText(d));
-  row('Apparent magnitude', absMag === null ? UNKNOWN : fmt(apparentMag(absMag, d)));
-  row('Absolute magnitude', fmt(absMag));
+  more('Distance in parsecs', Number.isFinite(d) ? sig(d) : UNKNOWN);
+  more('Apparent magnitude', absMag === null ? UNKNOWN : fmt(apparentMag(absMag, d)));
+  more('Absolute magnitude', fmt(absMag));
 
   const measuredTeff = system?.star.teff ?? null;
   const estTeff = measuredTeff === null ? estimateTeff(bpRp) : null;
@@ -185,22 +205,24 @@ export function describeStar(ref: StarRef, ctx: StarContext): StarInfo {
   else row('Temperature', UNKNOWN);
   // HYG has no BP−RP: the pipeline derives it from B−V, so it is an estimate there
   if (bpRp !== null) {
-    if (ref.kind === 'hyg') row('Colour BP−RP est.', fmt(bpRp), true);
-    else row('Colour BP−RP', fmt(bpRp));
+    if (ref.kind === 'hyg') more('Colour BP−RP est.', fmt(bpRp), true);
+    else more('Colour BP−RP', fmt(bpRp));
   }
-  if (system?.star.mass != null) row('Mass', `${sig(system.star.mass)} M☉`);
-  if (system?.star.radius != null) row('Radius', `${sig(system.star.radius)} R☉`);
+  if (system?.star.mass != null) row('Mass', `${sig(system.star.mass)} × Sun`);
+  if (system?.star.radius != null) row('Radius', `${sig(system.star.radius)} × Sun`);
 
-  return { title, source, generated: false, ids, rows, planets, pos };
+  const lead = leadText(measuredTeff ?? estTeff, d, system?.planets.length ?? 0, 'known ');
+  return { title, lead, source, generated: false, ids, rows, planets, pos };
 }
 
 export interface InfoPanelHandlers {
   onFly(ref: StarRef): void;
-  onOpenSystem(ref: StarRef): void;
+  /** `planet`: go straight to this planet */
+  onOpenSystem(ref: StarRef, planet?: string): void;
   onClose(): void;
 }
 
-/** The #info aside: renders a StarInfo with "Fly here" and "Open system" buttons. Text only (no HTML). */
+/** The #info aside: one star in plain words, with "Fly here" and "Open system". Text only (no HTML). */
 export class InfoPanel {
   current: StarRef | null = null;
 
@@ -211,42 +233,36 @@ export class InfoPanel {
 
   show(ref: StarRef, info: StarInfo): void {
     this.current = ref;
-    const h = (tag: string, cls = '', text = ''): HTMLElement => {
-      const e = document.createElement(tag);
-      if (cls) e.className = cls;
-      if (text) e.textContent = text;
-      return e;
-    };
-    const close = h('button', 'close', '×');
-    close.title = 'Close';
+    const close = el('button', 'close', '×');
+    close.setAttribute('aria-label', 'Close');
     close.addEventListener('click', () => this.hide());
-    const title = h('h2', '', info.title);
-    const source = h('div', info.generated ? 'source gen' : 'source', info.source);
-    const nodes: HTMLElement[] = [close, title, source];
-    if (info.ids) nodes.push(h('div', 'ids', info.ids));
-    const dl = h('dl');
-    for (const r of info.rows) {
-      const dt = h('dt', r.gen ? 'gen' : '', r.label);
-      const dd = h('dd', r.gen ? 'gen' : '', r.value);
-      dl.append(dt, dd);
-    }
-    nodes.push(dl);
-    const pl = h('div', info.planets.gen ? 'planets gen' : 'planets', info.planets.text);
-    nodes.push(pl);
-    if (info.planets.names.length) {
-      const ul = h('ul', info.planets.gen ? 'planet-list gen' : 'planet-list');
-      for (const n of info.planets.names.slice(0, 12)) ul.append(h('li', '', n));
-      if (info.planets.names.length > 12) ul.append(h('li', '', `… ${info.planets.names.length - 12} more`));
-      nodes.push(ul);
-    }
-    const fly = h('button', 'fly', 'Fly here');
+    const nodes: HTMLElement[] = [close, el('h2', info.title.length > 18 ? 'long' : '', info.title), el('p', 'lead', info.lead)];
+    if (info.generated) nodes.push(el('p', 'invented', INVENTED_STAR));
+    const fly = el('button', 'primary', 'Fly here');
     fly.addEventListener('click', () => this.handlers.onFly(ref));
-    const open = h('button', 'open', 'Open system');
+    const open = el('button', '', 'Open system');
     open.addEventListener('click', () => this.handlers.onOpenSystem(ref));
-    const actions = h('div', 'actions');
+    const actions = el('div', 'actions');
     actions.append(fly, open);
     nodes.push(actions);
+    if (info.planets.names.length) {
+      nodes.push(el('h3', '', info.planets.text.replace(' (generated)', '')));
+      const ul = el('ul', 'planet-list');
+      for (const n of info.planets.names) {
+        const b = el('button', '', n);
+        b.addEventListener('click', () => this.handlers.onOpenSystem(ref, n));
+        const li = el('li');
+        li.append(b);
+        ul.append(li);
+      }
+      nodes.push(ul);
+    }
+    const extra: HTMLElement[] = [];
+    if (info.ids) extra.push(el('p', 'ids', `Also called ${info.ids.split('; ').join(', ')}`));
+    if (!info.generated) extra.push(el('p', 'ids', info.source));
+    nodes.push(...factNodes(info.rows, extra));
     this.el.replaceChildren(...nodes);
+    this.el.scrollTop = 0;
     this.el.hidden = false;
   }
 

@@ -1,4 +1,4 @@
-import { Vector3, type PerspectiveCamera } from 'three';
+import { Quaternion, Vector3, type PerspectiveCamera } from 'three';
 
 export const MIN_DISTANCE = 0.0001; // pc (~20 AU)
 export const MAX_DISTANCE = 200_000; // pc (200 kpc)
@@ -26,9 +26,12 @@ export function flightAt(
   return { focus: out, distance: clampDist(Math.exp(l0 + (l1 - l0) * e + rise)) };
 }
 
+/** Time to turn toward a newly focused star. */
+const TURN_MS = 600;
+
 const isTextField = (t: EventTarget | null): boolean => {
   const tag = (t as HTMLElement | null)?.tagName;
-  return tag === 'INPUT' || tag === 'TEXTAREA' || (t as HTMLElement | null)?.isContentEditable === true;
+  return (tag === 'INPUT' && (t as HTMLInputElement).type !== 'range') || tag === 'TEXTAREA' || (t as HTMLElement | null)?.isContentEditable === true;
 };
 
 interface Flight {
@@ -48,6 +51,12 @@ export class Controls {
   yaw = 0;
   pitch = 0.3;
 
+  /** The selected star. Zooming in heads for it: it becomes the point the camera orbits. */
+  target: Vector3 | null = null;
+  /** turning from an old view direction to the new focus */
+  private turn: { from: Quaternion; start: number } | null = null;
+  /** false: input is ignored (another view has the canvas) */
+  enabled = true;
   private readonly keys = new Set<string>();
   private flight: Flight | null = null;
   /** Pointers currently down (id -> last position): one drags the view, two pinch-zoom. */
@@ -75,6 +84,7 @@ export class Controls {
   /** Points the camera from `distance` away so that it looks along `dir` (world space) at `focus`. */
   setView(focus: Vector3, distance: number, dir: Vector3): void {
     this.cancelFlight();
+    this.turn = null;
     this.focus.copy(focus);
     this.distance = clampDist(distance);
     const d = this.tmp.copy(dir).normalize().negate(); // camera offset from focus
@@ -137,6 +147,8 @@ export class Controls {
     if (this.keys.has('a')) move.sub(this.right);
     if (this.keys.has('e')) move.add(this.camera.up);
     if (this.keys.has('q')) move.sub(this.camera.up);
+    // flying away from the selected star: later zooms must not pull the view back to it
+    if (this.target?.equals(this.focus)) this.target = null;
     if (move.lengthSq() > 0) this.focus.addScaledVector(move.normalize(), speed);
   }
 
@@ -147,6 +159,30 @@ export class Controls {
       .multiplyScalar(this.distance)
       .add(this.focus);
     this.camera.lookAt(this.focus);
+    if (this.turn) {
+      const t = (performance.now() - this.turn.start) / TURN_MS;
+      if (t >= 1) this.turn = null;
+      else this.camera.quaternion.slerpQuaternions(this.turn.from, this.camera.quaternion.clone(), easeInOutCubic(Math.max(0, t)));
+    }
+  }
+
+  /** Scale the orbit distance; zooming in with a star selected first makes that star the focus. The camera
+   *  stays where it is and turns toward the star. */
+  private zoom(factor: number): void {
+    const t = this.target;
+    if (factor < 1 && t && !t.equals(this.focus)) {
+      const off = this.tmp.copy(this.camera.position).sub(t);
+      const d = off.length();
+      if (d > 0) {
+        this.turn = { from: this.camera.quaternion.clone(), start: performance.now() };
+        this.focus.copy(t);
+        this.distance = clampDist(d);
+        this.pitch = Math.asin(Math.max(-1, Math.min(1, off.y / d)));
+        this.yaw = Math.atan2(off.x, off.z);
+        this.clampPitch();
+      }
+    }
+    this.distance = clampDist(this.distance * factor);
   }
 
   private clampPitch(): void {
@@ -163,7 +199,7 @@ export class Controls {
   }
 
   private readonly onDown = (e: PointerEvent): void => {
-    if (e.button !== 0 || this.pointers.size >= 2) return;
+    if (!this.enabled || e.button !== 0 || this.pointers.size >= 2) return;
     this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (this.pointers.size === 2) {
       this.pinchDist = this.pointerSpread();
@@ -184,7 +220,7 @@ export class Controls {
     if (this.pointers.size === 2) {
       // pinch: finger spread scales the orbit distance (spread x2 -> half as far)
       const d = this.pointerSpread();
-      if (this.pinchDist > 0 && d > 0) this.distance = clampDist((this.distance * this.pinchDist) / d);
+      if (this.pinchDist > 0 && d > 0) this.zoom(this.pinchDist / d);
       this.pinchDist = d;
     }
   };
@@ -201,13 +237,14 @@ export class Controls {
 
   private readonly onWheel = (e: WheelEvent): void => {
     e.preventDefault();
+    if (!this.enabled) return;
     this.cancelFlight();
     const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY;
-    this.distance = clampDist(this.distance * Math.exp(Math.max(-1, Math.min(1, dy * 0.0015))));
+    this.zoom(Math.exp(Math.max(-1, Math.min(1, dy * 0.0015))));
   };
 
   private readonly onKeyDown = (e: KeyboardEvent): void => {
-    if (isTextField(e.target)) return;
+    if (!this.enabled || isTextField(e.target)) return;
     // Ctrl/Cmd/Alt + key are browser or OS shortcuts (Ctrl+W, Cmd+S, ...), not flight
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const k = e.key.toLowerCase();

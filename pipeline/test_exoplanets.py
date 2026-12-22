@@ -1,5 +1,6 @@
 import io
 import json
+import os
 import xml.etree.ElementTree as ET
 
 import pytest
@@ -7,6 +8,8 @@ import pytest
 from pipeline import exoplanets as ex
 
 OEC_PATH = ex.OEC
+needs_catalogue = pytest.mark.skipif(
+    not os.path.exists(OEC_PATH), reason='needs the raw Open Exoplanet Catalogue file, see README')
 
 
 def _sys(xml):
@@ -19,6 +22,7 @@ def test_ra_dec_parsing():
     assert ex.parse_dec('-05 30 00') == pytest.approx(-5.5)
 
 
+@needs_catalogue
 def test_11_com_b_real_data():
     systems = ex.parse_oec(OEC_PATH)
     s = next(x for x in systems if x['name'] == '11 Com')
@@ -29,6 +33,7 @@ def test_11_com_b_real_data():
     assert p['radiusE'] is not None and p['teqK'] is not None
 
 
+@needs_catalogue
 def test_solar_system_first_in_build(tmp_path):
     hyg = tmp_path / 'hyg'
     hyg.mkdir()
@@ -112,6 +117,7 @@ def test_link_hyg_3d_fallback_and_sun_excluded():
     assert got.tolist() == [1, -1, -1]  # third sits at the Sun: never matched
 
 
+@needs_catalogue
 def test_proxima_and_eps_ind_link_and_pos_snaps(tmp_path):
     import numpy as np
     from pipeline.hyg import load_hyg
