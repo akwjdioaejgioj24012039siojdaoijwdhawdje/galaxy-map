@@ -1,0 +1,807 @@
+import {
+  BackSide,
+  BufferAttribute,
+  BufferGeometry,
+  Color,
+  CustomBlending,
+  DepthTexture,
+  Euler,
+  Group,
+  IcosahedronGeometry,
+  InstancedMesh,
+  Matrix3,
+  Matrix4,
+  Mesh,
+  NearestFilter,
+  OneFactor,
+  OneMinusSrcAlphaFactor,
+  OrthographicCamera,
+  PerspectiveCamera,
+  Quaternion,
+  RingGeometry,
+  Scene,
+  ShaderMaterial,
+  SphereGeometry,
+  UnsignedIntType,
+  Vector2,
+  Vector3,
+  WebGLRenderTarget,
+  type CubeTexture,
+  type IUniform,
+  type Object3D,
+  type Texture,
+  type WebGLRenderer,
+} from 'three';
+import { airOf, AIR_TEXT, gravityOf, massFromSize, terrainOf, type Air, type RGB, type Terrain } from '../data/ground';
+import type { Moon } from '../data/moons';
+import { mulberry32 } from '../gen/rng';
+import type { InfoRow } from '../ui/infoPanel';
+import { el, factNodes } from '../ui/plain';
+import { noiseVolumeSmooth } from './noiseTexture';
+import { planetLook, PlanetObject } from './planetMaterial';
+import { solarMap } from './solarMaps';
+import { AIR_F, DEPTH_F, DEPTH_V, GROUND_F, GROUND_V, LIQUID_F, LIQUID_V, ROCKS_F, ROCKS_V, SKY_V, STARS_F } from './surfaceShaders';
+import type { SysPlanet, SystemModel } from './systemView';
+import { HeightField, TileField } from './terrain';
+
+const EYE = 1.75; // m
+const SUN_FROM_EARTH = 0.00465; // angular radius, rad
+const AU_PER_RSUN = 0.00465047;
+const FOV = 62;
+const SHADOW_HALF = 88; // m
+const ROCK_CELL = 15;
+const ROCK_REACH = 9; // cells
+const MAX_ROCKS = 5200;
+
+/** Everything about a body that its ground needs. */
+export interface Landing {
+  model: SystemModel;
+  planet: SysPlanet;
+  moon?: Moon;
+  /** scene directions: to the star, and out of the ground at the place to land */
+  toStar: Vector3;
+  up: Vector3;
+  light: Color;
+  /** the body as it hangs in the planet view (gives its axis and which side faces you) */
+  body: Object3D;
+  /** other bodies in the sky: direction (scene) and true angular radius */
+  sky: { name: string; dir: Vector3; angle: number; object: PlanetObject }[];
+  /** distance to the star now (AU), or null when unknown */
+  au: number | null;
+  /** the real stars around this place */
+  stars: CubeTexture | Texture;
+}
+
+/** Size, gravity and the like of the body being visited. */
+export function bodyFacts(p: SysPlanet, moon?: Moon): { name: string; radiusKm: number; gravity: number; guess: boolean } {
+  if (moon) return { name: moon.name, radiusKm: moon.radiusKm, gravity: gravityOf(moon.massMoons * 0.0123, moon.radiusKm), guess: false };
+  if (p.small) {
+    const [n, unit] = /([\d,.]+) (k?m)/.exec(p.small.size)!.slice(1);
+    const radiusKm = (Number(n.replace(/,/g, '')) / 2) * (unit === 'm' ? 0.001 : 1);
+    const density = p.small.kind === 'comet' ? 0.53 : p.small.kind === 'visitor' ? 0.6 : radiusKm < 1 ? 1.4 : p.small.kind === 'dwarf' && p.small.q > 30 ? 2.2 : 2.6;
+    return { name: p.name, radiusKm, gravity: gravityOf(massFromSize(radiusKm, density), radiusKm), guess: true };
+  }
+  const known = (v: number | null): v is number => v !== null && Number.isFinite(v) && v > 0;
+  const radiusE = known(p.radiusE) ? p.radiusE : known(p.massE) ? p.massE ** 0.279 : 1;
+  const massE = known(p.massE) ? p.massE : radiusE ** 3.58;
+  return { name: p.name, radiusKm: radiusE * 6371, gravity: gravityOf(massE, radiusE * 6371), guess: !(known(p.radiusE) && known(p.massE)) || p.est.includes('massE') || p.est.includes('radiusE') };
+}
+
+/** Does this body have ground to stand on? */
+export const canLand = (p: SysPlanet, moon?: Moon, solarName?: string): boolean => !!moon || !!p.small || planetLook(p.cls, p.seed, solarName).mode === 0;
+
+/** Average colour of a real map around a spot on the body (unit vector in its own frame), 0..1. */
+function mapColour(map: Texture, water: Texture | undefined, at: Vector3): { colour: RGB; wet: number } {
+  const c = document.createElement('canvas');
+  const g = c.getContext('2d', { willReadFrequently: true });
+  const img = map.image as HTMLImageElement;
+  if (!g || !img?.width) return { colour: [0.5, 0.5, 0.5], wet: 0 };
+  c.width = c.height = 16;
+  const u = (Math.atan2(at.z, -at.x) / (2 * Math.PI) + 1) % 1;
+  const v = Math.acos(Math.min(1, Math.max(-1, at.y))) / Math.PI;
+  const read = (t: Texture): number[] => {
+    const im = t.image as HTMLImageElement;
+    const s = im.width / 160;
+    g.drawImage(im, Math.min(im.width - s, u * im.width), Math.min(im.height - s, v * im.height), s, s, 0, 0, 16, 16);
+    const d = g.getImageData(0, 0, 16, 16).data;
+    const sum = [0, 0, 0];
+    for (let i = 0; i < d.length; i += 4) for (let k = 0; k < 3; k++) sum[k] += d[i + k];
+    return sum.map((x) => x / (255 * 256));
+  };
+  return { colour: read(map) as RGB, wet: water ? read(water)[1] : 0 };
+}
+
+const mul = (c: RGB, k: number | RGB): Color => new Color(...(c.map((v, i) => Math.min(1, v * (typeof k === 'number' ? k : k[i]))) as RGB));
+const luma = (c: RGB): number => 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
+
+interface Rock {
+  x: number;
+  y: number;
+  z: number;
+  r: number;
+  m: Matrix4;
+}
+
+/** Standing on a planet, moon or asteroid. The ground is invented to fit what is known; the sky is worked out. */
+export class SurfaceView {
+  readonly camera = new PerspectiveCamera(FOV, 1, 0.08, 120000);
+  private readonly skyCamera = new PerspectiveCamera(FOV, 1, 0.1, 2000);
+  private readonly sunCamera = new OrthographicCamera(-SHADOW_HALF, SHADOW_HALF, SHADOW_HALF, -SHADOW_HALF, 1, 700);
+  private readonly scene = new Scene();
+  private readonly casters = new Scene();
+  private readonly sky = new Scene();
+  private readonly shadow: WebGLRenderTarget;
+  private readonly depthMaterial: ShaderMaterial;
+  private readonly u: Record<string, IUniform>;
+  private field: HeightField | null = null;
+  private tiles: TileField | null = null;
+  private rocks: InstancedMesh[] = [];
+  private readonly rockCells = new Map<string, Rock[]>();
+  private near: Rock[] = [];
+  private rockAt = '';
+  private liquid: Mesh | null = null;
+  private landing: Landing | null = null;
+  private terrain: Terrain | null = null;
+  private materials: ShaderMaterial[] = [];
+  private frameOf = new Matrix4();
+  private pole = new Vector3();
+  private bodies: { object: PlanetObject; dir: Vector3; angle: number; fixed: boolean }[] = [];
+  private shadowKey = '';
+  readonly panel: HTMLElement;
+  private readonly stick: HTMLElement;
+
+  // the walker
+  private readonly pos = new Vector3();
+  private readonly vel = new Vector3();
+  private yaw = 0;
+  private pitch = 0;
+  private fov = FOV;
+  private fovGoal = FOV;
+  private gravity = 9.8;
+  private onGround = true;
+  private stride = 0;
+  private drop = 0;
+  private hour = 0;
+  private readonly keys = new Set<string>();
+  private readonly touches = new Map<number, { x: number; y: number }>();
+  private readonly push = new Vector2();
+  private listening = false;
+
+  constructor(
+    private readonly renderer: WebGLRenderer,
+    private readonly canvas: HTMLCanvasElement,
+    private readonly onBack: () => void,
+  ) {
+    this.shadow = new WebGLRenderTarget(2048, 2048, { minFilter: NearestFilter, magFilter: NearestFilter, depthTexture: new DepthTexture(2048, 2048, UnsignedIntType) });
+    this.u = {
+      uEye: { value: new Vector3() },
+      uBend: { value: 0 },
+      uNoise: { value: noiseVolumeSmooth() },
+      uTime: { value: 0 },
+      uSun: { value: new Vector3(0, 1, 0) },
+      uSunColor: { value: new Color() },
+      uSunSize: { value: SUN_FROM_EARTH },
+      uDensity: { value: 0 },
+      uZenith: { value: new Color() },
+      uHorizon: { value: new Color() },
+      uSunset: { value: new Color() },
+      uClouds: { value: 0 },
+      uCloudColor: { value: new Color() },
+      uFog: { value: 0 },
+      uGlow: { value: new Color(0, 0, 0) },
+      uGlowDir: { value: new Vector3(0, 1, 0) },
+      uShadow: { value: this.shadow.depthTexture },
+      uShadowMatrix: { value: new Matrix4() },
+      uSky: { value: null },
+      uToScene: { value: new Matrix3() },
+      uLow: { value: new Color() },
+      uMid: { value: new Color() },
+      uHigh: { value: new Color() },
+      uPeak: { value: new Color() },
+      uSnow: { value: 1e6 },
+      uLife: { value: 0 },
+      uGreen: { value: new Color() },
+      uIcy: { value: 0 },
+      uSea: { value: -1e5 },
+      uLava: { value: 0 },
+      uBlock: { value: 0 },
+      uDunes: { value: 0 },
+      uDuneDir: { value: new Vector2(1, 0) },
+      uDeep: { value: new Color() },
+      uShallow: { value: new Color() },
+    };
+    this.depthMaterial = new ShaderMaterial({ vertexShader: DEPTH_V, fragmentShader: DEPTH_F, uniforms: this.u });
+    this.panel = el('aside', 'hud planet-panel surface-panel');
+    this.panel.hidden = true;
+    this.stick = el('div', 'hud stick');
+    this.stick.append(el('i'));
+    this.stick.hidden = true;
+    document.body.append(this.panel, this.stick);
+  }
+
+  /** Build the ground for this place. The scene is drawn by frame(). */
+  open(l: Landing): void {
+    this.close();
+    this.landing = l;
+    const { planet: p, moon } = l;
+    const solarName = moon?.name ?? (l.model.solar || p.small ? p.name : null);
+    const facts = bodyFacts(p, moon);
+    const seed = p.seed ^ (moon ? moon.radiusKm * 977 : 0);
+    const t = terrainOf(p.cls, solarName, facts.radiusKm);
+    if (p.small && !p.small.round) Object.assign(t, { rough: 2.4, craters: p.small.kind === 'asteroid' ? 0.7 : 0.35, rocks: 1 });
+    this.terrain = t;
+    const look = moon || p.small ? null : planetLook(p.cls, p.seed, l.model.solar ? p.name : undefined);
+    const air = airOf(look, solarName);
+    this.field = new HeightField(t, seed);
+    this.colours(l, t, solarName, facts.name);
+    this.setAir(air);
+    const u = this.u;
+    (u.uSunColor.value as Color).copy(l.light);
+    const { au } = l;
+    u.uSunSize.value = au === null ? SUN_FROM_EARTH : Math.min(0.6, ((l.model.star.radiusSun ?? 1) * AU_PER_RSUN) / Math.max(au, 1e-4));
+    u.uBend.value = 1 / (2 * Math.max(3000, facts.radiusKm * 1000));
+    u.uSky.value = l.stars;
+    this.gravity = Math.max(0.45, facts.gravity * 9.81);
+
+    const mat = (vertexShader: string, fragmentShader: string, extra: object = {}): ShaderMaterial => {
+      const m = new ShaderMaterial({ vertexShader, fragmentShader, uniforms: u, ...extra });
+      this.materials.push(m);
+      return m;
+    };
+    this.tiles = new TileField(this.field, mat(GROUND_V, GROUND_F), u.uBend.value);
+    this.scene.add(this.tiles.group);
+    this.makeRocks(seed, mat(ROCKS_V, ROCKS_F));
+    if (t.sea !== null) {
+      // rings that widen with distance
+      const g = new RingGeometry(0.5, 1, 96, 60).rotateX(-Math.PI / 2);
+      const at = g.getAttribute('position') as BufferAttribute;
+      for (let i = 0; i < at.count; i++) {
+        const [x, z] = [at.getX(i), at.getZ(i)];
+        const r = Math.hypot(x, z);
+        const k = (((r - 0.5) * 2) ** 5 * 45000 + (r - 0.5) * 60) / r;
+        at.setXYZ(i, x * k, 0, z * k);
+      }
+      this.liquid = new Mesh(g, mat(LIQUID_V, LIQUID_F));
+      this.liquid.frustumCulled = false;
+      this.liquid.position.y = t.sea;
+      this.scene.add(this.liquid);
+    }
+
+    // sky: stars, then moons and planets, then the air over them
+    const dome = new SphereGeometry(900, 48, 32);
+    const stars = new Mesh(dome, mat(SKY_V, STARS_F, { side: BackSide, depthWrite: false, depthTest: false }));
+    stars.renderOrder = -2;
+    const airMesh = new Mesh(dome, mat(SKY_V, AIR_F, { side: BackSide, depthWrite: false, depthTest: false, transparent: true, blending: CustomBlending, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor }));
+    airMesh.renderOrder = 10;
+    stars.frustumCulled = airMesh.frustumCulled = false;
+    this.sky.add(stars, airMesh);
+
+    this.pole.set(0, 1, 0).applyQuaternion(l.body.getWorldQuaternion(new Quaternion())).normalize();
+    this.hour = 0;
+    this.frameOf = this.frameAt(0);
+    for (const b of l.sky) {
+      const dist = 600;
+      b.object.group.scale.setScalar(dist * Math.tan(Math.max(b.angle, 0.0004)));
+      this.sky.add(b.object.group);
+      this.bodies.push({ object: b.object, dir: b.dir.clone().normalize(), angle: b.angle, fixed: !!moon });
+    }
+    this.turnSky();
+
+    const [x, z] = this.field.landingSpot();
+    this.pos.set(x, this.field.height(x, z), z);
+    this.vel.set(0, 0, 0);
+    // face the planet overhead if there is one, else with the sun to one side
+    const lead = moon && l.sky[0] ? this.toLocal(l.sky[0].dir) : (u.uSun.value as Vector3).clone();
+    this.yaw = Math.atan2(-lead.x, -lead.z) + (moon ? -0.14 : -0.36);
+    this.pitch = 0.02;
+    this.fov = this.fovGoal = FOV;
+    this.drop = 1;
+    // enough ground to stand on before anything is shown
+    while (!this.tiles.update(x, z, 1000)) {/* builds a level at a time */}
+    this.scatter(true);
+    this.renderPanel(l, facts, air, solarName, au);
+    this.shadowKey = '';
+  }
+
+  /** Get shaders ready without stalling the picture on screen. */
+  async compile(): Promise<void> {
+    await Promise.all([this.renderer.compileAsync(this.scene, this.camera), this.renderer.compileAsync(this.sky, this.skyCamera)]).catch(() => {});
+  }
+
+  /** Take over keys and pointer. */
+  start(): void {
+    if (this.listening) return;
+    this.listening = true;
+    window.addEventListener('keydown', this.onKey);
+    window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener('blur', this.onBlur);
+    window.addEventListener('pointermove', this.onMove);
+    window.addEventListener('pointerup', this.onUp);
+    window.addEventListener('pointercancel', this.onUp);
+    this.canvas.addEventListener('pointerdown', this.onDown);
+    this.canvas.addEventListener('wheel', this.onWheel, { passive: false });
+    this.stick.addEventListener('pointerdown', this.onStick);
+    this.stick.hidden = !matchMedia('(pointer: coarse)').matches;
+    this.panel.hidden = false;
+    this.panel.scrollTop = 0;
+  }
+
+  close(): void {
+    if (this.listening) {
+      this.listening = false;
+      window.removeEventListener('keydown', this.onKey);
+      window.removeEventListener('keyup', this.onKeyUp);
+      window.removeEventListener('blur', this.onBlur);
+      window.removeEventListener('pointermove', this.onMove);
+      window.removeEventListener('pointerup', this.onUp);
+      window.removeEventListener('pointercancel', this.onUp);
+      this.canvas.removeEventListener('pointerdown', this.onDown);
+      this.canvas.removeEventListener('wheel', this.onWheel);
+      this.stick.removeEventListener('pointerdown', this.onStick);
+    }
+    this.onBlur();
+    this.panel.hidden = this.stick.hidden = true;
+    this.tiles?.dispose();
+    this.tiles = null;
+    for (const r of this.rocks) {
+      r.geometry.dispose();
+      r.dispose();
+    }
+    this.rocks = [];
+    this.rockCells.clear();
+    this.near = [];
+    this.rockAt = '';
+    this.liquid?.geometry.dispose();
+    this.liquid = null;
+    for (const b of this.bodies) b.object.dispose();
+    this.bodies = [];
+    for (const m of this.materials) m.dispose();
+    this.materials = [];
+    this.sky.traverse((o) => (o as Mesh).geometry?.dispose());
+    this.sky.clear();
+    this.scene.clear();
+    this.casters.clear();
+    this.landing = null;
+  }
+
+  frame(dt: number, time: number, w: number, h: number): void {
+    if (!this.tiles || !this.field || !this.landing) return;
+    dt = Math.min(dt, 0.1);
+    this.walk(dt);
+    const u = this.u;
+    u.uTime.value = time;
+    const eye = u.uEye.value as Vector3;
+    const bob = this.onGround ? Math.sin(this.stride * 2) * 0.035 : 0;
+    const fall = this.drop > 0 ? 55 * this.drop ** 3 : 0;
+    eye.set(this.pos.x, this.pos.y + EYE + bob + fall, this.pos.z);
+    this.fov += (this.fovGoal - this.fov) * (1 - Math.exp(-dt * 10));
+    const rot = new Euler(this.pitch - (this.drop > 0 ? 0.35 * this.drop ** 2 : 0), this.yaw, 0, 'YXZ');
+    for (const c of [this.camera, this.skyCamera]) {
+      c.fov = w < h ? Math.min(100, this.fov * 1.25) : this.fov;
+      c.aspect = w / Math.max(1, h);
+      c.quaternion.setFromEuler(rot);
+      c.updateProjectionMatrix();
+    }
+    this.camera.position.copy(eye);
+    this.liquid?.position.set(eye.x, this.terrain!.sea!, eye.z);
+    this.tiles.update(this.pos.x, this.pos.z, 3);
+    this.scatter(false);
+    for (const b of this.bodies) b.object.update(dt, time, 0);
+    const r = this.renderer;
+    this.castShadows();
+    r.render(this.sky, this.skyCamera);
+    r.autoClear = false;
+    r.clearDepth();
+    r.render(this.scene, this.camera);
+    r.autoClear = true;
+  }
+
+  // --- the place ---------------------------------------------------------------------------------
+
+  /** Matrix from scene directions to the walker's (x east, y up, -z north), at `hour` (radians of turning). */
+  private frameAt(hour: number): Matrix4 {
+    const l = this.landing!;
+    const up = l.up.clone().normalize().applyAxisAngle(this.pole, hour);
+    const east = new Vector3().crossVectors(this.pole, up);
+    if (east.lengthSq() < 1e-4) east.set(1, 0, 0).cross(up);
+    east.normalize();
+    const south = new Vector3().crossVectors(east, up);
+    return new Matrix4().makeBasis(east, up, south).transpose();
+  }
+
+  private toLocal(d: Vector3): Vector3 {
+    return d.clone().transformDirection(this.frameOf);
+  }
+
+  /** Place sun, stars and moons for the hour. */
+  private turnSky(): void {
+    const l = this.landing!;
+    this.frameOf = this.frameAt(this.hour);
+    const sun = (this.u.uSun.value as Vector3).copy(this.toLocal(l.toStar));
+    (this.u.uToScene.value as Matrix3).setFromMatrix4(this.frameOf.clone().transpose());
+    const first = this.frameAt(0);
+    let glow = 0;
+    for (const b of this.bodies) {
+      // a moon keeps one face to its planet, which therefore hangs still while the stars go round
+      const f = b.fixed ? first : this.frameOf;
+      const at = b.dir.clone().transformDirection(f);
+      b.object.group.position.copy(at).multiplyScalar(600);
+      const tilt = new Quaternion().setFromEuler(new Euler(0, 0, b.object.look.tilt));
+      b.object.group.quaternion.setFromRotationMatrix(f).multiply(tilt);
+      b.object.setLight(sun, l.light);
+      const lit = 0.5 - 0.5 * at.dot(sun);
+      const g = Math.min(0.13, b.angle ** 2 * 3) * lit * Math.max(0, at.y + 0.1);
+      if (g > glow) {
+        glow = g;
+        (this.u.uGlowDir.value as Vector3).copy(at);
+      }
+    }
+    (this.u.uGlow.value as Color).setRGB(glow, glow, glow * 1.05);
+    this.shadowKey = '';
+  }
+
+  private setAir(a: Air): void {
+    const u = this.u;
+    u.uDensity.value = a.density;
+    (u.uZenith.value as Color).setRGB(...a.zenith);
+    (u.uHorizon.value as Color).setRGB(...a.horizon);
+    (u.uSunset.value as Color).setRGB(...a.sunset);
+    (u.uCloudColor.value as Color).setRGB(...a.cloudColour);
+    u.uClouds.value = a.clouds;
+    u.uFog.value = 1 / (a.view * 1000 * 0.45);
+  }
+
+  private colours(l: Landing, t: Terrain, solarName: string | null, name: string): void {
+    const u = this.u;
+    const p = l.planet;
+    const look = planetLook(p.cls, p.seed, l.model.solar && !l.moon ? p.name : undefined);
+    const map = solarName ? solarMap(solarName) : undefined;
+    let pal: [Color, Color, Color, Color];
+    let life = map || l.moon || p.small ? 0 : look.biome;
+    let snow = life > 0 ? 620 : 1e6;
+    let green: RGB = look.palette[0].map((v, i) => v * [1.05, 1.15, 0.8][i]) as RGB;
+    let icy = p.cls === 'ice' && !l.moon && !p.small ? 1 : 0;
+    if (map || p.small || l.moon) {
+      let c: RGB = p.small ? p.small.colour : [0.5, 0.49, 0.47];
+      if (map) {
+        const inv = l.body.getWorldQuaternion(new Quaternion()).invert();
+        const at = l.up.clone().applyQuaternion(inv);
+        let hit = mapColour(map.surface, map.cloudsWater, at);
+        // came down in the sea: the nearest land instead
+        for (let i = 1; hit.wet > 0.25 && i < 600; i++) {
+          const a = i * 2.39996;
+          const r = 0.045 * Math.sqrt(i);
+          const side = new Vector3(0, 1, 0).cross(at).normalize();
+          const v = at.clone().addScaledVector(side, Math.cos(a) * r).addScaledVector(side.clone().cross(at), Math.sin(a) * r).normalize();
+          const h = mapColour(map.surface, map.cloudsWater, v);
+          if (h.wet < 0.1 && luma(h.colour) < 0.6) hit = h;
+        }
+        c = hit.colour;
+      }
+      if (name === 'Earth') {
+        const [r, g, b] = c;
+        life = b > r && luma(c) > 0.55 ? 0 : g >= r * 0.93 ? 1 : 0.12;
+        if (luma(c) > 0.62) snow = -50;
+        green = [0.2, 0.33, 0.1];
+        c = life > 0.5 ? [0.45, 0.38, 0.29] : c;
+      }
+      if (name === 'Mars') c = [c[0] * 0.92, c[1] * 1.22, c[2] * 1.2]; // the map is redder than the ground looks to rovers
+      // maps differ in brightness; the ground should be readable everywhere
+      const k = Math.max(0.24, Math.min(0.62, luma(c))) / Math.max(0.02, luma(c));
+      const b = c.map((v) => v * k) as RGB;
+      pal = [mul(b, 0.7), mul(b, 0.98), mul(b, 1.2), mul(b, 1.38)];
+      const icyNames = ['Europa', 'Enceladus', 'Tethys', 'Dione', 'Rhea', 'Mimas', 'Miranda', 'Ariel', 'Triton', 'Charon', 'Pluto', 'Haumea', 'Eris', 'Ganymede'];
+      icy = icyNames.includes(name) ? 0.6 : 0;
+    } else {
+      const q = look.palette;
+      pal = life > 0 ? [mul(q[1], 0.75), mul(q[1], 1.05), mul(q[2], 1.05), mul(q[2], 1.3)] : [mul(q[0], 1), mul(q[1], 1), mul(q[2], 1), mul(q[3], 1)];
+      if (p.cls === 'lava') pal = [mul(q[0], 1.3), mul(q[1], 1.4), mul(q[2], 1.4), mul(q[3], 1.4)];
+    }
+    ['uLow', 'uMid', 'uHigh', 'uPeak'].forEach((n, i) => (u[n].value as Color).copy(pal[i]));
+    u.uSnow.value = snow === -50 ? 0.001 : snow;
+    if (snow === -50) {
+      u.uSnow.value = 1e6;
+      pal.forEach((c, i) => (u[['uLow', 'uMid', 'uHigh', 'uPeak'][i]].value as Color).setRGB(0.8 + i * 0.05, 0.85 + i * 0.04, 0.92 + i * 0.02));
+      icy = 0.6;
+    }
+    u.uLife.value = life;
+    (u.uGreen.value as Color).setRGB(...green);
+    u.uIcy.value = icy;
+    u.uSea.value = t.sea ?? -1e5;
+    u.uLava.value = look.lavaSea && !l.moon && !p.small ? 1 : 0;
+    u.uBlock.value = name === 'Venus' || name === 'Europa' || p.cls === 'lava' ? 1 : t.rocks > 0.7 ? 0.35 : 0;
+    u.uDunes.value = Math.min(1, t.dunes / 8);
+    (u.uDuneDir.value as Vector2).set(0.8, 0.6);
+    (u.uDeep.value as Color).setRGB(...look.deep);
+    (u.uShallow.value as Color).setRGB(...look.shallow);
+  }
+
+  // --- rocks -------------------------------------------------------------------------------------
+
+  private makeRocks(seed: number, material: ShaderMaterial): void {
+    const r = mulberry32(seed ^ 0x1f35c0de);
+    for (let v = 0; v < 3; v++) {
+      const g = new IcosahedronGeometry(1, 3);
+      const p = g.getAttribute('position') as BufferAttribute;
+      // cut flat faces into a ball: broken stone rather than a pebble
+      const cuts = Array.from({ length: 11 }, () => ({ d: new Vector3(r() - 0.5, r() - 0.5, r() - 0.5).normalize(), k: 0.55 + 0.35 * r() }));
+      const a = new Vector3();
+      for (let i = 0; i < p.count; i++) {
+        a.fromBufferAttribute(p, i).normalize();
+        for (const c of cuts) {
+          const over = a.dot(c.d) - c.k;
+          if (over > 0) a.addScaledVector(c.d, -over * 0.93);
+        }
+        p.setXYZ(i, a.x, a.y, a.z);
+      }
+      g.computeVertexNormals();
+      const m = new InstancedMesh(g, material, MAX_ROCKS / 3);
+      m.frustumCulled = false;
+      m.count = 0;
+      this.rocks.push(m);
+      this.scene.add(m);
+    }
+  }
+
+  private cell(cx: number, cz: number): Rock[] {
+    const key = `${cx},${cz}`;
+    let list = this.rockCells.get(key);
+    if (list) return list;
+    list = [];
+    const f = this.field!;
+    const t = this.terrain!;
+    const r = mulberry32((Math.imul(cx, 73856093) ^ Math.imul(cz, 19349663) ^ this.landing!.planet.seed) >>> 0);
+    const patch = Math.max(0, 0.5 + 1.1 * f.noise(cx / 6.3 + 40, cz / 6.3));
+    const n = Math.floor(15 * t.rocks * patch + r());
+    for (let i = 0; i < n; i++) {
+      const x = (cx + r()) * ROCK_CELL;
+      const z = (cz + r()) * ROCK_CELL;
+      const size = Math.min(3.4, 0.09 * (r() || 1e-6) ** -0.62);
+      const y = f.height(x, z);
+      if (t.sea !== null && y < t.sea - 0.2) continue;
+      if (f.slope(x, z, 1.5) > 0.9) continue;
+      const q = new Quaternion().setFromEuler(new Euler(r() * 6.3, r() * 6.3, r() * 6.3));
+      const s = new Vector3(size * (0.75 + 0.5 * r()), size * (0.6 + 0.35 * r()), size * (0.75 + 0.5 * r()));
+      const m = new Matrix4().compose(new Vector3(x, y + size * 0.12, z), q, s);
+      list.push({ x, y, z, r: size, m });
+    }
+    this.rockCells.set(key, list);
+    return list;
+  }
+
+  private scatter(force: boolean): void {
+    const [cx, cz] = [Math.floor(this.pos.x / ROCK_CELL), Math.floor(this.pos.z / ROCK_CELL)];
+    const key = `${cx},${cz}`;
+    if (!force && key === this.rockAt) return;
+    this.rockAt = key;
+    const counts = [0, 0, 0];
+    this.near = [];
+    for (let i = -ROCK_REACH; i <= ROCK_REACH; i++)
+      for (let j = -ROCK_REACH; j <= ROCK_REACH; j++) {
+        const ring = Math.max(Math.abs(i), Math.abs(j));
+        for (const r of this.cell(cx + i, cz + j)) {
+          if (ring > 4 && r.r < ring * 0.035) continue; // too small to see from there
+          const v = Math.floor((r.x * 13.7 + r.z * 5.3) % 3 + 3) % 3;
+          if (counts[v] >= MAX_ROCKS / 3) continue;
+          this.rocks[v].setMatrixAt(counts[v]++, r.m);
+          if (ring < 2 && r.r > 0.45) this.near.push(r);
+        }
+      }
+    this.rocks.forEach((m, v) => {
+      m.count = counts[v];
+      m.instanceMatrix.needsUpdate = true;
+    });
+    if (this.rockCells.size > 2500)
+      for (const k of this.rockCells.keys()) {
+        const [x, z] = k.split(',').map(Number);
+        if (Math.max(Math.abs(x - cx), Math.abs(z - cz)) > ROCK_REACH + 3) this.rockCells.delete(k);
+      }
+    this.shadowKey = '';
+  }
+
+  private castShadows(): void {
+    const sun = this.u.uSun.value as Vector3;
+    if (sun.y < -0.03) return;
+    const [x, z] = [Math.round(this.pos.x / 6) * 6, Math.round(this.pos.z / 6) * 6];
+    const key = `${x},${z},${this.tiles!.version}`;
+    if (key === this.shadowKey) return;
+    this.shadowKey = key;
+    const c = this.sunCamera;
+    c.position.set(x, this.pos.y, z).addScaledVector(sun, 350);
+    c.up.set(0, 1, 0);
+    if (Math.abs(sun.y) > 0.99) c.up.set(1, 0, 0);
+    c.lookAt(x, this.pos.y, z);
+    c.updateMatrixWorld();
+    c.updateProjectionMatrix();
+    (this.u.uShadowMatrix.value as Matrix4).multiplyMatrices(c.projectionMatrix, c.matrixWorldInverse);
+    const r = this.renderer;
+    const log = this.liquid?.visible;
+    if (this.liquid) this.liquid.visible = false;
+    this.scene.overrideMaterial = this.depthMaterial;
+    r.setRenderTarget(this.shadow);
+    r.clear();
+    r.render(this.scene, c);
+    r.setRenderTarget(null);
+    this.scene.overrideMaterial = null;
+    if (this.liquid) this.liquid.visible = !!log;
+  }
+
+  // --- walking -----------------------------------------------------------------------------------
+
+  private walk(dt: number): void {
+    if (this.drop > 0) this.drop = Math.max(0, this.drop - dt / 2.2);
+    const k = this.keys;
+    const f = this.field!;
+    let fwd = (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0) - this.push.y;
+    let side = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0) + this.push.x;
+    const len = Math.hypot(fwd, side);
+    if (len > 1) [fwd, side] = [fwd / len, side / len];
+    const speed = k.has('ShiftLeft') || k.has('ShiftRight') || Math.hypot(this.push.x, this.push.y) > 0.92 ? 15 : 5;
+    const [s, c] = [Math.sin(this.yaw), Math.cos(this.yaw)];
+    const gx = (-s * fwd + c * side) * speed;
+    const gz = (-c * fwd - s * side) * speed;
+    const grip = 1 - Math.exp(-dt * (this.onGround ? 9 : 1.2));
+    this.vel.x += (gx - this.vel.x) * grip;
+    this.vel.z += (gz - this.vel.z) * grip;
+    // steep slopes slow you down going up
+    const ahead = Math.hypot(this.vel.x, this.vel.z);
+    if (ahead > 0.05 && this.onGround) {
+      const rise = (f.height(this.pos.x + this.vel.x / ahead, this.pos.z + this.vel.z / ahead) - f.height(this.pos.x, this.pos.z));
+      const slow = 1 / (1 + Math.max(0, rise - 0.35) * 2.2);
+      this.pos.x += this.vel.x * dt * slow;
+      this.pos.z += this.vel.z * dt * slow;
+      this.stride += (ahead * dt * slow) / 1.5;
+    } else {
+      this.pos.x += this.vel.x * dt;
+      this.pos.z += this.vel.z * dt;
+    }
+    for (const r of this.near) {
+      const [dx, dz] = [this.pos.x - r.x, this.pos.z - r.z];
+      const d = Math.hypot(dx, dz);
+      const reach = r.r * 0.85 + 0.3;
+      if (d < reach && d > 1e-3 && this.pos.y < r.y + r.r * 0.7) {
+        this.pos.x = r.x + (dx / d) * reach;
+        this.pos.z = r.z + (dz / d) * reach;
+      }
+    }
+    let ground = f.height(this.pos.x, this.pos.z);
+    if (this.terrain!.sea !== null) ground = Math.max(ground, this.terrain!.sea - (this.u.uLava.value ? -0.05 : 0.9)); // wade, or stay on top of lava
+    if (this.onGround) {
+      if (k.has('Space')) {
+        this.vel.y = 3.2;
+        this.onGround = false;
+      } else if (this.pos.y - ground > 0.5 && this.gravity < 3) this.onGround = false;
+      else this.pos.y = this.pos.y + (ground - this.pos.y) * (1 - Math.exp(-dt * 18));
+    }
+    if (!this.onGround) {
+      this.vel.y -= this.gravity * dt;
+      this.pos.y += this.vel.y * dt;
+      if (this.pos.y <= ground) {
+        this.pos.y = ground;
+        this.vel.y = 0;
+        this.onGround = true;
+      }
+    }
+    if (this.pos.y < ground - 0.3) this.pos.y = ground;
+  }
+
+  private readonly onKey = (e: KeyboardEvent): void => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.target instanceof HTMLInputElement && e.target.type !== 'range') return;
+    if (/^(Key[WASD]|Arrow|Space|Shift)/.test(e.code)) {
+      if (e.code !== 'ShiftLeft' && e.code !== 'ShiftRight') e.preventDefault();
+      this.keys.add(e.code);
+    }
+  };
+  private readonly onKeyUp = (e: KeyboardEvent): void => void this.keys.delete(e.code);
+  private readonly onBlur = (): void => {
+    this.keys.clear();
+    this.touches.clear();
+    this.push.set(0, 0);
+    this.stickId = -1;
+  };
+  private readonly onDown = (e: PointerEvent): void => {
+    this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  };
+  private stickId = -1;
+  private readonly onStick = (e: PointerEvent): void => {
+    this.stickId = e.pointerId;
+    this.stick.setPointerCapture(e.pointerId);
+    this.onMove(e);
+  };
+  private readonly onMove = (e: PointerEvent): void => {
+    if (e.pointerId === this.stickId) {
+      const b = this.stick.getBoundingClientRect();
+      const v = this.push.set((e.clientX - b.left) / b.width - 0.5, (e.clientY - b.top) / b.height - 0.5).multiplyScalar(2.4);
+      if (v.length() > 1) v.normalize();
+      (this.stick.firstChild as HTMLElement).style.transform = `translate(${v.x * 30}px, ${v.y * 30}px)`;
+      return;
+    }
+    const t = this.touches.get(e.pointerId);
+    if (!t) return;
+    if (this.touches.size === 2) {
+      const other = [...this.touches].find(([id]) => id !== e.pointerId)![1];
+      const before = Math.hypot(t.x - other.x, t.y - other.y);
+      const now = Math.hypot(e.clientX - other.x, e.clientY - other.y);
+      this.zoom(before / Math.max(1, now));
+    } else {
+      const k = (((this.fov * Math.PI) / 180) / this.canvas.clientHeight) * 1.15;
+      this.yaw += (e.clientX - t.x) * k;
+      this.pitch = Math.min(1.5, Math.max(-1.5, this.pitch + (e.clientY - t.y) * k));
+    }
+    this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  };
+  private readonly onUp = (e: PointerEvent): void => {
+    this.touches.delete(e.pointerId);
+    if (e.pointerId !== this.stickId) return;
+    this.stickId = -1;
+    this.push.set(0, 0);
+    (this.stick.firstChild as HTMLElement).style.transform = '';
+  };
+  private readonly onWheel = (e: WheelEvent): void => {
+    e.preventDefault();
+    this.zoom(Math.exp(Math.max(-120, Math.min(120, e.deltaY)) * 0.0016));
+  };
+  private zoom(k: number): void {
+    this.fovGoal = Math.min(FOV, Math.max(3, this.fovGoal * k));
+  }
+
+  // --- panel -------------------------------------------------------------------------------------
+
+  private renderPanel(l: Landing, facts: ReturnType<typeof bodyFacts>, air: Air, solarName: string | null, au: number | null): void {
+    const about = (v: string): string => (facts.guess ? `about ${v}` : v);
+    const g = facts.gravity;
+    const row = (label: string, value: string): InfoRow => ({ label, value, gen: false });
+    const wide = (this.u.uSunSize.value as number) / SUN_FROM_EARTH;
+    const size = wide > 1.15 ? `${Number(wide.toPrecision(2))} times as wide as from Earth` : wide < 0.87 ? (wide < 0.1 ? 'just a very bright star' : `${Number(wide.toPrecision(2))} times as wide as from Earth`) : 'about as wide as from Earth';
+    const name = l.moon?.name === 'Moon' ? 'the Moon' : facts.name;
+    const sunName = l.model.solar ? 'Sun' : 'Its star looks';
+    const rows = [
+      row('Gravity', g < 0.0005 ? 'almost none' : about(`${Number((g * 100).toPrecision(g < 0.1 ? 1 : 2))}% of Earth’s`)),
+      row(sunName, au === null ? 'size unknown' : size),
+      row('Air', solarName ? (AIR_TEXT[solarName] ?? 'none') : air.density > 0 ? 'unknown, drawn as a guess' : 'probably none'),
+      ...(this.bodies.length ? [row('In the sky', l.sky.map((b) => b.name).join(', ') + (air.clouds >= 1 ? ', behind the haze' : ''))] : []),
+    ];
+    const time = el('label', 'time');
+    const slider = document.createElement('input');
+    slider.type = 'range';
+    slider.min = '-180';
+    slider.max = '180';
+    slider.value = '0';
+    slider.addEventListener('input', () => {
+      this.hour = (Number(slider.value) * Math.PI) / 180;
+      this.turnSky();
+    });
+    time.append(el('span', '', 'Time of day'), slider);
+    const back = el('button', 'back', 'Back to space');
+    back.addEventListener('click', () => this.onBack());
+    const real = solarName && solarMap(solarName);
+    this.panel.replaceChildren(
+      back,
+      el('h2', '', `On ${name}`),
+      el('p', 'lead', matchMedia('(pointer: coarse)').matches ? 'Drag to look and pinch to zoom. Push the round stick to walk.' : 'Drag to look and scroll to zoom. WASD to walk, Shift to run, Space to jump.'),
+      ...factNodes(rows),
+      time,
+      el('p', 'note', `${real ? 'The colour of the ground comes from the real map; its shape is invented.' : 'The ground is invented to fit what is known.'} ${air.clouds >= 1 ? 'Cloud and haze hide the stars.' : 'Nearby stars are where they really are, seen from here.'}${g < 0.045 ? ' Jumps are toned down: for real, you could leap off into space or hang for minutes.' : ''}`),
+    );
+  }
+}
+
+/** Where to land on a moon so that its planet and the sun both stand nicely in the sky (unit vectors, scene frame). */
+export function moonSite(planet: Vector3, sun: Vector3): Vector3 {
+  const best = new Vector3(0, 1, 0);
+  let bestE = Infinity;
+  const v = new Vector3();
+  for (let i = 0; i < 3000; i++) {
+    const y = 1 - (2 * (i + 0.5)) / 3000;
+    const a = i * 2.39996;
+    const r = Math.sqrt(1 - y * y);
+    v.set(r * Math.cos(a), y, r * Math.sin(a));
+    const e = (v.dot(planet) - 0.34) ** 2 + (v.dot(sun) - 0.42) ** 2 + 0.05 * y * y;
+    if (e < bestE) {
+      bestE = e;
+      best.copy(v);
+    }
+  }
+  return best;
+}

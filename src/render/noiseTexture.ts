@@ -1,8 +1,9 @@
-import { Data3DTexture, LinearFilter, RepeatWrapping, RGBAFormat, UnsignedByteType } from 'three';
+import { Data3DTexture, LinearFilter, LinearMipmapLinearFilter, RepeatWrapping, RGBAFormat, UnsignedByteType } from 'three';
 import { mulberry32 } from '../gen/rng';
 
 const N = 64;
 let texture: Data3DTexture | null = null;
+let smooth: Data3DTexture | null = null;
 
 /** Tileable value noise with `cells` cells across, added to `out`. */
 function addNoise(out: Float32Array, cells: number, gain: number, rnd: () => number, ridged: boolean): void {
@@ -57,4 +58,14 @@ export function noiseVolume(): Data3DTexture {
   texture.unpackAlignment = 1;
   texture.needsUpdate = true;
   return texture;
+}
+
+/** The same volume with mipmaps, for ground seen from near and far at once. */
+export function noiseVolumeSmooth(): Data3DTexture {
+  if (smooth) return smooth;
+  smooth = noiseVolume().clone();
+  smooth.generateMipmaps = true;
+  smooth.minFilter = LinearMipmapLinearFilter;
+  smooth.needsUpdate = true;
+  return smooth;
 }

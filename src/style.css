@@ -138,7 +138,7 @@ body[data-view='system'] :is(#top, #info, #labels, #legend, #intro),
 body[data-view='planet'] :is(#top, #info, #labels, #legend, #intro),
 body[data-view='planet'] .system-only { display: none; }
 .phone-only { display: none; }
-body[data-view='object'] :is(#top, #info, #labels, #legend, #intro) { display: none; }
+body:is([data-view='object'], [data-view='surface']) :is(#top, #info, #labels, #legend, #intro) { display: none; }
 /* a still of the view being left, melting into the new one */
 .still { position: fixed; inset: 0; pointer-events: none; }
 .sys-ui, .planet-panel { animation: appear 0.45s ease both; }
@@ -151,6 +151,12 @@ body[data-view='object'] :is(#top, #info, #labels, #legend, #intro) { display: n
 body[data-menus='off'] .hud:not(#menus) { display: none; }
 #info, .planet-panel { max-height: calc(100% - 90px); }
 
+/* on the ground */
+body[data-view='surface'] .planet-panel:not(.surface-panel) { display: none; }
+.surface-panel { width: 290px; }
+.stick { left: 26px; bottom: 26px; width: 104px; height: 104px; border-radius: 50%; background: rgba(21, 22, 24, 0.5); border: 1px solid var(--rule); touch-action: none; }
+.stick i { position: absolute; inset: 30px; border-radius: 50%; background: rgba(241, 239, 234, 0.55); }
+
 @media (max-width: 720px) {
   #top { left: 12px; right: 12px; top: 12px; width: auto; }
   #info, .sys-ui, .planet-panel { left: 10px; right: 10px; top: auto; bottom: 10px; width: auto; max-height: 42vh; padding: 16px; }
@@ -161,7 +167,10 @@ body[data-menus='off'] .hud:not(#menus) { display: none; }
   .phone-only { display: inline-block; }
   #menus { bottom: auto; top: 66px; right: 12px; }
   body:has(#search:focus) #menus { display: none; }
-  body:is([data-view='system'], [data-view='planet'], [data-view='object']) #menus, body[data-menus='off'] #menus { top: 12px; }
+  body:is([data-view='system'], [data-view='planet'], [data-view='object'], [data-view='surface']) #menus, body[data-menus='off'] #menus { top: 12px; }
+  .surface-panel { max-height: 30vh; width: auto; }
+  .stick { bottom: calc(30vh + 24px); }
+  body[data-menus='off'] .stick { display: block !important; bottom: 26px; }
   .object-panel .back { margin-bottom: 12px; }
   .back { margin-bottom: 12px; }
   body[data-view='planet'] .sys-ui { display: none; }

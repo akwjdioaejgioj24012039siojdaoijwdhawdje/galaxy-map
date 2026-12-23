@@ -10,12 +10,15 @@ import { mulberry32 } from '../gen/rng';
  *  Each level is one fixed cloud of points that repeats across the galactic plane every `period` parsecs. The
  *  vertex shader takes the copy of each point nearest the camera and keeps it with a chance that follows the
  *  galaxy model (disc, bulge, spiral arms), so stars stay where they are while the camera moves. Three levels,
- *  each four times wider, keep the number of stars on screen similar at any zoom. */
+ *  each four times wider, keep the number of stars on screen similar at any zoom. They only work from within the
+ *  disc: from above, a level would show as a dense round patch under the camera. So each fades as the camera
+ *  climbs, and a last one, which covers the whole galaxy and stays put, takes over. */
 
-const LEVELS = [
+const LEVELS: { period: number; n: number; whole?: boolean }[] = [
   { period: 1600, n: 90_000 },
   { period: 6400, n: 130_000 },
   { period: 25600, n: 170_000 },
+  { period: 44000, n: 260_000, whole: true },
 ];
 
 /** Around the Sun (pc), where the real stars are shown instead: none inside the first radius, all beyond the second. */
@@ -23,6 +26,11 @@ const REAL_INNER = 700;
 const REAL_OUTER = 2600;
 
 /** Remainder that is never negative. Worked out in doubles, so the shader only sees small numbers. */
+/** How much of a level is drawn with the camera `height` above or below the galactic plane. */
+export const levelFade = (period: number, height: number): number => {
+  const t = Math.min(1, Math.max(0, (Math.abs(height) / period - 0.05) / 0.17));
+  return 1 - t * t * (3 - 2 * t);
+};
 export const wrapped = (v: number, period: number): number => v - period * Math.floor(v / period);
 
 const glsl = (v: number): string => (Number.isInteger(v) ? `${v}.0` : String(v));
@@ -34,13 +42,17 @@ attribute vec3 rnd; // chance, colour, brightness
 uniform vec3 uCam;     // camera, scene pc
 uniform vec2 uCamWrap; // camera x, z within one period
 uniform float uPeriod;
+uniform float uFade;
+uniform float uWhole; // 1: covers the galaxy and does not move with the camera
 uniform float uReal;   // opacity of the real-star layers
 uniform float uPixelRatio;
 varying vec3 vColor;
 varying float vAlpha;
 const float TAU = 6.2831853;
 void main() {
-  vec2 rel = mod(position.xz - uCamWrap + 0.5 * uPeriod, uPeriod) - 0.5 * uPeriod;
+  vec2 rel = uWhole > 0.5
+    ? position.xz - 0.5 * uPeriod + vec2(${glsl(GALACTIC_CENTER_SCENE[0])}, 0.0) - uCam.xz
+    : mod(position.xz - uCamWrap + 0.5 * uPeriod, uPeriod) - 0.5 * uPeriod;
   vec2 g = vec2(rel.x + uCam.x - ${glsl(GALACTIC_CENTER_SCENE[0])}, -(rel.y + uCam.z));
   float R = max(length(g), 1.0);
   float phi = atan(g.y, g.x);
@@ -63,7 +75,7 @@ void main() {
   float sun = length(vec3(r3 + uCam));
   p *= 1.0 - uReal * (1.0 - smoothstep(${glsl(REAL_INNER)}, ${glsl(REAL_OUTER)}, sun));
   // each level covers a shell around the camera
-  float shell = smoothstep(0.02, 0.09, d / uPeriod) * (1.0 - smoothstep(0.36, 0.5, length(rel) / uPeriod));
+  float shell = smoothstep(0.02, 0.09, d / uPeriod) * mix((1.0 - smoothstep(0.36, 0.5, length(rel) / uPeriod)) * uFade, 1.0, uWhole);
   float keep = step(rnd.x, p);
   vAlpha = keep * shell * (0.16 + 0.75 * rnd.z * rnd.z * rnd.z * rnd.z);
   vColor = blue > 0.5 ? vec3(0.68, 0.8, 1.0) : mix(vec3(1.0, 0.7, 0.45), vec3(1.0, 0.95, 0.86), rnd.y / 0.8);
@@ -90,10 +102,10 @@ void main() {
 
 export class StarField {
   readonly group = new Group();
-  private readonly levels: { period: number; material: ShaderMaterial }[] = [];
+  private readonly levels: { period: number; material: ShaderMaterial; points: Points }[] = [];
 
   constructor(pixelRatio = 1) {
-    LEVELS.forEach(({ period, n }, k) => {
+    LEVELS.forEach(({ period, n, whole }, k) => {
       const rand = mulberry32(0x57a2 + k);
       const pos = new Float32Array(n * 3);
       const rnd = new Float32Array(n * 3);
@@ -115,6 +127,8 @@ export class StarField {
           uCam: { value: new Vector3() },
           uCamWrap: { value: new Vector2() },
           uPeriod: { value: period },
+          uFade: { value: 1 },
+          uWhole: { value: whole ? 1 : 0 },
           uReal: { value: 1 },
           uPixelRatio: { value: pixelRatio },
         },
@@ -125,7 +139,7 @@ export class StarField {
       const points = new Points(geometry, material);
       points.frustumCulled = false; // the shader moves the points
       this.group.add(points);
-      this.levels.push({ period, material });
+      this.levels.push({ period, material, points });
     });
   }
 
@@ -136,8 +150,10 @@ export class StarField {
   /** `realFade`: current opacity of the real-star layers. */
   update(camera: PerspectiveCamera, realFade: number): void {
     const p = camera.position;
-    for (const { period, material } of this.levels) {
+    for (const { period, material, points } of this.levels) {
       const u = material.uniforms;
+      u.uFade.value = levelFade(period, p.y - GALACTIC_CENTER_SCENE[1]);
+      points.visible = u.uFade.value > 0 || u.uWhole.value > 0;
       (u.uCam.value as Vector3).copy(p);
       (u.uCamWrap.value as Vector2).set(wrapped(p.x, period), wrapped(p.z, period));
       u.uReal.value = realFade;

@@ -13,6 +13,7 @@ import {
   SphereGeometry,
   Vector2,
   Vector3,
+  type CubeTexture,
   type WebGLRenderer,
 } from 'three';
 import { classifyPlanet, PLANET_CLASS_LABELS, planetSeed, radiusFromMass, solarTypeLabel, type PlanetClass } from '../core/planetClass';
@@ -34,6 +35,7 @@ import { ObjectView } from './objectView';
 import { PlanetView } from './planetView';
 import { Belts, CometTail, RockObject } from './smallBodyObjects';
 import { loadSolarMaps, solarMap } from './solarMaps';
+import { canLand, moonSite, SurfaceView, type Landing } from './surfaceView';
 
 // --- model (pure) -------------------------------------------------------------------------------
 
@@ -112,7 +114,7 @@ function toSysPlanets(planets: readonly SystemPlanet[], massSun: number | null):
   });
 }
 
-function smallToSys(b: SmallBody): SysPlanet {
+export function smallToSys(b: SmallBody): SysPlanet {
   return {
     name: b.name, massE: null, radiusE: null, aAU: null, periodD: periodDays(b), ecc: b.e, teqK: null, method: null, year: null, est: [],
     cls: b.kind === 'dwarf' && b.q > 30 ? 'ice' : 'unknown-rocky', seed: planetSeed(b.name), drawA: b.q, drawP: periodDays(b) ?? 1, orbitKnown: true, phase: 0, small: b,
@@ -246,7 +248,7 @@ const PHONE_WIDTH = 720;
 
 // --- view ---------------------------------------------------------------------------------------
 
-export type LocalMode = 'galaxy' | 'system' | 'planet' | 'object';
+export type LocalMode = 'galaxy' | 'system' | 'planet' | 'object' | 'surface';
 
 export interface LocalViewHost {
   renderer: WebGLRenderer;
@@ -255,6 +257,9 @@ export interface LocalViewHost {
   galaxyControls: Controls;
   /** draw the galaxy once, for the still it melts away from */
   drawGalaxy(): void;
+  /** ask for the stars around a place (pc), then a picture of the sky from there */
+  loadSky(at: Vector3): void;
+  skyFrom(at: Vector3): CubeTexture;
 }
 
 interface PlanetSlot {
@@ -287,6 +292,10 @@ export class SystemView {
   mode: LocalMode = 'galaxy';
   model: SystemModel | null = null;
   onModeChange: ((mode: LocalMode) => void) | null = null;
+
+  /** where the open system is in the galaxy (pc) */
+  readonly site = new Vector3();
+  private readonly surface: SurfaceView;
 
   readonly camera = new PerspectiveCamera(50, 1, 0.005, 5000);
   private scene = new Scene();
@@ -359,7 +368,9 @@ export class SystemView {
     document.body.append(this.labels, this.ui);
     this.planetView = new PlanetView(host.renderer, this.camera, {
       onBack: () => this.back(),
+      onLand: () => void this.land(),
     });
+    this.surface = new SurfaceView(host.renderer, host.canvas, () => this.back());
     this.objectView = new ObjectView(host.renderer, this.camera, () => this.back());
     this.scene.add(this.sky);
   }
@@ -496,7 +507,8 @@ export class SystemView {
   /** Planet view → system view; system or object view → galaxy. */
   back(): void {
     if (this.busy || !this.isOpen) return;
-    if (this.mode === 'planet') void this.leavePlanet();
+    if (this.mode === 'surface') void this.takeOff();
+    else if (this.mode === 'planet') void this.leavePlanet();
     else void this.close();
   }
 
@@ -534,7 +546,7 @@ export class SystemView {
 
   /** Fly up to planet `i`, turning to the view it will be seen from, and melt into the planet view. */
   async openPlanet(i: number, moon = ''): Promise<void> {
-    if (this.busy || this.mode === 'galaxy' || this.mode === 'object' || !this.slots[i] || !this.controls) return;
+    if (this.busy || this.mode === 'galaxy' || this.mode === 'object' || this.mode === 'surface' || !this.slots[i] || !this.controls) return;
     if (this.mode === 'planet' && i === this.selected && moon === this.selectedMoon) return;
     this.busy = true;
     this.select(i, moon);
@@ -564,6 +576,89 @@ export class SystemView {
     } catch (err) {
       await this.recover();
       throw err;
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  /** Come down on the planet or moon being visited: on the side facing you, or where a moon's planet stands in the sky. */
+  async land(): Promise<void> {
+    const c = this.controls;
+    const s = this.slots[this.selected];
+    const seen = this.planetView.visited;
+    if (this.busy || this.mode !== 'planet' || !c || !s || !seen || !this.model) return;
+    this.busy = true;
+    try {
+      const { p } = s;
+      const moon = MOONS.find((m) => m.name === this.selectedMoon);
+      if (!canLand(p, moon, this.model.solar ? p.name : undefined)) return;
+      const { toStar } = this.arrival(s);
+      const up = this.camera.position.clone().normalize();
+      const sky: Landing['sky'] = [];
+      if (moon) {
+        const parent = seen.spots.find((q) => q.name === '')!;
+        up.copy(moonSite(parent.at.clone().normalize(), toStar));
+      }
+      const km = 6371 * (p.radiusE ?? 1);
+      for (const q of seen.spots) {
+        const m = MOONS.find((x) => x.name === q.name);
+        const object = m
+          ? new PlanetObject('unknown-rocky', planetSeed(m.name), { solarName: m.name, segments: 48, detail: 0, moon: true })
+          : new PlanetObject(p.cls, p.seed, { solarName: p.name, segments: 96, detail: 1 });
+        if (m?.shape) object.body.scale.set(...m.shape);
+        const dir = q.at.clone().normalize();
+        // moons are drawn closer than they are: here they are at their true distance
+        if (m) dir.multiplyScalar(m.orbitKm / km).sub(up);
+        const angle = m ? Math.asin(Math.min(1, m.radiusKm / km / dir.length())) : Math.asin(Math.min(1, km / moon!.orbitKm));
+        sky.push({ name: m ? (m.name === 'Moon' ? 'the Moon' : m.name) : p.name, dir, angle, object });
+      }
+      this.host.loadSky(this.site);
+      c.enabled = false;
+      const down = c.flyTo(new Vector3(), this.planetView.minDistance, 1500, up.clone().negate());
+      await sleep(250);
+      this.host.loadSky(this.site);
+      await down;
+      this.fade.hold(() => this.draw(0));
+      this.paused = true;
+      this.host.loadSky(this.site);
+      await nextFrame();
+      const au = p.small ? Math.hypot(...smallBodyAt(p.small, this.simDays)) : p.orbitKnown ? p.drawA : null;
+      this.surface.open({ model: this.model, planet: p, moon, toStar, up, light: this.lightCol, body: seen.body, sky, au, stars: this.host.skyFrom(this.site) });
+      await this.surface.compile();
+      this.setMode('surface');
+      this.surface.start();
+      this.paused = false;
+      this.draw(0);
+      await nextFrame();
+      this.fade.release(1.35);
+    } catch (err) {
+      this.paused = false;
+      this.surface.close();
+      if (this.controls) this.controls.enabled = true;
+      this.setMode('planet');
+      this.planetView.showPanel();
+      this.fade.release();
+      throw err;
+    } finally {
+      this.paused = false;
+      this.busy = false;
+    }
+  }
+
+  /** From the ground back up to the planet view. */
+  private async takeOff(): Promise<void> {
+    this.busy = true;
+    try {
+      await this.swap(0.8, () => {
+        this.surface.close();
+        this.setMode('planet');
+        this.planetView.showPanel();
+      });
+      const c = this.controls;
+      if (c) {
+        c.enabled = true;
+        void c.flyTo(new Vector3(), this.planetView.viewDistance, 1500);
+      }
     } finally {
       this.busy = false;
     }
@@ -599,6 +694,10 @@ export class SystemView {
     const size = r.getSize(this.size2);
     this.place(size.x, size.y, dt);
     this.time += dt;
+    if (this.mode === 'surface') {
+      this.surface.frame(dt, this.time, size.x, size.y);
+      return;
+    }
     const c = this.controls;
     c?.update(dt);
     if (this.mode === 'planet' || this.mode === 'object') {
@@ -985,13 +1084,14 @@ export class SystemView {
     this.mode = mode;
     document.body.dataset.view = mode === 'galaxy' ? '' : mode;
     this.ui.hidden = mode === 'galaxy';
-    this.ui.hidden ||= mode === 'object';
+    this.ui.hidden ||= mode === 'object' || mode === 'surface';
     this.backBtn.textContent = mode === 'planet' ? 'Back to system' : 'Back to the galaxy';
     this.labels.hidden = mode !== 'system';
     this.onModeChange?.(mode);
   }
 
   private teardown(): void {
+    this.surface.close();
     this.planetView.close();
     this.objectView.close();
     this.controls?.dispose();
@@ -1018,7 +1118,7 @@ export class SystemView {
   };
 
   private readonly onPointerMove = (e: PointerEvent): void => {
-    if (e.buttons !== 0 || this.mode === 'object') return;
+    if (e.buttons !== 0 || this.mode === 'object' || this.mode === 'surface') return;
     if (this.mode === 'planet') {
       this.host.canvas.style.cursor = this.pickMoon(e) !== null ? 'pointer' : '';
       return;
@@ -1039,7 +1139,7 @@ export class SystemView {
   };
 
   private readonly onPointerUp = (e: PointerEvent): void => {
-    if (this.mode === 'galaxy' || this.mode === 'object' || e.button !== 0) return;
+    if (this.mode === 'galaxy' || this.mode === 'object' || this.mode === 'surface' || e.button !== 0) return;
     if (!(Math.hypot(e.clientX - this.downX, e.clientY - this.downY) <= 4)) return;
     if (this.mode === 'planet') {
       const moon = this.pickMoon(e);

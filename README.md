@@ -17,6 +17,8 @@ A 3D map of the Milky Way that runs in the browser. Real stars stream in as you 
 | Surfaces of 8 more moons (Deimos, Mimas, Proteus and Uranus's five) | **Generated**; the moons are real |
 | Every other planet's surface | **Generated** from size, mass, temperature and star |
 
+From the ground, the stars, the size of the sun and the moons or planets in the sky are worked out from real positions; what the ground looks like is generated.
+
 Estimated values read "about" or "probably"; generated stars and planets are called invented. Real stars with no known planets say so; none are invented.
 
 ## Run it
@@ -54,7 +56,7 @@ answered `.bin` requests with HTTP 415 when checked.
 - Gaia measured 1.8 billion sources; this build ships the brightest 2 million with trustworthy distances.
 - HYG stars with no known distance are left out, including about 100 visible to the naked eye.
 - Proxima Centauri's planets are listed under the Alpha Centauri system.
-- No landing on surfaces yet.
+- You can land on rocky planets, moons and asteroids, but the shape of the ground is invented, also where a real map gives its colour.
 - Black holes, nebulae and clusters are in their real places, but the detail of clouds, discs and most small bodies is invented, and says so.
 - Asteroids and comets follow their real paths, but nothing is where it is today.
 

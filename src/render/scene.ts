@@ -1,4 +1,4 @@
-import { PerspectiveCamera, Scene, Vector3, WebGLRenderer, type Points, type ShaderMaterial } from 'three';
+import { CubeCamera, PerspectiveCamera, Quaternion, Scene, Vector3, WebGLCubeRenderTarget, WebGLRenderer, type CubeTexture, type Points, type ShaderMaterial } from 'three';
 import { Controls } from './controls';
 import { createStarPoints, FALLBACK_ABS_MAG, realStarFade } from './starMaterial';
 import { LabelLayer, type LabelCandidate } from './labels';
@@ -65,6 +65,7 @@ export class App {
   objects: ObjectLayer | null = null;
   /** current far-view opacity of the real-star layers */
   private realFade = 1;
+  private hygFade = 1;
   private systemsPromise: Promise<SystemRecord[]> | null = null;
   private namesPromise: Promise<Map<number, HygNameEntry>> | null = null;
   /** Resolves once the HYG stars are on screen. */
@@ -230,8 +231,9 @@ export class App {
     if (object && !hasCloseUp(object)) return;
     // HYG stars learn their planets from systems.json
     await this.loadSystems().catch((err) => console.error('systems.json failed to load', err));
-    this.local ??= new SystemView({ renderer: this.renderer, canvas: this.el.canvas, galaxyControls: this.controls, drawGalaxy: this.drawGalaxy });
+    this.local ??= new SystemView({ renderer: this.renderer, canvas: this.el.canvas, galaxyControls: this.controls, drawGalaxy: this.drawGalaxy, skyFrom: this.skyFrom, loadSky: this.loadSky });
     if (object) return this.local.openObject(object);
+    this.refPosition(ref, this.local.site);
     await this.local.open(systemModelFor(ref, this.starContext), opts);
   }
 
@@ -240,13 +242,18 @@ export class App {
   }
 
   /** Fade the real-star layers out in far views (6..20 kpc from the Sun); the "Sol" label stays. */
-  private updateRealFade(): void {
-    const f = realStarFade(this.camera.position.length());
-    if (f === this.realFade) return;
+  private updateRealFade(at = this.camera.position): void {
+    const d = at.length();
+    const f = realStarFade(d);
+    // the bright-star catalogue is packed tightly round the Sun: from outside it would be one glaring dot
+    const t = Math.min(1, Math.max(0, (d - 600) / 2400));
+    const near = f * f * (1 - 0.88 * t * t * (3 - 2 * t));
+    if (f === this.realFade && near === this.hygFade) return;
+    if (f !== this.realFade) this.gaia.setFade(f);
     this.realFade = f;
-    this.gaia.setFade(f);
+    this.hygFade = near;
     if (this.hygPoints) {
-      (this.hygPoints.material as ShaderMaterial).uniforms.uFade.value = f * f; // packed tightly round the Sun: fades sooner
+      (this.hygPoints.material as ShaderMaterial).uniforms.uFade.value = near;
       this.hygPoints.visible = f > 0.001;
     }
   }
@@ -286,6 +293,54 @@ export class App {
     this.glow?.render(this.renderer, this.camera);
     this.renderer.render(this.scene, this.camera);
   };
+
+  /** Ask for the stars around a place, ahead of skyFrom(). */
+  private readonly loadSky = (at: Vector3): void => {
+    this.skyCamera.position.copy(at);
+    this.skyCamera.updateMatrixWorld();
+    this.gaia.update(this.skyCamera, 1024);
+  };
+
+  /** A picture of the whole sky as seen from a place in the galaxy. */
+  private readonly skyFrom = (at: Vector3): CubeTexture => {
+    this.skyTarget ??= new WebGLCubeRenderTarget(this.width > 720 ? 1536 : 1024);
+    const faces = new CubeCamera(1e-7, 1e7, this.skyTarget);
+    faces.coordinateSystem = this.renderer.coordinateSystem;
+    faces.updateCoordinateSystem();
+    faces.updateMatrixWorld(true);
+    const size = this.skyTarget.width;
+    const cam = this.skyCamera;
+    const r = this.renderer;
+    this.updateRealFade(at);
+    const rings = this.systemLayer?.points;
+    if (rings) rings.visible = false;
+    try {
+      faces.children.forEach((f, i) => {
+        cam.position.copy(at);
+        cam.quaternion.copy(f.getWorldQuaternion(new Quaternion()));
+        cam.projectionMatrix.copy((f as PerspectiveCamera).projectionMatrix);
+        cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert();
+        cam.updateMatrixWorld();
+        if (i === 0) {
+          this.generated.update(cam);
+          this.gaia.update(cam, size);
+        }
+        this.field?.update(cam, this.realFade);
+        this.objects?.update(cam, size);
+        this.glow?.update(cam, size);
+        this.glow?.render(r, cam);
+        r.setRenderTarget(this.skyTarget, i);
+        r.clear();
+        r.render(this.scene, cam);
+      });
+    } finally {
+      r.setRenderTarget(null);
+      if (rings) rings.visible = true;
+    }
+    return this.skyTarget.texture;
+  };
+  private skyTarget: WebGLCubeRenderTarget | null = null;
+  private readonly skyCamera = new PerspectiveCamera(90, 1, 1e-7, 1e7);
 
   private readonly resize = (): void => {
     this.width = window.innerWidth;

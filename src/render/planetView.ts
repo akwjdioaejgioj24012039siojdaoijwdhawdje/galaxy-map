@@ -1,4 +1,4 @@
-import { BufferGeometry, Color, Float32BufferAttribute, Group, LineBasicMaterial, LineLoop, Scene, type PerspectiveCamera, Vector2, Vector3, type WebGLRenderer } from 'three';
+import { BufferGeometry, Color, Float32BufferAttribute, Group, LineBasicMaterial, LineLoop, Scene, type Object3D, type PerspectiveCamera, Vector2, Vector3, type WebGLRenderer } from 'three';
 import { PLANET_CLASS_LABELS, planetSeed, solarTypeLabel } from '../core/planetClass';
 import { UNKNOWN, type InfoRow } from '../ui/infoPanel';
 import { el, factNodes } from '../ui/plain';
@@ -8,6 +8,7 @@ import { hasTail, periodDays, SMALL_KIND, type SmallBody } from '../data/smallBo
 import { planetLook, PlanetObject } from './planetMaterial';
 import { CometTail, RockObject } from './smallBodyObjects';
 import { solarMap } from './solarMaps';
+import { canLand } from './surfaceView';
 import type { SysPlanet, SystemModel } from './systemView';
 
 export const GENERATED_NOTE = 'Surface is generated from the data above; no real image of this planet exists';
@@ -162,7 +163,7 @@ export class PlanetView {
   private tail: CometTail | null = null;
   private readonly away = new Vector3();
   private readonly along = new Vector3();
-  private info: { panel: PlanetInfo; moons: boolean } | null = null;
+  private info: { panel: PlanetInfo; moons: boolean; land: boolean } | null = null;
   private parent: PlanetObject | null = null;
   private star: StarGlow | null = null;
   private readonly panel: HTMLElement;
@@ -184,7 +185,7 @@ export class PlanetView {
   constructor(
     private readonly renderer: WebGLRenderer,
     private readonly camera: PerspectiveCamera,
-    private readonly handlers: { onBack(): void },
+    private readonly handlers: { onBack(): void; onLand(): void },
   ) {
     this.sky = createLocalSky(1500, renderer.getPixelRatio());
     this.scene.add(this.sky);
@@ -245,6 +246,7 @@ export class PlanetView {
     this.info = {
       panel: small ? describeSmall(small, planet.mapped) : moon ? describeMoon(moon, planet.mapped) : describePlanet(p, model, planet.mapped),
       moons: this.spots.length > 0 && !moon,
+      land: canLand(p, moon, model.solar ? p.name : undefined),
     };
     return this.scene;
   }
@@ -260,9 +262,15 @@ export class PlanetView {
     return Math.max(base + 1.8, orbits[orbits.length - 1].orbit * 1.9) * Math.min(1.7, Math.max(1, 1.1 / this.camera.aspect));
   }
 
+  /** The body being visited: how it hangs in space, and what stands in its sky. */
+  get visited(): { body: Object3D; spots: { name: string; at: Vector3 }[] } | null {
+    if (!this.planet) return null;
+    return { body: this.planet.body, spots: this.spots.map((s) => ({ name: s.moon, at: s.obj.group.getWorldPosition(new Vector3()) })) };
+  }
+
   /** Fill in and show the panel (the scene may be ready well before it is on screen). */
   showPanel(): void {
-    if (this.info) this.renderPanel(this.info.panel, this.info.moons);
+    if (this.info) this.renderPanel(this.info.panel, this.info.moons, this.info.land);
   }
 
   private addMoons(p: SysPlanet, edge: number, toStar: Vector3, light: Color): void {
@@ -394,14 +402,22 @@ export class PlanetView {
     this.placeLabels();
   }
 
-  private renderPanel(info: PlanetInfo, moons = false): void {
+  private renderPanel(info: PlanetInfo, moons: boolean, land: boolean): void {
+    const actions = el('div', 'actions');
+    if (land) {
+      const b = el('button', 'primary', 'Land here');
+      b.addEventListener('click', () => this.handlers.onLand());
+      actions.append(b);
+    }
     const back = el('button', 'back phone-only', 'Back to system');
     back.addEventListener('click', () => this.handlers.onBack());
     this.panel.replaceChildren(
       back,
       el('h2', '', info.title),
       el('p', 'lead', info.source),
+      ...(land ? [actions] : []),
       ...factNodes(info.rows),
+      ...(land ? [] : [el('p', 'note', 'There is no ground to land on: it is gas and cloud all the way down.')]),
       ...(moons ? [el('p', 'note', 'Click a moon to visit it. Moons are drawn larger and closer than they are.')] : []),
       el('p', 'note', `${info.note}.`.replace('..', '.')),
     );
