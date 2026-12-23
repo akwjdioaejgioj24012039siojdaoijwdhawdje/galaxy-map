@@ -9,6 +9,8 @@ A 3D map of the Milky Way that runs in the browser. Real stars stream in as you 
 | ~109,000 bright and named stars | HYG v4.1 |
 | 2,000,000 more stars, streamed by region | ESA Gaia DR3 (parallax/error of at least 5, brightest first) |
 | ~5,100 planets in ~3,800 systems | Open Exoplanet Catalogue, plus the Solar System |
+| 11 black holes, 9 neutron stars, 15 nebulae, 8 star clusters | Published positions, distances, sizes and masses; close-up detail **generated** |
+| 18 asteroids, dwarf planets, comets and interstellar visitors | Real orbits (JPL); real maps of Ceres and Vesta, other surfaces **generated** |
 | Stars far from the Sun, and their planets | **Generated** from a Milky Way density model, the same every visit |
 | The glowing galaxy: arms, bar, dust, and the specks of background stars | **Generated** from the same model |
 | Surfaces of the Solar System's planets, Pluto and 14 moons | Real maps (Solar System Scope, USGS); see CREDITS.md |
@@ -52,7 +54,9 @@ answered `.bin` requests with HTTP 415 when checked.
 - Gaia measured 1.8 billion sources; this build ships the brightest 2 million with trustworthy distances.
 - HYG stars with no known distance are left out, including about 100 visible to the naked eye.
 - Proxima Centauri's planets are listed under the Alpha Centauri system.
-- No landing on surfaces, and no interstellar objects yet.
+- No landing on surfaces yet.
+- Black holes, nebulae and clusters are in their real places, but the detail of clouds, discs and most small bodies is invented, and says so.
+- Asteroids and comets follow their real paths, but nothing is where it is today.
 
 ## Credits
 

@@ -36,6 +36,8 @@ USGS = {
     'triton': ('Triton_Voyager2_ClrMosaic_GlobalFill_600m.tif', None, 175),
     'pluto': ('Pluto_NewHorizons_Global_Mosaic_300m_Jul2017_8bit.tif', (1.1, 0.99, 0.86), 150),
     'charon': ('Charon_NewHorizons_Global_Mosaic_300m_Jul2017_8bit.tif', (1.02, 1.0, 0.97), 130),
+    'ceres': ('Ceres_Dawn_FC_DLR_global_20ppd_Oct2015.tif', (1.04, 1.0, 0.95), 105),
+    'vesta': ('Vesta_Dawn_FC_HAMO_Mosaic_Global_74ppd.tif', (1.05, 1.0, 0.93), 140),
 }
 
 
@@ -73,6 +75,13 @@ def usgs_map(im: Image.Image, tint, mean: float, colour: float = 1.0) -> Image.I
     return Image.fromarray(np.clip(a, 0, 255).astype('uint8'))
 
 
+def drop_dark(im: Image.Image) -> Image.Image:
+    """Blacks out the parts photographed in near darkness (Vesta's far north), so that fill_gaps treats them as unmapped."""
+    a = np.asarray(im.convert('RGB')).copy()
+    a[gaussian_filter(a[..., 0].astype(float), 25, mode=('nearest', 'wrap')) < 38] = 0
+    return Image.fromarray(a)
+
+
 def ring_profile(im: Image.Image) -> np.ndarray:
     """RGBA along the radius of the left ring disc (mean over angles), from the first to the last visible pixel."""
     a = np.asarray(im.convert('RGBA'), dtype=float)
@@ -97,6 +106,8 @@ def build(src: str, usgs: str, out: str = OUT) -> None:
     Image.merge('RGB', (clouds, water, Image.new('L', clouds.size))).save(os.path.join(out, 'earth_clouds_water.jpg'), quality=85)
     for name, (_, tint, mean) in USGS.items():
         im = Image.open(os.path.join(usgs, name + '.png'))
+        if name == 'vesta':
+            im = drop_dark(im)
         usgs_map(im, tint, mean, 0.35 if name == 'triton' else 1.0).save(os.path.join(out, name + '.jpg'), quality=86)
     ring = ring_profile(Image.open(os.path.join(src, 'saturnringcolortrans.png')))
     Image.fromarray(np.rint(ring).astype('uint8')[None], 'RGBA').save(os.path.join(out, 'saturn_ring.png'))

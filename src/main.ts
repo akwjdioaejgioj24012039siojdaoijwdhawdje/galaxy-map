@@ -8,6 +8,8 @@ import { Picker } from './ui/picking';
 import { StarMarker } from './ui/marker';
 import { refKey, SearchBox, type StarRef } from './ui/search';
 import { MOONS } from './data/moons';
+import { arrivalPc, objectById } from './data/objects';
+import { SMALL_BODIES } from './data/smallBodies';
 import { generateSector } from './gen/sectors';
 import { generatePlanets } from './gen/planets';
 import { classifyPlanet } from './core/planetClass';
@@ -81,6 +83,8 @@ const localViews: Record<string, () => Promise<void>> = {
   'planet-earth': () => openNamedSystem('Solar System', 'Earth'),
   'planet-51pegb': () => openNamedSystem('51 Peg', '51 Peg b'),
   'planet-gen': () => openGeneratedPlanet(),
+  'black-hole': () => app.openSystem({ kind: 'object', id: 'cyg-x1' }),
+  pulsar: () => app.openSystem({ kind: 'object', id: 'vela' }),
 };
 const viewName = location.hash.slice(1);
 (Object.hasOwn(localViews, viewName) ? localViews[viewName]() : Promise.resolve()).catch((err) => console.error('could not open view', err));
@@ -117,8 +121,9 @@ let hoverKey = '';
 function showSelection(): void {
   const at = selected && app.refPosition(selected);
   app.controls.target = at && Number.isFinite(at.x) ? at.clone() : null;
-  selectedMarker.inset = hoverMarker.inset = selected && innerWidth > 720 ? 340 : 0;
+  selectedMarker.inset = hoverMarker.inset = selected && innerWidth > 720 && document.body.dataset.menus !== 'off' ? 340 : 0;
   selectedMarker.set(at, selected ? markerName(selected) : '');
+  app.labels.skipObject = selected?.kind === 'object' ? selected.id : '';
   app.labels.skip = selected?.kind === 'hyg' ? selected.index : -1;
   hoverMarker.set(null);
   hoverKey = '';
@@ -126,6 +131,7 @@ function showSelection(): void {
 }
 
 function select(ref: StarRef): void {
+  (document.getElementById('intro') as HTMLElement).hidden = true;
   selected = ref;
   panel.show(ref, describeStar(ref, app.starContext));
   showSelection();
@@ -134,7 +140,8 @@ function select(ref: StarRef): void {
 function flyTo(ref: StarRef): Promise<void> {
   const p = app.refPosition(ref);
   if (![p.x, p.y, p.z].every(Number.isFinite)) return Promise.resolve();
-  return app.controls.flyTo(p, ARRIVAL_PC);
+  const o = ref.kind === 'object' ? objectById(ref.id) : undefined;
+  return app.controls.flyTo(p, o ? arrivalPc(o) : ARRIVAL_PC);
 }
 
 // planets of HYG stars come from systems.json: refresh the panel once it is loaded
@@ -147,7 +154,7 @@ const picker = new Picker(
   app.renderer.domElement,
   app.camera,
   // faded-out real stars (far views) are not pickable
-  () => ({ hyg: app.hygPoints?.visible === false ? null : app.hyg, gaia: app.gaia, generated: app.generated, systems: app.systemLayer }),
+  () => ({ hyg: app.hygPoints?.visible === false ? null : app.hyg, gaia: app.gaia, generated: app.generated, systems: app.systemLayer, objects: app.objects }),
   {
     onHover(ref) {
       const show = ref && !app.local?.isOpen && !(selected && refKey(ref) === refKey(selected)) ? ref : null;
@@ -173,9 +180,9 @@ const searchBox = new SearchBox(document.getElementById('search') as HTMLInputEl
     select(r.ref);
     // a planet or moon by name: go straight to it
     const i = r.ref.kind === 'hyg' ? app.hygSystem?.get(r.ref.index) : r.ref.kind === 'system' ? r.ref.index : undefined;
-    const isBody = i !== undefined && (app.systems?.[i].planets.some((p) => p.name === r.match) || (i === 0 && MOONS.some((m) => m.name === r.match)));
+    const isBody = i !== undefined && (app.systems?.[i].planets.some((p) => p.name === r.match) || (i === 0 && (MOONS.some((m) => m.name === r.match) || SMALL_BODIES.some((b) => b.name === r.label))));
     if (isBody) {
-      void app.openSystem(r.ref, { planet: r.match });
+      void app.openSystem(r.ref, { planet: SMALL_BODIES.some((b) => b.name === r.label) ? r.label : r.match });
       return;
     }
     void flyTo(r.ref);
@@ -188,6 +195,25 @@ app.onSearchReady = () => {
 window.addEventListener('keydown', (e) => {
   // in the system/planet view Escape goes back (handled there)
   if (e.key === 'Escape' && !(e.target instanceof HTMLInputElement) && !app.local?.isOpen) panel.hide();
+});
+
+// --- hide and show the menus ------------------------------------------------------------------
+const menuButton = document.getElementById('menus') as HTMLButtonElement;
+function toggleMenus(): void {
+  const hide = document.body.dataset.menus !== 'off';
+  document.body.dataset.menus = hide ? 'off' : '';
+  menuButton.textContent = hide ? 'Show menus' : 'Hide menus';
+  menuButton.setAttribute('aria-pressed', String(hide));
+  showSelection();
+}
+menuButton.addEventListener('click', () => {
+  toggleMenus();
+  menuButton.blur(); // so that the space bar and Enter don't press it again
+});
+window.addEventListener('keydown', (e) => {
+  if (e.key.toLowerCase() !== 'h' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.target instanceof HTMLInputElement && e.target.type !== 'range') return;
+  toggleMenus();
 });
 
 app.renderer.domElement.addEventListener('webglcontextlost', () => {

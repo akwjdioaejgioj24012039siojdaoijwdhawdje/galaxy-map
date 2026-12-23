@@ -56,6 +56,8 @@ interface Flight {
   d1: number;
   start: number;
   ms: number;
+  /** turning to a new direction on the way: yaw and pitch from, and change */
+  turn: { yaw: number; pitch: number; dYaw: number; dPitch: number } | null;
   resolve: () => void;
 }
 
@@ -118,9 +120,16 @@ export class Controls {
     this.apply();
   }
 
-  flyTo(target: Vector3, distance: number, ms = 2500): Promise<void> {
+  /** `dir`: direction to be looking in on arrival (default: as now). */
+  flyTo(target: Vector3, distance: number, ms = 2500, dir?: Vector3): Promise<void> {
     this.cancelFlight();
     this.flying = false;
+    let turn: Flight['turn'] = null;
+    if (dir) {
+      const d = this.tmp.copy(dir).normalize().negate();
+      const dYaw = Math.atan2(d.x, d.z) - this.yaw;
+      turn = { yaw: this.yaw, pitch: this.pitch, dYaw: Math.atan2(Math.sin(dYaw), Math.cos(dYaw)), dPitch: Math.asin(Math.max(-1, Math.min(1, d.y))) - this.pitch };
+    }
     return new Promise((resolve) => {
       this.flight = {
         from: this.focus.clone(),
@@ -129,6 +138,7 @@ export class Controls {
         d1: clampDist(distance),
         start: performance.now(),
         ms: Math.max(1, ms),
+        turn,
         resolve,
       };
     });
@@ -140,6 +150,12 @@ export class Controls {
       const t = (performance.now() - f.start) / f.ms;
       const s = flightAt(f.from, f.to, f.d0, f.d1, t, this.focus);
       this.distance = s.distance;
+      if (f.turn) {
+        const e = easeInOutCubic(Math.min(1, Math.max(0, t)));
+        this.yaw = f.turn.yaw + f.turn.dYaw * e;
+        this.pitch = f.turn.pitch + f.turn.dPitch * e;
+        this.clampPitch();
+      }
       if (t >= 1) {
         this.flight = null;
         f.resolve();

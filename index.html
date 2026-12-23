@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Galaxy Map</title>
-    <meta name="description" content="Galaxy Map is an interactive 3D map of the Milky Way built from real stars in the ESA Gaia DR3 and HYG catalogues, plus real exoplanets. Search for any star and fly to it, open star systems to see their planets orbiting, and view planets up close, with real surface maps for the Solar System and generated surfaces elsewhere. Far from the Sun the galaxy is filled in from a model and clearly marked as generated. It looks and feels like a space-game galaxy map." />
+    <meta name="description" content="Galaxy Map is an interactive 3D map of the Milky Way built from real stars in the ESA Gaia DR3 and HYG catalogues, plus real exoplanets, black holes, nebulae, asteroids and comets. Search for any star and fly to it, open star systems to see their planets orbiting, and view planets up close, with real surface maps for the Solar System and generated surfaces elsewhere. Far from the Sun the galaxy is filled in from a model and clearly marked as generated. It looks and feels like a space-game galaxy map." />
     <link rel="icon" href="data:," />
   </head>
   <body>
@@ -12,9 +12,10 @@
     <div id="labels"></div>
     <header id="top" class="hud">
       <h1>Galaxy Map</h1>
-      <input id="search" type="search" placeholder="Find a star or planet" aria-label="Find a star or planet" autocomplete="off" spellcheck="false" />
+      <input id="search" type="search" placeholder="Find a star, planet or black hole" aria-label="Find a star, planet or object" autocomplete="off" spellcheck="false" />
       <div id="status" role="status"></div>
     </header>
+    <button id="menus" class="hud" type="button" aria-pressed="false" title="Or press H">Hide menus</button>
     <aside id="info" class="hud" aria-label="Selected star" hidden></aside>
     <footer id="legend" class="hud">
       <span id="legend-real">Loading stars…</span>
@@ -23,8 +24,9 @@
         <summary>About the map</summary>
         <div class="about">
           <p>Near the Sun, every star is real. Farther out, surveys can’t see most stars, so a model of the Milky Way fills them in. Those are called invented here. The faintest specks of light are only a backdrop and can’t be selected.</p>
+          <p>Black holes, nebulae and clusters are real and in their real places. Up close, their finer detail is invented.</p>
           <p>Values that say “about” or “probably” are estimates.</p>
-          <p>Stars: <a href="https://www.cosmos.esa.int/gaia">ESA/Gaia/DPAC</a> and <a href="https://github.com/astronexus/HYG-Database">HYG</a> (CC BY-SA 4.0). Planets: <a href="https://github.com/OpenExoplanetCatalogue/open_exoplanet_catalogue">Open Exoplanet Catalogue</a>. Maps of the planets and our Moon: <a href="https://www.solarsystemscope.com/textures">Solar System Scope</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, adapted). Maps of Pluto and the other moons: <a href="https://astrogeology.usgs.gov/">USGS Astrogeology</a>.</p>
+          <p>Stars: <a href="https://www.cosmos.esa.int/gaia">ESA/Gaia/DPAC</a> and <a href="https://github.com/astronexus/HYG-Database">HYG</a> (CC BY-SA 4.0). Planets: <a href="https://github.com/OpenExoplanetCatalogue/open_exoplanet_catalogue">Open Exoplanet Catalogue</a>. Maps of the planets and our Moon: <a href="https://www.solarsystemscope.com/textures">Solar System Scope</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, adapted). Maps of Pluto, Ceres, Vesta and the other moons: <a href="https://astrogeology.usgs.gov/">USGS Astrogeology</a>.</p>
           <p>Drawing speed: <span id="fps">measuring</span></p>
         </div>
       </details>

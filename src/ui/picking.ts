@@ -2,6 +2,7 @@ import { Raycaster, Vector2, type PerspectiveCamera, type Ray } from 'three';
 import { absMagFromQ, type DecodedStars } from '../data/decode';
 import type { OctreeLayer } from '../render/octreeLayer';
 import type { SectorLayer } from '../render/sectorLayer';
+import type { ObjectLayer } from '../render/objectLayer';
 import type { SystemLayer } from '../render/systemLayer';
 import { ConePick } from '../render/pickCone';
 import { DEFAULT_MAG_LIMIT, FALLBACK_ABS_MAG } from '../render/starMaterial';
@@ -21,6 +22,7 @@ export interface PickSources {
   gaia: OctreeLayer;
   generated: SectorLayer;
   systems: SystemLayer | null;
+  objects?: ObjectLayer | null;
 }
 
 /** HYG star in the cone that is drawn visibly (apparent mag <= the HYG magLimit), brightest first. */
@@ -38,6 +40,9 @@ export function pickHyg(stars: DecodedStars, ray: Ray, maxAngle: number): { inde
 /** The star under the ray across all layers: an exoplanet-host marker if one is in the cone (markers are
  *  explicit UI targets), else the visible star that looks brightest (HYG, Gaia, generated). */
 export function pickStar(src: PickSources, ray: Ray, maxAngle: number): StarRef | null {
+  // the marks of objects are bigger than a star
+  const object = src.objects?.pick(ray, maxAngle * 1.6);
+  if (object) return { kind: 'object', id: object.id };
   const sys = src.systems?.pick(ray, maxAngle) ?? -1;
   if (sys >= 0) return { kind: 'system', index: sys };
   let best: StarRef | null = null;

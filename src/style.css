@@ -69,6 +69,8 @@ h3 { margin-top: 20px; font-size: 15px; font-weight: 650; }
 .moons { display: none; margin: 2px 0 6px 10px; padding-left: 8px; border-left: 1px solid var(--rule); }
 .open > .moons { display: block; }
 .sys-planets .moons button { padding: 3px 10px; font-size: 14px; }
+.small-list { margin-top: 12px; }
+body[data-view='planet'] .sys-ui { padding-bottom: 14px; }
 .time { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; align-items: center; margin-top: 18px; color: var(--quiet); font-size: 14px; }
 .time input { width: 100%; accent-color: var(--text); }
 .time .speed { grid-column: 2; font-variant-numeric: tabular-nums; }
@@ -100,10 +102,20 @@ h3 { margin-top: 20px; font-size: 15px; font-weight: 650; }
 #labels, .sys-labels { position: fixed; inset: 0; z-index: 1; pointer-events: none; overflow: hidden; }
 .star-label, .sys-label, .marker { position: absolute; left: 0; top: 0; white-space: nowrap; will-change: transform; text-shadow: 0 0 3px #000, 0 0 7px #000; }
 .star-label { padding-left: 10px; margin-top: -10px; font-size: 13px; color: rgba(241, 239, 234, 0.76); }
+/* marks of objects that aren't stars: a hole, a flash, a cloud, a swarm */
+.object-mark { position: absolute; left: 0; top: 0; white-space: nowrap; will-change: transform; font-size: 13px; color: rgba(241, 239, 234, 0.86); text-shadow: 0 0 3px #000, 0 0 7px #000; }
+.object-mark i { position: absolute; left: -7px; top: -7px; width: 14px; height: 14px; border-radius: 50%; }
+.object-mark span { position: absolute; left: 13px; top: -10px; }
+.object-mark.bare span { display: none; }
+.object-mark.blackhole i { background: #000; border: 2px solid rgba(241, 239, 234, 0.9); box-shadow: 0 0 6px rgba(241, 239, 234, 0.5); }
+.object-mark.neutron i { border-radius: 0; transform: rotate(20deg); background: radial-gradient(circle, #fff 1.5px, transparent 2px), linear-gradient(transparent 6px, rgba(241, 239, 234, 0.75) 6px 8px, transparent 8px); }
+.object-mark.nebula i { border: 1.5px dashed rgba(241, 239, 234, 0.75); background: radial-gradient(circle, rgba(241, 239, 234, 0.4), transparent 70%); }
+.object-mark:is(.globular, .cluster) i { background: radial-gradient(circle at 50% 50%, #fff 1.4px, transparent 1.8px), radial-gradient(circle at 22% 38%, #fff 1.1px, transparent 1.5px), radial-gradient(circle at 74% 26%, #fff 1.1px, transparent 1.5px), radial-gradient(circle at 68% 76%, #fff 1.1px, transparent 1.5px), radial-gradient(circle at 30% 78%, #fff 1.1px, transparent 1.5px); }
 .sys-label { font-size: 14px; color: rgba(241, 239, 234, 0.8); }
 .sys-label.hover { color: #fff; }
 .sys-label.selected { color: var(--pick); font-weight: 650; }
 .sys-label.star { font-weight: 650; }
+.sys-label.small:not(.hover, .selected) { font-size: 12.5px; color: rgba(241, 239, 234, 0.62); }
 .marker i { position: absolute; left: -11px; top: -11px; width: 22px; height: 22px; border: 1.5px solid rgba(241, 239, 234, 0.75); border-radius: 50%; }
 .marker-name { position: absolute; left: 20px; top: -11px; font-size: 14px; }
 .marker.flip .marker-name { left: auto; right: 20px; }
@@ -126,7 +138,18 @@ body[data-view='system'] :is(#top, #info, #labels, #legend, #intro),
 body[data-view='planet'] :is(#top, #info, #labels, #legend, #intro),
 body[data-view='planet'] .system-only { display: none; }
 .phone-only { display: none; }
-.local-fade { position: fixed; inset: 0; z-index: 10; background: #000; opacity: 0; pointer-events: none; transition: opacity 0.35s ease; }
+body[data-view='object'] :is(#top, #info, #labels, #legend, #intro) { display: none; }
+/* a still of the view being left, melting into the new one */
+.still { position: fixed; inset: 0; pointer-events: none; }
+.sys-ui, .planet-panel { animation: appear 0.45s ease both; }
+.sys-labels { animation: appear 0.9s ease both; }
+@keyframes appear { from { opacity: 0; } }
+
+/* one button puts every panel away */
+#menus { right: 20px; bottom: 18px; z-index: 3; padding: 8px 14px; border: 0; border-radius: 10px; background: var(--slip); color: var(--quiet); font-size: 14px; }
+#menus:hover { color: var(--text); }
+body[data-menus='off'] .hud:not(#menus) { display: none; }
+#info, .planet-panel { max-height: calc(100% - 90px); }
 
 @media (max-width: 720px) {
   #top { left: 12px; right: 12px; top: 12px; width: auto; }
@@ -136,11 +159,15 @@ body[data-view='planet'] .system-only { display: none; }
   #legend { left: 14px; bottom: 12px; }
   #intro { bottom: 60px; width: calc(100vw - 24px); }
   .phone-only { display: inline-block; }
+  #menus { bottom: auto; top: 66px; right: 12px; }
+  body:has(#search:focus) #menus { display: none; }
+  body:is([data-view='system'], [data-view='planet'], [data-view='object']) #menus, body[data-menus='off'] #menus { top: 12px; }
+  .object-panel .back { margin-bottom: 12px; }
   .back { margin-bottom: 12px; }
   body[data-view='planet'] .sys-ui { display: none; }
   .actions button, .planet-list button, .sys-planets button { min-height: 40px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .marker.selected.landed i { animation: none; }
-  .local-fade { transition: none; }
+  .sys-ui, .planet-panel, .sys-labels { animation: none; }
 }

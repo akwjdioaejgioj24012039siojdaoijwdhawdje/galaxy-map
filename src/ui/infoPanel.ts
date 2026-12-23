@@ -4,6 +4,8 @@ import type { SystemRecord } from '../data/systems';
 import { generatePlanets } from '../gen/planets';
 import { apparentMag, estimateTeff, LY_PER_PC, spectralClassFromTeff } from '../core/starPhysics';
 import type { StarRef } from './search';
+import { hasCloseUp, OBJECT_KIND, objectById } from '../data/objects';
+import { objectRows } from '../render/objectView';
 import { el, factNodes, starColourWord } from './plain';
 
 /** What the info panel needs to know about the loaded data (all optional while loading). */
@@ -39,6 +41,10 @@ export interface StarInfo {
   rows: InfoRow[];
   planets: { text: string; gen: boolean; names: string[] };
   pos: [number, number, number];
+  /** label of the button that opens its close-up; null: there is none. Default "Open system". */
+  closeUp?: string | null;
+  /** shown under the facts */
+  note?: string;
 }
 
 export const UNKNOWN = 'unknown';
@@ -101,6 +107,8 @@ export function starName(ref: StarRef, ctx: StarContext): string {
       return `Gaia DR3 ${ref.id}`;
     case 'gen':
       return ref.star.id;
+    case 'object':
+      return objectById(ref.id)?.name ?? ref.id;
   }
 }
 
@@ -123,6 +131,16 @@ export function describeStar(ref: StarRef, ctx: StarContext): StarInfo {
   let ids = '';
   let source = '';
   let planets: StarInfo['planets'] = { text: 'No known planets', gen: false, names: [] };
+
+  if (ref.kind === 'object') {
+    const o = objectById(ref.id)!;
+    return {
+      title, lead: `${OBJECT_KIND[o.type]}. ${o.about}`, source: '', generated: false, ids: o.alt.filter((a) => a.replace("'", '’') !== o.name).join('; '), rows: objectRows(o),
+      planets: { text: '', gen: false, names: [] }, pos: o.pos, closeUp: hasCloseUp(o) ? 'See it up close' : null,
+      ...(o.type === 'nebula' && { note: 'Its place, size and main colours are real. The detail of the cloud is invented.' }),
+      ...(o.type === 'globular' && { note: 'The cluster is real. Its single stars are invented and can’t be selected.' }),
+    };
+  }
 
   if (ref.kind === 'gen') {
     const s = ref.star;
@@ -240,10 +258,18 @@ export class InfoPanel {
     if (info.generated) nodes.push(el('p', 'invented', INVENTED_STAR));
     const fly = el('button', 'primary', 'Fly here');
     fly.addEventListener('click', () => this.handlers.onFly(ref));
-    const open = el('button', '', 'Open system');
-    open.addEventListener('click', () => this.handlers.onOpenSystem(ref));
     const actions = el('div', 'actions');
-    actions.append(fly, open);
+    actions.append(fly);
+    if (info.closeUp !== null) {
+      const open = el('button', '', info.closeUp ?? 'Open system');
+      open.addEventListener('click', () => this.handlers.onOpenSystem(ref));
+      // for a black hole there is nothing to see until you look from close up
+      if (info.closeUp) {
+        open.className = 'primary';
+        fly.className = '';
+        actions.prepend(open);
+      } else actions.append(open);
+    }
     nodes.push(actions);
     if (info.planets.names.length) {
       nodes.push(el('h3', '', info.planets.text.replace(' (generated)', '')));
@@ -259,8 +285,9 @@ export class InfoPanel {
     }
     const extra: HTMLElement[] = [];
     if (info.ids) extra.push(el('p', 'ids', `Also called ${info.ids.split('; ').join(', ')}`));
-    if (!info.generated) extra.push(el('p', 'ids', info.source));
+    if (!info.generated && info.source) extra.push(el('p', 'ids', info.source));
     nodes.push(...factNodes(info.rows, extra));
+    if (info.note) nodes.push(el('p', 'note', info.note));
     this.el.replaceChildren(...nodes);
     this.el.scrollTop = 0;
     this.el.hidden = false;

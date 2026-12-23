@@ -1,4 +1,6 @@
 import { MOONS } from '../data/moons';
+import { OBJECT_KIND, objectById, OBJECTS, PLACES } from '../data/objects';
+import { SMALL_BODIES } from '../data/smallBodies';
 import type { GenStar } from '../gen/sectors';
 import type { HygNameEntry } from '../data/hyg';
 import type { SystemRecord } from '../data/systems';
@@ -10,7 +12,9 @@ export type StarRef =
   | { kind: 'system'; index: number }
   /** snapshot of a Gaia record (the node may be evicted later) */
   | { kind: 'gaia'; id: string; pos: [number, number, number]; absMagQ: number; bpRpQ: number }
-  | { kind: 'gen'; star: GenStar };
+  | { kind: 'gen'; star: GenStar }
+  /** a black hole, nebula, cluster... (src/data/objects.ts) */
+  | { kind: 'object'; id: string };
 
 export function refKey(r: StarRef): string {
   switch (r.kind) {
@@ -21,6 +25,8 @@ export function refKey(r: StarRef): string {
       return `gaia:${r.id}`;
     case 'gen':
       return `gen:${r.star.id}`;
+    case 'object':
+      return `object:${r.id}`;
   }
 }
 
@@ -267,6 +273,8 @@ function runSearch(index: SearchIndex, nq: string, limit: number, out: Result[],
 /** Search sources: HYG display + catalog names, system names + alt names, planet names (incl. the Solar System's). */
 export function searchEntries(names: Map<number, HygNameEntry>, systems: readonly SystemRecord[]): IndexEntry[] {
   const out: IndexEntry[] = [];
+  // objects first, so that they win over a star of the same name
+  for (const o of OBJECTS) for (const key of [o.name, ...o.alt]) out.push({ key, label: o.name, ref: { kind: 'object', id: o.id }, rank: 0 });
   for (const [i, n] of names) {
     const ref: StarRef = { kind: 'hyg', index: i };
     if (n.name) out.push({ key: n.name, label: n.name, ref, rank: /^(HD|HIP|HR|Gliese) /.test(n.name) ? 1 : 0 });
@@ -278,10 +286,16 @@ export function searchEntries(names: Map<number, HygNameEntry>, systems: readonl
     if (s.name) out.push({ key: s.name, label, ref, rank: 0 });
     for (const k of s.alt) if (k) out.push({ key: k, label, ref, rank: 1 });
     for (const p of s.planets) if (p.name) out.push({ key: p.name, label, ref, rank: 0 });
-    if (i === 0) for (const m of MOONS) out.push({ key: m.name, label, ref, rank: 0 });
+    if (i !== 0) return;
+    for (const m of MOONS) out.push({ key: m.name, label, ref, rank: 0 });
+    for (const b of SMALL_BODIES) for (const key of [b.name, ...(b.alt ?? [])]) out.push({ key, label: b.name, ref, rank: 0 });
   });
   return out;
 }
+
+/** Places to go, listed while the search box is empty. */
+export const suggestions = (): Result[] =>
+  PLACES.map((id) => objectById(id)!).map((o) => ({ label: o.name, ref: { kind: 'object', id: o.id }, match: OBJECT_KIND[o.type] }));
 
 const U64_MAX = (1n << 64n) - 1n;
 
@@ -352,11 +366,13 @@ export class SearchBox {
     if (gaiaId !== null) {
       const g = this.opts.findGaia(gaiaId);
       if (g) results.push(g);
+    } else if (!q.trim()) {
+      results = suggestions();
     } else if (index) {
       results = search(index, q);
     }
     this.results = results;
-    this.active = results.length ? 0 : -1;
+    this.active = results.length && q.trim() ? 0 : -1;
     this.render(q, index !== null || gaiaId !== null, gaiaId !== null);
     this.input.dataset.searchMs = (performance.now() - t0).toFixed(2);
   }

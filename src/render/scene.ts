@@ -15,6 +15,8 @@ import { StarField } from './starField';
 import { SectorLayer } from './sectorLayer';
 import { SystemView, systemModelFor } from './systemView';
 import type { StarCounts } from '../ui/hud';
+import { ObjectLayer } from './objectLayer';
+import { hasCloseUp, objectById, OBJECTS } from '../data/objects';
 
 export interface AppElements {
   canvas: HTMLCanvasElement;
@@ -59,6 +61,8 @@ export class App {
   private readonly quality = new AdaptiveQuality();
   private hygCount = 0;
   private field: StarField | null = null;
+  /** nebulae, clusters and the marks of black holes and the like */
+  objects: ObjectLayer | null = null;
   /** current far-view opacity of the real-star layers */
   private realFade = 1;
   private systemsPromise: Promise<SystemRecord[]> | null = null;
@@ -100,6 +104,9 @@ export class App {
     this.scene.add(this.glow.group);
     this.field = new StarField(this.renderer.getPixelRatio());
     this.scene.add(this.field.group);
+    this.objects = new ObjectLayer(this.renderer.getPixelRatio());
+    this.scene.add(this.objects.group);
+    this.labels.objects = OBJECTS;
   }
 
   private async loadStars(): Promise<void> {
@@ -210,14 +217,21 @@ export class App {
         return out.set(...ref.pos);
       case 'gen':
         return out.set(...ref.star.pos);
+      case 'object': {
+        const o = objectById(ref.id);
+        return o ? out.set(...o.pos) : out.set(NaN, NaN, NaN);
+      }
     }
   }
 
   /** Fade to the system view of `ref` (optionally straight into one of its planets by name). */
   async openSystem(ref: StarRef, opts: { planet?: string } = {}): Promise<void> {
+    const object = ref.kind === 'object' ? objectById(ref.id) : undefined;
+    if (object && !hasCloseUp(object)) return;
     // HYG stars learn their planets from systems.json
     await this.loadSystems().catch((err) => console.error('systems.json failed to load', err));
-    this.local ??= new SystemView({ renderer: this.renderer, canvas: this.el.canvas, galaxyControls: this.controls });
+    this.local ??= new SystemView({ renderer: this.renderer, canvas: this.el.canvas, galaxyControls: this.controls, drawGalaxy: this.drawGalaxy });
+    if (object) return this.local.openObject(object);
     await this.local.open(systemModelFor(ref, this.starContext), opts);
   }
 
@@ -256,15 +270,21 @@ export class App {
       return;
     }
     this.controls.update(dt);
+    this.drawGalaxy();
+    this.labels.update(this.camera, this.width, this.height);
+    if (this.objects) this.objects.shown = this.labels.shownObjects;
+    this.onFrame?.(this.camera, this.width, this.height);
+  };
+
+  private readonly drawGalaxy = (): void => {
     this.updateRealFade();
     this.gaia.update(this.camera, this.height);
     this.generated.update(this.camera);
     this.glow?.update(this.camera, this.height);
     this.field?.update(this.camera, this.realFade);
+    this.objects?.update(this.camera, this.height);
     this.glow?.render(this.renderer, this.camera);
     this.renderer.render(this.scene, this.camera);
-    this.labels.update(this.camera, this.width, this.height);
-    this.onFrame?.(this.camera, this.width, this.height);
   };
 
   private readonly resize = (): void => {
@@ -278,6 +298,7 @@ export class App {
     this.gaia.setPixelRatio(pr);
     this.generated.setPixelRatio(pr);
     this.field?.setPixelRatio(pr);
+    this.objects?.setPixelRatio(pr);
     this.systemLayer?.setPixelRatio(pr);
     this.glow?.setSize(this.width, this.height, pr);
     if (this.hygPoints) (this.hygPoints.material as ShaderMaterial).uniforms.uPixelRatio.value = pr;

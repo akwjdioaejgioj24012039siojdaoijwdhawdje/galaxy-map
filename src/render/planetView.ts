@@ -4,7 +4,10 @@ import { UNKNOWN, type InfoRow } from '../ui/infoPanel';
 import { el, factNodes } from '../ui/plain';
 import { moonCountText, moonOrbits, type Moon, type MoonOrbit } from '../data/moons';
 import { createLocalSky, disposeTree, StarGlow, teffColor } from './localSky';
-import { PlanetObject } from './planetMaterial';
+import { hasTail, periodDays, SMALL_KIND, type SmallBody } from '../data/smallBodies';
+import { planetLook, PlanetObject } from './planetMaterial';
+import { CometTail, RockObject } from './smallBodyObjects';
+import { solarMap } from './solarMaps';
 import type { SysPlanet, SystemModel } from './systemView';
 
 export const GENERATED_NOTE = 'Surface is generated from the data above; no real image of this planet exists';
@@ -94,7 +97,36 @@ export function describeMoon(m: Moon, mapped: boolean): PlanetInfo {
   };
 }
 
+/** Panel content for an asteroid, comet, dwarf planet or interstellar visitor. */
+export function describeSmall(b: SmallBody, mapped: boolean): PlanetInfo {
+  const row = (label: string, value: string, more = false): InfoRow => ({ label, value, gen: false, ...(more && { more }) });
+  const days = periodDays(b);
+  const years = days === null ? null : days / 365.25;
+  const rows = [
+    row('Size', b.size),
+    row('Goes round the Sun in', years === null ? 'never: just passing' : years < 2 ? `${Math.round(days!)} days` : `${Number(years.toPrecision(years < 10 ? 2 : 3)).toLocaleString('en-US')} years`),
+    row('Discovered', b.found),
+    row('Closest to the Sun', `${sig(b.q)} AU`, true),
+    row('Tilt of its path', `${Math.round(b.inc)}°`, true),
+    row('Orbit eccentricity', sig(b.e), true),
+  ];
+  const where = b.kind === 'visitor' ? '' : ' in our Solar System';
+  return {
+    title: b.name,
+    source: `${SMALL_KIND[b.kind]}${where}. ${b.about}`,
+    generated: false,
+    rows,
+    note: mapped
+      ? `Real surface map by the US Geological Survey, from Dawn spacecraft images. ${b.name === 'Vesta' ? 'The far north was in darkness and is filled in.' : 'They are black and white, with a slight tint added.'}`
+      : `${b.name === 'ʻOumuamua' ? 'Its shape is a best guess' : 'Its overall shape and colour follow what is known'}; the surface detail is invented.`,
+  };
+}
+
 const EARTH_KM = 6371;
+/** Closest moon orbit drawn (planet radii): clear of the rings. */
+const moonsFrom = (edge: number): number => Math.max(1.8, edge + 0.3);
+/** Outer edge of the rings as drawn; Saturn's follow its map. */
+const ringEdge = (p: SysPlanet, outer = 1): number => (p.name === 'Saturn' && solarMap('Saturn')?.ring ? 2.35 : outer);
 /** Distance at which a moon's planet is drawn behind it, at its true apparent size. */
 const PARENT_DIST = 300;
 const STAR_DIST = 600;
@@ -124,9 +156,13 @@ export class PlanetView {
   viewDistance = 3.2;
   /** closest the camera may come */
   minDistance = 1.15;
-  private readonly scene = new Scene();
+  readonly scene = new Scene();
   private readonly sky: Group;
-  private planet: PlanetObject | null = null;
+  private planet: PlanetObject | RockObject | null = null;
+  private tail: CometTail | null = null;
+  private readonly away = new Vector3();
+  private readonly along = new Vector3();
+  private info: { panel: PlanetInfo; moons: boolean } | null = null;
   private parent: PlanetObject | null = null;
   private star: StarGlow | null = null;
   private readonly panel: HTMLElement;
@@ -160,11 +196,23 @@ export class PlanetView {
   }
 
   /** `viewDir`: where the camera will look, so that a moon's planet can hang in view behind it. */
-  open(model: SystemModel, p: SysPlanet, toStar: Vector3, light: Color, viewDir: Vector3, moon?: Moon): void {
+  open(model: SystemModel, p: SysPlanet, toStar: Vector3, light: Color, viewDir: Vector3, moon?: Moon): Scene {
     this.close();
-    const planet = moon
+    const small = p.small;
+    const planet = small
+      ? small.round
+        ? new PlanetObject(p.cls, p.seed, { solarName: p.name, segments: 128, detail: 1, moon: true })
+        : new RockObject(small, 200)
+      : moon
       ? new PlanetObject('unknown-rocky', planetSeed(moon.name), { solarName: moon.name, segments: 128, detail: 1, moon: true })
       : new PlanetObject(p.cls, p.seed, { solarName: model.solar ? p.name : undefined, segments: 128, detail: 1 });
+    if (small?.round && small.shape) planet.body.scale.set(...small.shape);
+    if (small && hasTail(small)) {
+      this.tail = new CometTail(46, 2.6, 0.02, 600);
+      this.away.copy(toStar).negate();
+      this.along.crossVectors(toStar, new Vector3(0, 1, 0)).normalize();
+      this.scene.add(this.tail.points);
+    }
     if (moon) {
       if (moon.shape) planet.body.scale.set(...moon.shape);
       const parent = new PlanetObject(p.cls, p.seed, { solarName: p.name, segments: 96, detail: 1 });
@@ -179,14 +227,14 @@ export class PlanetView {
     if (planet.mapped) planet.showMapCentre(viewDir);
     this.planet = planet;
     this.scene.add(planet.group);
-    this.viewDistance = planet.look.rings ? 5.4 : 3.2;
+    this.viewDistance = this.distanceFor(model, p, moon);
     this.moonRoot = new Group();
     this.moonRoot.rotation.z = planet.look.tilt;
     this.scene.add(this.moonRoot);
     // the first moon starts in front, to the right of the planet
     this.moonStart = Math.atan2(-viewDir.z, -viewDir.x) - 0.45;
     this.moonTime = 0;
-    if (model.solar && !moon) this.addMoons(p, planet.look.rings?.outer ?? 1, toStar, light);
+    if (model.solar && !moon && !small) this.addMoons(p, planet.look.rings?.outer ?? 1, toStar, light);
     // the star at its (clamped) apparent size as seen from this planet
     const rStarAU = (model.star.radiusSun ?? 1) * AU_PER_RSUN;
     const ang = rStarAU / Math.max(p.drawA, 1e-4);
@@ -194,11 +242,31 @@ export class PlanetView {
     this.star = new StarGlow(teffColor(model.star.teff), core, core * 5 + 30);
     this.star.group.position.copy(toStar).normalize().multiplyScalar(STAR_DIST);
     this.scene.add(this.star.group);
-    this.renderPanel(moon ? describeMoon(moon, planet.mapped) : describePlanet(p, model, planet.mapped), this.spots.length > 0 && !moon);
+    this.info = {
+      panel: small ? describeSmall(small, planet.mapped) : moon ? describeMoon(moon, planet.mapped) : describePlanet(p, model, planet.mapped),
+      moons: this.spots.length > 0 && !moon,
+    };
+    return this.scene;
+  }
+
+  /** Camera distance on arrival (in radii of the body): far enough for its rings and moons. */
+  distanceFor(model: Pick<SystemModel, 'solar'>, p: SysPlanet, moon?: Moon): number {
+    if (moon) return 3.2;
+    if (p.small) return hasTail(p.small) ? 6.5 : p.small.shape && p.small.shape[0] > 1.3 ? 4.6 : 3.8;
+    const rings = planetLook(p.cls, p.seed, model.solar ? p.name : undefined).rings;
+    const base = rings ? 5.4 : 3.2;
+    const orbits = model.solar ? moonOrbits(p.name, (p.radiusE ?? 1) * EARTH_KM, moonsFrom(ringEdge(p, rings?.outer)), 0.4) : [];
+    if (!orbits.length) return base;
+    return Math.max(base + 1.8, orbits[orbits.length - 1].orbit * 1.9) * Math.min(1.7, Math.max(1, 1.1 / this.camera.aspect));
+  }
+
+  /** Fill in and show the panel (the scene may be ready well before it is on screen). */
+  showPanel(): void {
+    if (this.info) this.renderPanel(this.info.panel, this.info.moons);
   }
 
   private addMoons(p: SysPlanet, edge: number, toStar: Vector3, light: Color): void {
-    const orbits = moonOrbits(p.name, (p.radiusE ?? 1) * EARTH_KM, Math.max(1.8, edge + 0.3), 0.4);
+    const orbits = moonOrbits(p.name, (p.radiusE ?? 1) * EARTH_KM, moonsFrom(edge), 0.4);
     for (const o of orbits) {
       const obj = new PlanetObject('unknown-rocky', planetSeed(o.moon.name), { solarName: o.moon.name, segments: 32, detail: 0, moon: true });
       if (o.moon.shape) obj.body.scale.set(...o.moon.shape);
@@ -214,7 +282,6 @@ export class PlanetView {
       this.moonRoot.add(new LineLoop(g, new LineBasicMaterial({ color: 0xb9c0cc, transparent: true, opacity: 0.22, depthWrite: false })));
       this.addSpot(o.moon.name, o.moon.name === 'Moon' ? 'The Moon' : o.moon.name, obj, o.size, o);
     }
-    if (orbits.length) this.viewDistance = Math.max(this.viewDistance + 1.8, orbits[orbits.length - 1].orbit * 1.9) * Math.min(1.7, Math.max(1, 1.1 / this.camera.aspect));
   }
 
   private addSpot(moon: string, name: string, obj: PlanetObject, size: number, orbit: MoonOrbit | null): void {
@@ -279,6 +346,12 @@ export class PlanetView {
   }
 
   close(): void {
+    this.info = null;
+    if (this.tail) {
+      this.scene.remove(this.tail.points);
+      this.tail.dispose();
+      this.tail = null;
+    }
     for (const s of this.spots) if (s.orbit) s.obj.dispose();
     this.spots = [];
     this.hovered = -1;
@@ -309,6 +382,7 @@ export class PlanetView {
     this.planet?.update(dt, time, 0.035);
     this.parent?.update(dt, time, 0.01);
     this.star?.update(time);
+    this.tail?.update(this.away, this.along, 1, time, this.renderer.domElement.height / 2 / Math.tan((this.camera.fov * Math.PI) / 360));
     this.moonTime += dt;
     for (const s of this.spots) {
       if (!s.orbit) continue;

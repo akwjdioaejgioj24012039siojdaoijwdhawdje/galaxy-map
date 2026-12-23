@@ -1,4 +1,5 @@
 import { Vector3, type PerspectiveCamera } from 'three';
+import type { SkyObject } from '../data/objects';
 
 export interface LabelCandidate {
   index: number;
@@ -42,6 +43,13 @@ export class LabelLayer {
   private pool: HTMLDivElement[] = [];
   /** HYG index whose label is hidden (it carries the selection marker's name) */
   skip = -1;
+  /** black holes, nebulae... : a mark each, with a name where there is room, most notable first */
+  objects: readonly SkyObject[] = [];
+  /** id of the object that is selected (it carries the selection marker's name) */
+  skipObject = '';
+  /** ids of the objects marked in the last frame */
+  readonly shownObjects = new Set<string>();
+  private readonly marks = new Map<string, HTMLDivElement>();
   private readonly v = new Vector3();
 
   constructor(private readonly root: HTMLElement) {}
@@ -56,6 +64,7 @@ export class LabelLayer {
     const ranked = rankLabels(this.cands, cam, MAX_LABELS * 3);
     let used = 0;
     const placed: [number, number, number][] = [];
+    this.placeObjects(camera, width, height, placed);
     for (const c of ranked) {
       if (used >= MAX_LABELS) break;
       if (c.index === this.skip) continue;
@@ -73,6 +82,54 @@ export class LabelLayer {
       used++;
     }
     for (let i = used; i < this.pool.length; i++) this.pool[i].style.display = 'none';
+  }
+
+  private placeObjects(camera: PerspectiveCamera, width: number, height: number, placed: [number, number, number][]): void {
+    this.shownObjects.clear();
+    const icons: [number, number][] = [];
+    // a nebula or cluster that fills part of the view hides the marks of everything behind it
+    const covers: { x: number; y: number; r: number; d: number }[] = [];
+    for (const o of this.objects) {
+      if (!o.radiusPc) continue;
+      const d = camera.position.distanceTo(this.v.set(...o.pos));
+      if (d > o.radiusPc * 9) continue;
+      this.v.project(camera);
+      if (this.v.z > 1 || this.v.z < -1) continue;
+      const r = (o.radiusPc / d) * (height / 2 / Math.tan((camera.fov * Math.PI) / 360));
+      covers.push({ x: ((this.v.x + 1) / 2) * width, y: ((1 - this.v.y) / 2) * height, r: r * 1.05, d });
+    }
+    for (const o of this.objects) {
+      let m = this.marks.get(o.id);
+      this.v.set(...o.pos);
+      const dist = camera.position.distanceTo(this.v);
+      const near = o.radiusPc ? dist / o.radiusPc : Infinity;
+      this.v.project(camera);
+      const px = ((this.v.x + 1) / 2) * width;
+      const py = ((1 - this.v.y) / 2) * height;
+      const off = this.v.z > 1 || this.v.z < -1 || Math.abs(this.v.x) > 1 || Math.abs(this.v.y) > 1;
+      // from close by you see the thing itself; and marks never pile up
+      if (off || near < 9 || covers.some((c) => dist > c.d && Math.hypot(c.x - px, c.y - py) < c.r) || icons.some(([x, y]) => Math.hypot(x - px, y - py) < 17)) {
+        if (m) m.style.display = 'none';
+        continue;
+      }
+      icons.push([px, py]);
+      this.shownObjects.add(o.id);
+      if (!m) {
+        m = document.createElement('div');
+        m.className = `object-mark ${o.type}`;
+        const name = document.createElement('span');
+        name.textContent = o.name;
+        m.append(document.createElement('i'), name);
+        this.root.appendChild(m);
+        this.marks.set(o.id, m);
+      }
+      const w = 26 + 7 * o.name.length;
+      const named = o.id !== this.skipObject && !placed.some(([x, y, pw]) => Math.abs(y - py) < 16 && px < x + pw && x < px + w);
+      placed.push([px - 8, py, named ? w : 18]);
+      m.classList.toggle('bare', !named);
+      m.style.transform = `translate(${px.toFixed(1)}px, ${py.toFixed(1)}px)`;
+      m.style.display = '';
+    }
   }
 
   private makeLabel(): HTMLDivElement {
