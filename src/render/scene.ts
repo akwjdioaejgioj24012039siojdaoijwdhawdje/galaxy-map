@@ -11,6 +11,7 @@ import { OctreeLayer } from './octreeLayer';
 import { absMagFromQ, type DecodedStars } from '../data/decode';
 import { GalaxyGlow } from './galaxyGlow';
 import { AdaptiveQuality } from './quality';
+import { StarField } from './starField';
 import { SectorLayer } from './sectorLayer';
 import { SystemView, systemModelFor } from './systemView';
 import type { StarCounts } from '../ui/hud';
@@ -57,6 +58,7 @@ export class App {
   local: SystemView | null = null;
   private readonly quality = new AdaptiveQuality();
   private hygCount = 0;
+  private field: StarField | null = null;
   /** current far-view opacity of the real-star layers */
   private realFade = 1;
   private systemsPromise: Promise<SystemRecord[]> | null = null;
@@ -96,6 +98,8 @@ export class App {
     this.glow = new GalaxyGlow();
     this.glow.setSize(this.width, this.height, this.renderer.getPixelRatio());
     this.scene.add(this.glow.group);
+    this.field = new StarField(this.renderer.getPixelRatio());
+    this.scene.add(this.field.group);
   }
 
   private async loadStars(): Promise<void> {
@@ -228,7 +232,7 @@ export class App {
     this.realFade = f;
     this.gaia.setFade(f);
     if (this.hygPoints) {
-      (this.hygPoints.material as ShaderMaterial).uniforms.uFade.value = f;
+      (this.hygPoints.material as ShaderMaterial).uniforms.uFade.value = f * f; // packed tightly round the Sun: fades sooner
       this.hygPoints.visible = f > 0.001;
     }
   }
@@ -256,6 +260,7 @@ export class App {
     this.gaia.update(this.camera, this.height);
     this.generated.update(this.camera);
     this.glow?.update(this.camera, this.height);
+    this.field?.update(this.camera, this.realFade);
     this.glow?.render(this.renderer, this.camera);
     this.renderer.render(this.scene, this.camera);
     this.labels.update(this.camera, this.width, this.height);
@@ -272,6 +277,7 @@ export class App {
     this.camera.updateProjectionMatrix();
     this.gaia.setPixelRatio(pr);
     this.generated.setPixelRatio(pr);
+    this.field?.setPixelRatio(pr);
     this.systemLayer?.setPixelRatio(pr);
     this.glow?.setSize(this.width, this.height, pr);
     if (this.hygPoints) (this.hygPoints.material as ShaderMaterial).uniforms.uPixelRatio.value = pr;

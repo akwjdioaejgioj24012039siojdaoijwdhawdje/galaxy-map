@@ -31,10 +31,10 @@ export const DEFAULT_MAG_LIMIT = 8;
 export const STREAM_MAG_LIMIT = 9;
 
 /** Camera distance from the Sun (pc) where the real-star layers (HYG, Gaia) start / finish fading out. */
-export const REAL_FADE_START = 6000;
-export const REAL_FADE_END = 20000;
+export const REAL_FADE_START = 1000;
+export const REAL_FADE_END = 5000;
 
-/** Opacity of the real-star layers for a camera `distPc` from the Sun: 1 up to 6 kpc, smoothly 0 by 20 kpc,
+/** Opacity of the real-star layers for a camera `distPc` from the Sun: 1 up to 1 kpc, smoothly 0 by 5 kpc,
  *  so in far views the generated galaxy reads cleanly instead of the Sun's neighbourhood forming a bright
  *  smudge (the star shader keeps a minimum alpha at any distance). Non-finite distances count as far. */
 export function realStarFade(distPc: number): number {

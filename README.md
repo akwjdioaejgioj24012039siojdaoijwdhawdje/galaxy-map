@@ -10,8 +10,9 @@ A 3D map of the Milky Way that runs in the browser. Real stars stream in as you 
 | 2,000,000 more stars, streamed by region | ESA Gaia DR3 (parallax/error of at least 5, brightest first) |
 | ~5,100 planets in ~3,800 systems | Open Exoplanet Catalogue, plus the Solar System |
 | Stars far from the Sun, and their planets | **Generated** from a Milky Way density model, the same every visit |
-| The glowing galaxy: arms, bar, dust | **Generated** from the same model |
+| The glowing galaxy: arms, bar, dust, and the specks of background stars | **Generated** from the same model |
 | Surfaces of the Solar System's planets, Pluto and 14 moons | Real maps (Solar System Scope, USGS); see CREDITS.md |
+| Surfaces of 8 more moons (Deimos, Mimas, Proteus and Uranus's five) | **Generated**; the moons are real |
 | Every other planet's surface | **Generated** from size, mass, temperature and star |
 
 Estimated values read "about" or "probably"; generated stars and planets are called invented. Real stars with no known planets say so; none are invented.

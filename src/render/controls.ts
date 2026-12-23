@@ -31,6 +31,18 @@ const TURN_MS = 600;
 
 /** Free flight speeds up while a key is held: it doubles every second, up to this many times `minSpeed`. */
 const MAX_BOOST = 24;
+/** Near the selected star, flight covers this part of the distance to it per second (more as the key is held),
+ *  so the star slides away smoothly instead of vanishing in one frame. */
+const NEAR_RATE = 0.6;
+/** Flight stops this close (pc) to the selected star. */
+const NEAREST = 0.01;
+
+/** How many ordinary zoom steps one step is worth in open space. Between a star and its neighbours (below about
+ *  1 pc) there is nothing to see, so that gap is crossed quickly. */
+export function zoomGain(distance: number): number {
+  const t = Math.min(1, Math.max(0, Math.log10(distance / 0.5) / Math.log10(20)));
+  return 5 - 3.4 * t;
+}
 
 const isTextField = (t: EventTarget | null): boolean => {
   const tag = (t as HTMLElement | null)?.tagName;
@@ -54,13 +66,14 @@ export class Controls {
   yaw = 0;
   pitch = 0.3;
 
-  /** The selected star. Zooming in heads for it: it becomes the point the camera orbits. */
+  /** The selected star. Zooming in heads for it: it becomes the point the camera orbits. After free flight that
+   *  only happens while the star is in view, so that a scroll never swings the camera round. */
   target: Vector3 | null = null;
   /** turning from an old view direction to the new focus */
   private turn: { from: Quaternion; start: number } | null = null;
   /** false: input is ignored (another view has the canvas) */
   enabled = true;
-  /** Slowest free flight, in units per second. Without it, flight close to a focus is as slow as the focus is
+  /** Set for open space (the galaxy); 0 in the small scenes. Slowest free flight, in units per second. Without it, flight close to a focus is as slow as the focus is
    *  near: only the focus moves on screen and the traveller seems to stand still. */
   minSpeed = 0;
   /** true after free flight: dragging looks around from where you are instead of circling the focus */
@@ -166,12 +179,23 @@ export class Controls {
     }
     const step = Math.min(dt, 0.1);
     const cruise = this.minSpeed * Math.min(MAX_BOOST, 2 ** this.held);
-    const speed = Math.max(this.distance * 1.5, cruise) * (this.keys.has('shift') ? 5 : 1);
+    let speed = Math.max(this.distance * 1.5, cruise);
+    let reach = Infinity;
+    move.normalize();
+    if (this.target && this.minSpeed > 0) {
+      const toStar = this.fwd.copy(this.target).sub(this.camera.position);
+      const near = Math.max(NEAREST, toStar.length());
+      speed = Math.min(speed, near * NEAR_RATE * Math.min(6, 1 + this.held));
+      const toward = move.dot(toStar.normalize());
+      if (toward > 0) {
+        reach = near / 2; // never through the star
+        if (this.camera.position.distanceTo(this.target) <= NEAREST) move.addScaledVector(toStar, -toward);
+      }
+    }
+    if (this.keys.has('shift')) speed *= 5;
     this.held += step;
-    this.flying = true;
-    // flying away from the selected star: later zooms must not pull the view back to it
-    if (this.target?.equals(this.focus)) this.target = null;
-    this.focus.addScaledVector(move.normalize(), speed * step);
+    this.flying = this.minSpeed > 0;
+    this.focus.addScaledVector(move, Math.min(reach, speed * step));
   }
 
   /** Moves the focus so that the new view direction starts at the camera's current place. */
@@ -200,7 +224,14 @@ export class Controls {
   /** Scale the orbit distance; zooming in with a star selected first makes that star the focus. The camera
    *  stays where it is and turns toward the star. */
   private zoom(factor: number): void {
+    if (this.minSpeed > 0) factor = Math.max(0.3, Math.min(3.3, factor ** zoomGain(this.distance)));
     const t = this.target;
+    if (factor < 1 && this.flying && !(t && this.inView(t))) {
+      // nothing to head for: move forward, faster than the (possibly tiny) orbit distance allows
+      this.camera.getWorldDirection(this.fwd);
+      this.focus.addScaledVector(this.fwd, Math.max(this.distance, this.minSpeed) * (1 - factor));
+      return;
+    }
     if (factor < 1 && t && !t.equals(this.focus)) {
       const off = this.tmp.copy(this.camera.position).sub(t);
       const d = off.length();
@@ -215,6 +246,15 @@ export class Controls {
       }
     }
     this.distance = clampDist(this.distance * factor);
+  }
+
+  /** Is this point on screen? */
+  private inView(p: Vector3): boolean {
+    this.camera.updateMatrixWorld();
+    const v = this.tmp.copy(p).applyMatrix4(this.camera.matrixWorldInverse);
+    if (v.z >= 0) return false;
+    v.applyMatrix4(this.camera.projectionMatrix);
+    return Math.abs(v.x) <= 1 && Math.abs(v.y) <= 1;
   }
 
   private clampPitch(): void {

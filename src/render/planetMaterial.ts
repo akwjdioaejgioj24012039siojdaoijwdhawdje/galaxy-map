@@ -905,7 +905,7 @@ export class PlanetObject {
   constructor(
     cls: PlanetClass,
     seed: number,
-    opts: { solarName?: string; segments?: number; detail?: number } = {},
+    opts: { solarName?: string; segments?: number; detail?: number; moon?: boolean } = {},
   ) {
     const segs = opts.segments ?? 128;
     const detail = opts.detail ?? 1;
@@ -919,8 +919,8 @@ export class PlanetObject {
       if (map.ring) this.look.rings = { ...this.look.rings!, inner: 1.24, outer: 2.35 };
       this.look.atmStrength *= 0.7;
       if (opts.solarName === 'Titan') Object.assign(this.look, { atmosphere: [1.0, 0.68, 0.3], atmStrength: 0.9 });
-      else if (cls === 'unknown-rocky') this.look.atmStrength = 0; // the other moons have no air
     }
+    if (opts.moon && opts.solarName !== 'Titan') this.look.atmStrength = 0; // the other moons have next to no air
     this.shared = lightUniforms(seed);
     const sphere = new SphereGeometry(1, segs, Math.max(8, segs >> 1));
     this.body = new Mesh(sphere, planetMaterial(cls, seed, { look: this.look, shared: this.shared, detail, map }));

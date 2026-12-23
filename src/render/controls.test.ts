@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PerspectiveCamera, Vector3 } from 'three';
-import { Controls, flightAt, MAX_DISTANCE, MIN_DISTANCE } from './controls';
+import { Controls, flightAt, MAX_DISTANCE, MIN_DISTANCE, zoomGain } from './controls';
 
 describe('flightAt', () => {
   const a = new Vector3(0, 0, 0);
@@ -80,10 +80,74 @@ describe('Controls input', () => {
     expect(controls.focus.x).toBe(stop);
   });
 
+  describe('with a star selected and close by', () => {
+    let camera: PerspectiveCamera;
+    const star = new Vector3(7, 2, -1);
+    const wheel = (deltaY: number, n: number): void => {
+      for (let i = 0; i < n; i++) {
+        dom.dispatchEvent(ev('wheel', { deltaY, deltaMode: 0, preventDefault() {} }));
+        controls.update(0.016);
+      }
+    };
+    const hold = (key: string, seconds: number): void => {
+      win.dispatchEvent(ev('keydown', { key }));
+      for (let t = 0; t < seconds; t += 0.016) controls.update(0.016);
+      win.dispatchEvent(ev('keyup', { key }));
+    };
+    beforeEach(() => {
+      camera = new PerspectiveCamera(60, 1.6);
+      controls.dispose();
+      controls = new Controls(camera, dom as unknown as HTMLElement);
+      controls.minSpeed = 6;
+      controls.setView(star, 0.05, new Vector3(1, 0, 0));
+      controls.target = star.clone();
+    });
+
+    it('leaves it smoothly, then picks up speed', () => {
+      hold('d', 0.3);
+      expect(camera.position.distanceTo(star)).toBeLessThan(0.06);
+      hold('d', 5);
+      expect(camera.position.distanceTo(star)).toBeGreaterThan(5);
+    });
+
+    it('never flies through it', () => {
+      hold('w', 6);
+      expect(camera.position.x).toBeLessThan(star.x);
+    });
+
+    it('zooms out into open space within a few wheel steps, also after flying', () => {
+      wheel(100, 10);
+      expect(controls.distance).toBeGreaterThan(5);
+      controls.setView(star, 0.05, new Vector3(1, 0, 0));
+      hold('d', 2);
+      const p = camera.position.clone();
+      wheel(100, 10);
+      expect(camera.position.distanceTo(p)).toBeGreaterThan(5);
+    });
+
+    it('zooming in after flying off does not swing round to a star behind you', () => {
+      hold('s', 1);
+      controls.setView(new Vector3(20, 2, -1), 1, new Vector3(1, 0, 0));
+      hold('d', 0.2);
+      const look = camera.getWorldDirection(new Vector3());
+      const x = camera.position.x;
+      wheel(-100, 5);
+      expect(camera.getWorldDirection(new Vector3()).dot(look)).toBeGreaterThan(0.999);
+      expect(camera.position.x).toBeGreaterThan(x + 3);
+    });
+  });
+
+  it('zoomGain falls from 5 near a star to 1.6 between the stars', () => {
+    expect(zoomGain(0.0001)).toBe(5);
+    expect(zoomGain(10)).toBeCloseTo(1.6);
+    expect(zoomGain(1e5)).toBeCloseTo(1.6);
+  });
+
   it('dragging after free flight looks around without moving the camera; before it, it circles the focus', () => {
     const camera = new PerspectiveCamera();
     controls.dispose();
     controls = new Controls(camera, dom as unknown as HTMLElement);
+    controls.minSpeed = 6;
     controls.setView(new Vector3(), 100, new Vector3(1, 0, 0));
     const drag = (): number => {
       const was = camera.position.clone();

@@ -5,15 +5,18 @@ import {
   Group,
   LineBasicMaterial,
   LineLoop,
+  Mesh,
+  MeshBasicMaterial,
   PerspectiveCamera,
   Scene,
+  SphereGeometry,
   Vector2,
   Vector3,
   type WebGLRenderer,
 } from 'three';
 import { classifyPlanet, PLANET_CLASS_LABELS, planetSeed, radiusFromMass, solarTypeLabel, type PlanetClass } from '../core/planetClass';
 import { estimateTeff, spectralClassFromTeff } from '../core/starPhysics';
-import { MOONS, moonsOf } from '../data/moons';
+import { MOONS, moonOrbits, moonsOf, type MoonOrbit } from '../data/moons';
 import { bpRpFromQ } from '../data/decode';
 import type { SystemPlanet, SystemRecord } from '../data/systems';
 import { generatePlanets } from '../gen/planets';
@@ -229,6 +232,8 @@ interface PlanetSlot {
   size: number;
   label: HTMLElement;
   li: HTMLElement;
+  /** its moons as dots beside it */
+  moons: { o: MoonOrbit; dot: Mesh }[];
   screen: { x: number; y: number; r: number; front: boolean };
 }
 
@@ -259,6 +264,8 @@ export class SystemView {
   private galaxySaved: { focus: Vector3; distance: number; yaw: number; pitch: number } | null = null;
   private systemSaved: { focus: Vector3; distance: number; yaw: number; pitch: number } | null = null;
   private lightCol = new Color(1, 1, 1);
+  private readonly moonGeo = new SphereGeometry(1, 12, 8);
+  private readonly moonMat = new MeshBasicMaterial({ color: 0xc9c6bf });
   private simDays = 0;
   private speed = 1;
   private baseSpeed = 1;
@@ -491,7 +498,12 @@ export class SystemView {
       const label = el('div', model.generated ? 'sys-label gen' : 'sys-label', p.name);
       this.labels.append(label);
       const li = this.planetListItem(p, i);
-      return { p, obj, orbit, A, size: sizes[i], label, li, screen: { x: 0, y: 0, r: 0, front: false } };
+      const moons = (model.solar ? moonOrbits(p.name, 6371 * (p.radiusE ?? 1), (obj.look.rings?.outer ?? 1.3) + 0.4, 0.4) : []).map((o) => {
+        const dot = new Mesh(this.moonGeo, this.moonMat);
+        this.root.add(dot);
+        return { o, dot };
+      });
+      return { p, obj, orbit, A, size: sizes[i], label, li, moons, screen: { x: 0, y: 0, r: 0, front: false } };
     });
     const starLabel = el('div', 'sys-label star', model.solar ? 'Sun' : model.title);
     starLabel.dataset.star = '1';
@@ -542,6 +554,12 @@ export class SystemView {
       this.tmp.set(-x, 0, -z);
       s.obj.setLight(this.tmp, this.lightCol);
       s.obj.update(dt, this.time, 0.4);
+      for (const { o, dot } of s.moons) {
+        const a = o.phase - this.time * o.rate;
+        dot.position.set(Math.cos(a) * o.orbit, 0, Math.sin(a) * o.orbit).applyQuaternion(s.obj.group.quaternion).multiplyScalar(s.size).add(s.obj.group.position);
+        // at least a pixel or so wide, however far away
+        dot.scale.setScalar(Math.max(o.size * s.size * 0.6, this.camera.position.distanceTo(dot.position) * 0.0017));
+      }
     }
   }
 
@@ -624,6 +642,11 @@ export class SystemView {
     return best;
   }
 
+  private pickMoon(e: PointerEvent): string | null {
+    const rect = this.host.canvas.getBoundingClientRect();
+    return this.planetView.pick(e.clientX - rect.left, e.clientY - rect.top);
+  }
+
   private buildUi(model: SystemModel): void {
     const st = model.star;
     const bits: string[] = [];
@@ -650,12 +673,13 @@ export class SystemView {
     const li = el('li');
     const b = el('button', '', p.name);
     const solarType = this.model?.solar ? solarTypeLabel(p.name) : null;
-    b.append(el('span', 'type', solarType ?? PLANET_CLASS_LABELS[p.cls].replace(' (little known)', '')));
+    const moons = this.model?.solar ? moonsOf(p.name) : [];
+    const more = moons.length ? `, ${moons.length} moon${moons.length > 1 ? 's' : ''}` : '';
+    b.append(el('span', 'type', (solarType ?? PLANET_CLASS_LABELS[p.cls].replace(' (little known)', '')).replace(more ? / planet$/ : '', '') + more));
     b.addEventListener('click', () => void this.openPlanet(i));
     b.addEventListener('pointerenter', () => (this.hovered = i));
     b.addEventListener('pointerleave', () => (this.hovered = -1));
     li.append(b);
-    const moons = this.model?.solar ? moonsOf(p.name) : [];
     if (moons.length) {
       const ul = el('ul', 'moons');
       for (const m of moons) {
@@ -681,7 +705,9 @@ export class SystemView {
     this.select(i, moonName);
     const model = this.model!;
     const moon = MOONS.find((m) => m.name === moonName);
-    if (moon) await Promise.race([loadSolarMaps([moon.name]), sleep(6000)]);
+    // the moon being visited, or all that circle the planet
+    const maps = moon ? [moon.name] : model.solar ? moonsOf(s.p.name).map((m) => m.name) : [];
+    if (maps.length) await Promise.race([loadSolarMaps(maps), sleep(6000)]);
     const pos = s.obj.group.position;
     // direction toward the star as seen from the planet (falls back to a fixed one before placement)
     const toStar = pos.lengthSq() > 0 ? pos.clone().negate().normalize() : new Vector3(-1, 0.1, 0.3).normalize();
@@ -759,7 +785,11 @@ export class SystemView {
   };
 
   private readonly onPointerMove = (e: PointerEvent): void => {
-    if (this.mode !== 'system' || e.buttons !== 0) return;
+    if (e.buttons !== 0) return;
+    if (this.mode === 'planet') {
+      this.host.canvas.style.cursor = this.pickMoon(e) !== null ? 'pointer' : '';
+      return;
+    }
     const i = this.pickPlanet(e.clientX, e.clientY);
     this.hovered = i;
     this.host.canvas.style.cursor = i >= 0 ? 'pointer' : '';
@@ -767,6 +797,7 @@ export class SystemView {
 
   private readonly onPointerLeave = (): void => {
     this.hovered = -1;
+    this.planetView.clearHover();
   };
 
   private readonly onPointerDown = (e: PointerEvent): void => {
@@ -775,8 +806,16 @@ export class SystemView {
   };
 
   private readonly onPointerUp = (e: PointerEvent): void => {
-    if (this.mode !== 'system' || e.button !== 0) return;
+    if (this.mode === 'galaxy' || e.button !== 0) return;
     if (!(Math.hypot(e.clientX - this.downX, e.clientY - this.downY) <= 4)) return;
+    if (this.mode === 'planet') {
+      const moon = this.pickMoon(e);
+      if (moon !== null) {
+        this.host.canvas.style.cursor = '';
+        void this.openPlanet(this.selected, moon);
+      }
+      return;
+    }
     const i = this.pickPlanet(e.clientX, e.clientY);
     if (i >= 0) {
       this.host.canvas.style.cursor = '';

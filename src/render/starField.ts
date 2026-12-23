@@ -1,0 +1,146 @@
+import { AdditiveBlending, BufferAttribute, BufferGeometry, Group, Points, ShaderMaterial, Vector2, Vector3, type PerspectiveCamera } from 'three';
+import { GALACTIC_CENTER_SCENE } from '../core/coords';
+import { ARM_PITCH_DEG, ARM_REF_R } from '../gen/galaxyModel';
+import { mulberry32 } from '../gen/rng';
+
+/** Invented background stars for the whole galaxy, so that every region looks as full of stars as the Sun's.
+ *  The real catalogues thin out within a few kiloparsecs of the Sun, and generated stars that can be visited
+ *  only exist near the camera. These are only specks of light and can't be selected.
+ *
+ *  Each level is one fixed cloud of points that repeats across the galactic plane every `period` parsecs. The
+ *  vertex shader takes the copy of each point nearest the camera and keeps it with a chance that follows the
+ *  galaxy model (disc, bulge, spiral arms), so stars stay where they are while the camera moves. Three levels,
+ *  each four times wider, keep the number of stars on screen similar at any zoom. */
+
+const LEVELS = [
+  { period: 1600, n: 90_000 },
+  { period: 6400, n: 130_000 },
+  { period: 25600, n: 170_000 },
+];
+
+/** Around the Sun (pc), where the real stars are shown instead: none inside the first radius, all beyond the second. */
+const REAL_INNER = 700;
+const REAL_OUTER = 2600;
+
+/** Remainder that is never negative. Worked out in doubles, so the shader only sees small numbers. */
+export const wrapped = (v: number, period: number): number => v - period * Math.floor(v / period);
+
+const glsl = (v: number): string => (Number.isInteger(v) ? `${v}.0` : String(v));
+
+const VERT = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_vertex>
+attribute vec3 rnd; // chance, colour, brightness
+uniform vec3 uCam;     // camera, scene pc
+uniform vec2 uCamWrap; // camera x, z within one period
+uniform float uPeriod;
+uniform float uReal;   // opacity of the real-star layers
+uniform float uPixelRatio;
+varying vec3 vColor;
+varying float vAlpha;
+const float TAU = 6.2831853;
+void main() {
+  vec2 rel = mod(position.xz - uCamWrap + 0.5 * uPeriod, uPeriod) - 0.5 * uPeriod;
+  vec2 g = vec2(rel.x + uCam.x - ${glsl(GALACTIC_CENTER_SCENE[0])}, -(rel.y + uCam.z));
+  float R = max(length(g), 1.0);
+  float phi = atan(g.y, g.x);
+  // spiral arms, as armInfo() in galaxyModel.ts
+  float quarter = TAU / 4.0;
+  float dphi = phi - PI - log(R / ${glsl(ARM_REF_R)}) / ${glsl(Math.tan((ARM_PITCH_DEG * Math.PI) / 180))};
+  dphi = mod(dphi + 0.5 * quarter, quarter) - 0.5 * quarter;
+  float sigma = 300.0 + 0.015 * R;
+  float s = R * dphi * ${glsl(Math.sin((ARM_PITCH_DEG * Math.PI) / 180))};
+  float env = smoothstep(2800.0, 4500.0, R);
+  float arm = env * exp(-s * s / (2.0 * sigma * sigma));
+  float blue = step(0.8, rnd.y);
+  // chance to exist: 0.3 at the Sun's distance from the centre, 1 in the inner galaxy
+  float p = 0.3 * exp((8178.0 - R) / 2600.0) * mix(0.75 + 0.7 * arm, 2.2 * arm, blue);
+  float bulge = exp(-R / 900.0);
+  float y = position.y * (1.0 + 1.6 * bulge) + ${glsl(GALACTIC_CENTER_SCENE[1])};
+  vec3 r3 = vec3(rel.x, y - uCam.y, rel.y);
+  float d = length(r3);
+  // the real stars around the Sun are not topped up while they are shown
+  float sun = length(vec3(r3 + uCam));
+  p *= 1.0 - uReal * (1.0 - smoothstep(${glsl(REAL_INNER)}, ${glsl(REAL_OUTER)}, sun));
+  // each level covers a shell around the camera
+  float shell = smoothstep(0.02, 0.09, d / uPeriod) * (1.0 - smoothstep(0.36, 0.5, length(rel) / uPeriod));
+  float keep = step(rnd.x, p);
+  vAlpha = keep * shell * (0.16 + 0.75 * rnd.z * rnd.z * rnd.z * rnd.z);
+  vColor = blue > 0.5 ? vec3(0.68, 0.8, 1.0) : mix(vec3(1.0, 0.7, 0.45), vec3(1.0, 0.95, 0.86), rnd.y / 0.8);
+  gl_PointSize = (1.1 + 1.3 * rnd.z * rnd.z * rnd.z * rnd.z) * uPixelRatio;
+  vec4 mv = vec4(mat3(viewMatrix) * r3, 1.0);
+  gl_Position = vAlpha > 0.004 ? projectionMatrix * mv : vec4(0.0, 0.0, 2.0, 1.0);
+  #include <logdepthbuf_vertex>
+}
+`;
+
+const FRAG = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_fragment>
+varying vec3 vColor;
+varying float vAlpha;
+void main() {
+  vec2 p = gl_PointCoord * 2.0 - 1.0;
+  float r2 = dot(p, p);
+  if (r2 > 1.0) discard;
+  gl_FragColor = vec4(vColor, vAlpha * (1.0 - 0.6 * r2));
+  #include <logdepthbuf_fragment>
+}
+`;
+
+export class StarField {
+  readonly group = new Group();
+  private readonly levels: { period: number; material: ShaderMaterial }[] = [];
+
+  constructor(pixelRatio = 1) {
+    LEVELS.forEach(({ period, n }, k) => {
+      const rand = mulberry32(0x57a2 + k);
+      const pos = new Float32Array(n * 3);
+      const rnd = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) {
+        pos[i * 3] = rand() * period;
+        // height above the plane: thin disc, and one star in eight from the thick disc
+        const h = -Math.log(1 - rand()) * (rand() < 0.875 ? 300 : 900);
+        pos[i * 3 + 1] = rand() < 0.5 ? h : -h;
+        pos[i * 3 + 2] = rand() * period;
+        for (let c = 0; c < 3; c++) rnd[i * 3 + c] = rand();
+      }
+      const geometry = new BufferGeometry();
+      geometry.setAttribute('position', new BufferAttribute(pos, 3));
+      geometry.setAttribute('rnd', new BufferAttribute(rnd, 3));
+      const material = new ShaderMaterial({
+        vertexShader: VERT,
+        fragmentShader: FRAG,
+        uniforms: {
+          uCam: { value: new Vector3() },
+          uCamWrap: { value: new Vector2() },
+          uPeriod: { value: period },
+          uReal: { value: 1 },
+          uPixelRatio: { value: pixelRatio },
+        },
+        blending: AdditiveBlending,
+        transparent: true,
+        depthWrite: false,
+      });
+      const points = new Points(geometry, material);
+      points.frustumCulled = false; // the shader moves the points
+      this.group.add(points);
+      this.levels.push({ period, material });
+    });
+  }
+
+  setPixelRatio(pr: number): void {
+    for (const { material } of this.levels) material.uniforms.uPixelRatio.value = pr;
+  }
+
+  /** `realFade`: current opacity of the real-star layers. */
+  update(camera: PerspectiveCamera, realFade: number): void {
+    const p = camera.position;
+    for (const { period, material } of this.levels) {
+      const u = material.uniforms;
+      (u.uCam.value as Vector3).copy(p);
+      (u.uCamWrap.value as Vector2).set(wrapped(p.x, period), wrapped(p.z, period));
+      u.uReal.value = realFade;
+    }
+  }
+}
