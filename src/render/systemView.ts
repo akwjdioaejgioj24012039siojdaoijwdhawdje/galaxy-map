@@ -370,6 +370,7 @@ export class SystemView {
     this.planetView = new PlanetView(host.renderer, this.camera, {
       onBack: () => this.back(),
       onLand: () => void this.land(),
+      onFlyDown: () => void this.land(true),
     });
     this.surface = new SurfaceView(host.renderer, host.canvas, () => this.back());
     this.objectView = new ObjectView(host.renderer, this.camera, () => this.back());
@@ -436,7 +437,7 @@ export class SystemView {
   get visiting(): { body?: string; ground: boolean } | null {
     if (this.busy || this.mode === 'galaxy') return null;
     if (this.mode === 'system' || this.mode === 'object') return { ground: false };
-    return { body: this.selectedMoon || this.slots[this.selected]?.p.name, ground: this.mode === 'surface' };
+    return { body: this.selectedMoon || this.slots[this.selected]?.p.name, ground: this.mode === 'surface' && this.surface.onFoot };
   }
 
   private leaveGalaxy(): void {
@@ -594,8 +595,8 @@ export class SystemView {
     }
   }
 
-  /** Come down on the planet or moon being visited: on the side facing you, or where a moon's planet stands in the sky. */
-  async land(): Promise<void> {
+  /** Come down on the planet or moon being visited, on foot or flying the ship: on the side facing you, or where a moon's planet stands in the sky. */
+  async land(byShip = false): Promise<void> {
     const c = this.controls;
     const s = this.slots[this.selected];
     const seen = this.planetView.visited;
@@ -636,7 +637,7 @@ export class SystemView {
       this.host.loadSky(this.site);
       await nextFrame();
       const au = p.small ? Math.hypot(...smallBodyAt(p.small, this.simDays)) : p.orbitKnown ? p.drawA : null;
-      this.surface.open({ model: this.model, planet: p, moon, toStar, up, light: this.lightCol, body: seen.body, sky, au, stars: this.host.skyFrom(this.site) });
+      this.surface.open({ model: this.model, planet: p, moon, toStar, up, light: this.lightCol, body: seen.body, sky, au, stars: this.host.skyFrom(this.site), byShip });
       await this.surface.compile();
       this.setMode('surface');
       this.surface.start();

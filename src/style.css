@@ -49,6 +49,9 @@ h3 { margin-top: 20px; font-size: 15px; font-weight: 650; }
 .actions { display: flex; gap: 8px; margin-top: 18px; }
 .actions button, .back { padding: 8px 14px; border: 0; border-radius: 8px; background: var(--raised); font-weight: 550; }
 .actions button:hover, .back:hover { background: rgba(255, 255, 255, 0.17); }
+.actions button:disabled { opacity: 0.5; cursor: default; }
+.flight { margin-top: 10px; color: var(--quiet); font-size: 14px; font-variant-numeric: tabular-nums; }
+.flight:empty { display: none; }
 .actions .primary { background: var(--text); color: #161719; }
 .actions .primary:hover { background: #fff; }
 .back { margin-bottom: 18px; }

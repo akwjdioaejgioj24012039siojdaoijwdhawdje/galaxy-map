@@ -186,7 +186,7 @@ export class PlanetView {
   constructor(
     private readonly renderer: WebGLRenderer,
     private readonly camera: PerspectiveCamera,
-    private readonly handlers: { onBack(): void; onLand(): void },
+    private readonly handlers: { onBack(): void; onLand(): void; onFlyDown(): void },
   ) {
     this.sky = createLocalSky(1500, renderer.getPixelRatio());
     this.scene.add(this.sky);
@@ -406,9 +406,11 @@ export class PlanetView {
   private renderPanel(info: PlanetInfo, moons: boolean, land: boolean): void {
     const actions = el('div', 'actions');
     if (land) {
-      const b = el('button', 'primary', 'Land here');
+      const fly = el('button', 'primary', 'Fly down');
+      fly.addEventListener('click', () => this.handlers.onFlyDown());
+      const b = el('button', '', 'Land here');
       b.addEventListener('click', () => this.handlers.onLand());
-      actions.append(b);
+      actions.append(fly, b);
     }
     const back = el('button', 'back phone-only', 'Back to system');
     back.addEventListener('click', () => this.handlers.onBack());

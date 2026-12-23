@@ -208,6 +208,11 @@ export class Plants {
     return changed;
   }
 
+  set visible(on: boolean) {
+    this.grass.visible = on;
+    for (const l of this.layers) for (const m of l.meshes) m.visible = on;
+  }
+
   /** Fewer plants and less grass for slow machines; `k` 0..1. */
   thin(k: number): void {
     if (k === this.growth) return;

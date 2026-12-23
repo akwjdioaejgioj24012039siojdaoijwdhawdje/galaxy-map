@@ -6,13 +6,16 @@ const AIR = /* glsl */ `
 uniform vec3 uSun;       // toward the star
 uniform vec3 uSunColor;
 uniform float uSunSize;  // angular radius, rad
-uniform float uDensity;
+uniform float uDensity; // of the air around you; thinner the higher you fly
+uniform float uVeil;    // of the air at the ground
 uniform vec3 uZenith, uHorizon, uSunset;
 uniform float uClouds;
 uniform vec3 uCloudColor;
 uniform float uFlash; // lightning, 0..1
 float sq(float x) { return x * x; }
 float dayLight() { return smoothstep(-0.2, 0.12, uSun.y); }
+// from high up the sky overhead is black, but a bright band of air still lies along the horizon
+float airIn(vec3 dir) { return mix(uDensity, uVeil, exp(-max(dir.y, 0.0) * 13.0)); }
 // light scattered by the air in this direction
 vec3 airColor(vec3 dir) {
   float up = max(dir.y, 0.0);
@@ -25,7 +28,7 @@ vec3 airColor(vec3 dir) {
   c = mix(c, uSunset * (0.35 + 0.65 * smoothstep(-0.25, 0.05, uSun.y)), low * pow(side, 2.5) * exp(-up * 4.5) * 0.85 * (1.0 - step(0.99, uClouds) * 0.6));
   float veil = 1.0 - 0.75 * step(0.99, uClouds);
   c += uSunColor * (0.32 * pow(max(mu, 0.0), 90.0) + 0.14 * pow(max(mu, 0.0), 7.0)) * veil * smoothstep(-0.25, 0.1, uSun.y);
-  return c * uDensity + vec3(0.5, 0.56, 0.72) * uFlash * (0.35 + 0.65 * up);
+  return c * airIn(dir) + vec3(0.5, 0.56, 0.72) * uFlash * (0.35 + 0.65 * up);
 }
 vec3 shoulder(vec3 c) { // keep bright things from clipping to flat white
   vec3 over = max(c - 0.75, 0.0);
@@ -85,7 +88,7 @@ void main() {
   vec3 d = normalize(vDir);
   float day = dayLight();
   vec3 col = airColor(d);
-  float cover = uDensity * day * 0.92;
+  float cover = airIn(d) * day * 0.92;
   float ang = acos(clamp(dot(d, uSun), -1.0, 1.0));
   float size = max(uSunSize, 0.0011);
   float thick = step(0.99, uClouds);
@@ -162,16 +165,16 @@ vec3 light(vec3 n, float shade) {
   float high = smoothstep(-0.012, 0.035, uSun.y);
   float direct = max(dot(n, uSun), 0.0) * shade * high * (1.0 - 0.88 * thick);
   vec3 warm = mix(vec3(1.0), vec3(1.0, 0.68, 0.42), uDensity * exp(-max(uSun.y, 0.0) * 8.0) * (1.0 - thick));
-  vec3 amb = mix(uHorizon, uZenith, 0.35 * up) * uDensity * day * (0.3 + 0.42 * up + 0.35 * thick);
+  vec3 amb = mix(uHorizon, uZenith, 0.35 * up) * uVeil * day * (0.3 + 0.42 * up + 0.35 * thick);
   // light thrown back by the ground around you, and enough starlight to find your way
   vec3 bounce = uSunColor * 0.045 * high * (1.0 - 0.5 * n.y);
   return uSunColor * warm * direct * 1.5 + amb + bounce + uGlow * (0.15 + max(dot(n, uGlowDir), 0.0)) + vec3(0.03, 0.034, 0.044) + vec3(0.4, 0.45, 0.6) * uFlash * up;
 }
 vec3 haze(vec3 c, vec3 p, float dist) {
-  if (uDensity <= 0.0) return c;
+  if (uVeil <= 0.0) return c;
   vec3 d = (p - uEye) / max(dist, 1e-3);
   float a = 1.0 - exp(-pow(dist * uFog, 1.15));
-  return mix(c, airColor(normalize(vec3(d.x, max(d.y, 0.0) + 0.01, d.z))), a * min(1.0, uDensity * 1.3) * mix(0.25, 1.0, dayLight()));
+  return mix(c, airColor(normalize(vec3(d.x, max(d.y, 0.0) + 0.01, d.z))), a * min(1.0, uVeil * 1.3) * mix(0.25, 1.0, dayLight()));
 }
 `;
 
@@ -586,6 +589,107 @@ void main() {
   vec3 c = uTint * (0.06 + 0.9 * dayLight()) + vec3(0.5, 0.55, 0.7) * uFlash;
   c = mix(c, vec3(1.0, 0.42, 0.08), ember);
   gl_FragColor = vec4(c, a);
+  #include <logdepthbuf_fragment>
+}
+`;
+
+export const SHIP_V = /* glsl */ `
+${HEAD_V}
+attribute vec4 aColor;
+varying vec3 vP;
+varying vec3 vN;
+varying vec3 vO;
+varying vec4 vColor;
+void main() {
+  vec4 w = modelMatrix * vec4(position, 1.0);
+  vP = w.xyz;
+  vO = position;
+  vN = normalize(mat3(modelMatrix) * normal);
+  vColor = aColor;
+  gl_Position = projectionMatrix * viewMatrix * vec4(bent(w.xyz), 1.0);
+  #include <logdepthbuf_vertex>
+}
+`;
+export const SHIP_F = /* glsl */ `
+${HEAD_F}
+${SHADOW_F}
+${LIT}
+uniform float uThrust, uHeat, uTime;
+varying vec3 vP;
+varying vec3 vN;
+varying vec3 vO;
+varying vec4 vColor;
+void main() {
+  vec3 v = normalize(uEye - vP);
+  vec3 n = normalize(vN);
+  float dist = length(vP - uEye);
+  float glass = step(1.5, vColor.a);
+  float lamp = step(0.5, vColor.a) * (1.0 - glass);
+  float dirt = texture(uNoise, vO * 0.23).r;
+  // seams between the panels
+  vec2 seam = abs(fract(vec2(vO.z * 0.62 + 0.25, vO.x * 0.48 + 0.5)) - 0.5);
+  vec2 thin = fwidth(vec2(vO.z * 0.62, vO.x * 0.48)) + 0.006;
+  float line = 1.0 - min(smoothstep(0.0, thin.x, 0.5 - seam.x), smoothstep(0.0, thin.y, 0.5 - seam.y));
+  vec3 col = vColor.rgb * (0.82 + 0.3 * dirt) * (1.0 - 0.45 * line * (1.0 - glass) * exp(-dist / 45.0));
+  float shade = sunlight(vP + n * 0.09, dist);
+  float f = pow(1.0 - max(dot(n, v), 0.0), 5.0);
+  vec3 r = reflect(-v, n);
+  vec3 sky = r.y > 0.0 ? airColor(normalize(r)) : uHorizon * uDensity * 0.25 * dayLight();
+  float shine = mix(0.05 + 0.4 * f, 0.12 + 0.8 * f, glass);
+  vec3 c = mix(col * light(n, shade), sky + 0.02, shine);
+  vec3 h = normalize(uSun + v);
+  c += uSunColor * pow(max(dot(n, h), 0.0), mix(60.0, 420.0, glass)) * mix(0.35, 2.0, glass) * shade * smoothstep(-0.012, 0.035, uSun.y);
+  c = mix(c, vColor.rgb * mix(1.0, 0.35 + uThrust, step(vColor.r + 0.01, vColor.b)), lamp);
+  // the air glows around it on the way down
+  float front = max(dot(n, normalize(vec3(n.x, 0.0, n.z) + 1e-4)), 0.0);
+  c += vec3(1.0, 0.42, 0.12) * uHeat * (0.12 + 1.6 * sq(1.0 - max(dot(n, v), 0.0))) * (1.0 - smoothstep(-5.0, 3.0, vO.z)) * (0.75 + 0.5 * texture(uNoise, vec3(vO.xy * 0.4, vO.z * 0.2 + uTime * 2.5)).r) * (0.6 + 0.4 * front);
+  gl_FragColor = vec4(shoulder(haze(c, vP, dist)), 1.0);
+  #include <logdepthbuf_fragment>
+}
+`;
+
+export const PLUME_V = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_vertex>
+varying float vAlong, vEdge;
+void main() {
+  vAlong = position.z;
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  vEdge = abs(dot(normalize(normalMatrix * normal), normalize(mv.xyz)));
+  gl_Position = projectionMatrix * mv;
+  #include <logdepthbuf_vertex>
+}
+`;
+export const PLUME_F = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_fragment>
+uniform float uThrust, uTime;
+varying float vAlong, vEdge;
+void main() {
+  float beat = 0.88 + 0.12 * sin(uTime * 61.0 + vAlong * 9.0);
+  float rings = 0.8 + 0.35 * sin(vAlong * 34.0 - uTime * 5.0) * (1.0 - vAlong);
+  float a = (1.0 - vAlong) * (1.0 - vAlong) * (0.35 + 0.65 * vEdge * vEdge) * beat * rings * smoothstep(0.0, 0.25, uThrust);
+  gl_FragColor = vec4(mix(vec3(0.25, 0.5, 1.0), vec3(0.85, 0.95, 1.0), (1.0 - vAlong) * vEdge) * a, a);
+  #include <logdepthbuf_fragment>
+}
+`;
+
+/** The clouds from above, or as you go through them. */
+export const DECK_F = /* glsl */ `
+${HEAD_F}
+uniform float uTime, uCover, uShow;
+varying vec3 vP;
+void main() {
+  float dist = length(vP - uEye);
+  vec2 q = vP.xz / 5200.0 + uTime * vec2(0.0006, 0.0002);
+  float n = 0.6 * texture(uNoise, vec3(q, 0.2)).r + 0.28 * texture(uNoise, vec3(q * 3.1, 0.55)).b + 0.16 * texture(uNoise, vec3(q * 9.7, 0.8)).r;
+  float a = smoothstep(0.7 - 0.45 * uCover, 0.95 - 0.35 * uCover, n);
+  a = mix(a, 1.0, step(0.99, uCover));
+  float relief = 0.6 * (texture(uNoise, vec3(q + uSun.xz * 0.006, 0.2)).r - texture(uNoise, vec3(q, 0.2)).r) + 0.25 * (texture(uNoise, vec3(q * 3.1 + uSun.xz * 0.012, 0.55)).b - texture(uNoise, vec3(q * 3.1, 0.55)).b);
+  vec3 c = uCloudColor * dayLight() * clamp(0.86 - relief * 1.6, 0.35, 1.1);
+  float far = 1.0 - exp(-dist / 90000.0);
+  c = mix(c, uHorizon * dayLight(), far * 0.6);
+  gl_FragColor = vec4(shoulder(c), a * uShow * 0.94 * smoothstep(40.0, 500.0, dist) * (1.0 - smoothstep(60000.0, 190000.0, dist)));
   #include <logdepthbuf_fragment>
 }
 `;

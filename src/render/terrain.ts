@@ -13,6 +13,7 @@ export class HeightField {
   private readonly dirX = new Float32Array(256);
   private readonly dirZ = new Float32Array(256);
   private readonly dune: [number, number];
+  private readonly home: number;
 
   constructor(
     readonly t: Terrain,
@@ -32,6 +33,7 @@ export class HeightField {
     this.perm.copyWithin(256, 0, 256);
     const a = r() * Math.PI * 2;
     this.dune = [Math.cos(a), Math.sin(a)];
+    this.home = this.fbm(1.7, -2.9, 3);
   }
 
   /** Gradient noise, about -0.7..0.7. */
@@ -125,6 +127,8 @@ export class HeightField {
   height(x: number, z: number): number {
     const t = this.t;
     let h = t.hills * this.fbm(x / 850 + 3.1, z / 850 - 7.7, 5);
+    // large lands and seas, for looking down on; nothing changes near the landing place
+    if (t.sea !== null) h += t.hills * 2.2 * (this.fbm(x / 26000 + 1.7, z / 26000 - 2.9, 3) - this.home);
     if (t.mountains > 0) {
       const mask = sstep(-0.02, 0.32, this.fbm(x / 7000 - 11.3, z / 7000 + 4.9, 2));
       if (mask > 0) h += t.mountains * mask * this.ridges(x / 2900 + 1.3, z / 2900 + 8.1, 6);
@@ -187,7 +191,7 @@ export class HeightField {
 
 const N = 32; // squares along the side of a tile
 export const LEAF = 40; // m
-export const LEVELS = 10; // the coarsest tile is 20 km wide
+export const LEVELS = 13; // the coarsest tile is 160 km wide: the ship can see that far
 
 interface Tile {
   key: string;
@@ -282,11 +286,11 @@ export class TileField {
     return tile;
   }
 
-  private visit(level: number, ix: number, iz: number, x: number, z: number, out: Tile[]): void {
+  private visit(level: number, ix: number, iz: number, x: number, z: number, up: number, out: Tile[]): void {
     const tile = this.tiles.get(`${level},${ix},${iz}`)!;
     tile.used = this.clock;
     const size = LEAF * 2 ** level;
-    const d = Math.hypot(x - (ix + 0.5) * size, z - (iz + 0.5) * size);
+    const d = Math.hypot(x - (ix + 0.5) * size, z - (iz + 0.5) * size, up);
     if (level > 0 && d < size * 1.45) {
       let ready = true;
       for (let k = 0; k < 4; k++) {
@@ -299,15 +303,15 @@ export class TileField {
         }
       }
       if (ready) {
-        for (let k = 0; k < 4; k++) this.visit(level - 1, ix * 2 + (k & 1), iz * 2 + (k >> 1), x, z, out);
+        for (let k = 0; k < 4; k++) this.visit(level - 1, ix * 2 + (k & 1), iz * 2 + (k >> 1), x, z, up, out);
         return;
       }
     }
     out.push(tile);
   }
 
-  /** Bring the tiles up to date for someone at x, z; spends at most about `ms` making new ones. True when nothing is missing. */
-  update(x: number, z: number, ms: number): boolean {
+  /** Bring the tiles up to date for someone at x, z, `up` metres above the ground; spends at most about `ms` making new ones. True when nothing is missing. */
+  update(x: number, z: number, ms: number, up = 0): boolean {
     this.clock++;
     const until = performance.now() + ms;
     const top = LEVELS - 1;
@@ -318,7 +322,7 @@ export class TileField {
     for (let i = -1; i <= 1; i++)
       for (let j = -1; j <= 1; j++) {
         if (!this.tiles.has(`${top},${cx + i},${cz + j}`)) this.build(top, cx + i, cz + j);
-        this.visit(top, cx + i, cz + j, x, z, out);
+        this.visit(top, cx + i, cz + j, x, z, up, out);
       }
     const key = out.map((t) => t.key).join(';');
     if (key !== this.shown) {

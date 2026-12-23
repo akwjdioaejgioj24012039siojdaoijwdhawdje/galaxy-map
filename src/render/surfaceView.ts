@@ -5,6 +5,7 @@ import {
   Color,
   CustomBlending,
   DepthTexture,
+  DoubleSide,
   Euler,
   Group,
   IcosahedronGeometry,
@@ -39,12 +40,14 @@ import { mulberry32 } from '../gen/rng';
 import type { InfoRow } from '../ui/infoPanel';
 import { el, factNodes } from '../ui/plain';
 import { nameEl } from '../ui/names';
+import { Flight, STANCE, type FlightState } from './flight';
 import { HeightMap } from './heightMap';
 import { noiseVolumeSmooth } from './noiseTexture';
 import { planetLook, PlanetObject } from './planetMaterial';
 import { Plants } from './plants';
+import { ShipModel } from './ship';
 import { solarMap } from './solarMaps';
-import { AIR_F, DEPTH_F, DEPTH_V, GROUND_F, GROUND_V, LIQUID_F, LIQUID_V, ROCKS_F, ROCKS_V, SKY_V, STARS_F } from './surfaceShaders';
+import { AIR_F, DECK_F, DEPTH_F, DEPTH_V, GROUND_F, GROUND_V, LIQUID_F, LIQUID_V, ROCKS_F, ROCKS_V, SKY_V, STARS_F } from './surfaceShaders';
 import type { SysPlanet, SystemModel } from './systemView';
 import { HeightField, TileField } from './terrain';
 import { Weather } from './weather';
@@ -75,7 +78,14 @@ export interface Landing {
   au: number | null;
   /** the real stars around this place */
   stars: CubeTexture | Texture;
+  /** come in from space at the controls of the ship, instead of standing there */
+  byShip?: boolean;
 }
+
+const smooth = (a: number, b: number, x: number): number => {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
 
 /** Size, gravity and the like of the body being visited. */
 export function bodyFacts(p: SysPlanet, moon?: Moon): { name: string; radiusKm: number; gravity: number; guess: boolean } {
@@ -129,7 +139,7 @@ interface Rock {
 
 /** Standing on a planet, moon or asteroid. The ground is invented to fit what is known; the sky is worked out. */
 export class SurfaceView {
-  readonly camera = new PerspectiveCamera(FOV, 1, 0.08, 120000);
+  readonly camera = new PerspectiveCamera(FOV, 1, 0.08, 600000);
   private readonly skyCamera = new PerspectiveCamera(FOV, 1, 0.1, 2000);
   private readonly sunCamera = new OrthographicCamera(-SHADOW_HALF, SHADOW_HALF, SHADOW_HALF, -SHADOW_HALF, 1, 700);
   private readonly scene = new Scene();
@@ -161,6 +171,26 @@ export class SurfaceView {
   onStep: (() => void) | null = null;
   readonly panel: HTMLElement;
   private readonly stick: HTMLElement;
+
+  // the ship
+  private flight: Flight | null = null;
+  private ship: ShipModel | null = null;
+  private aboard = false;
+  private gear = 1;
+  private throttle = 0;
+  private air: Air | null = null;
+  private deck: { mesh: Mesh; height: number; cover: IUniform<number>; show: IUniform<number> } | null = null;
+  /** camera on its way from one place to another: 1 just left .. 0 there */
+  private glide = 0;
+  private readonly fromEye = new Vector3();
+  private readonly fromTurn = new Quaternion();
+  private readonly turn = new Quaternion();
+  private leaving = false;
+  private lead: HTMLElement | null = null;
+  private shipButton: HTMLButtonElement | null = null;
+  private shipLine: HTMLElement | null = null;
+  private where: Text | null = null;
+  private saidUntil = 0;
 
   // the walker
   private readonly pos = new Vector3();
@@ -195,6 +225,7 @@ export class SurfaceView {
       uSunColor: { value: new Color() },
       uSunSize: { value: SUN_FROM_EARTH },
       uDensity: { value: 0 },
+      uVeil: { value: 0 },
       uZenith: { value: new Color() },
       uHorizon: { value: new Color() },
       uSunset: { value: new Color() },
@@ -293,12 +324,12 @@ export class SurfaceView {
     this.calmWave = u.uLava.value ? 0 : p.cls === 'ocean' ? 0.75 : 0.32;
     if (t.sea !== null) {
       // rings that widen with distance
-      const g = new RingGeometry(0.5, 1, 160, 170).rotateX(-Math.PI / 2);
+      const g = new RingGeometry(0.5, 1, 160, 200).rotateX(-Math.PI / 2);
       const at = g.getAttribute('position') as BufferAttribute;
       for (let i = 0; i < at.count; i++) {
         const [x, z] = [at.getX(i), at.getZ(i)];
         const r = Math.hypot(x, z);
-        const k = (((r - 0.5) * 2) ** 5 * 45000 + (r - 0.5) * 160) / r;
+        const k = (((r - 0.5) * 2) ** 6 * 300000 + (r - 0.5) * 160) / r;
         at.setXYZ(i, x * k, 0, z * k);
       }
       this.liquid = new Mesh(g, mat(LIQUID_V, LIQUID_F));
@@ -306,6 +337,27 @@ export class SurfaceView {
       this.liquid.position.y = t.sea;
       this.scene.add(this.liquid);
     }
+
+    if (air.density > 0.15 && (air.clouds > 0 || climate)) {
+      const g = new RingGeometry(0.5, 1, 64, 40).rotateX(-Math.PI / 2);
+      const at = g.getAttribute('position') as BufferAttribute;
+      for (let i = 0; i < at.count; i++) {
+        const [x, z] = [at.getX(i), at.getZ(i)];
+        const q = Math.hypot(x, z);
+        const k = (((q - 0.5) * 2) ** 3 * 280000) / q;
+        at.setXYZ(i, x * k, 0, z * k);
+      }
+      const [cover, show] = [{ value: 0 }, { value: 0 }];
+      const mesh = new Mesh(g, mat(GROUND_V, DECK_F, { side: DoubleSide, transparent: true, depthWrite: false, uniforms: { ...u, uCover: cover, uShow: show } }));
+      mesh.frustumCulled = false;
+      mesh.renderOrder = 4;
+      mesh.layers.set(1);
+      this.scene.add(mesh);
+      this.deck = { mesh, height: 0, cover, show };
+    }
+    this.air = air;
+    this.ship = new ShipModel(u, mat);
+    this.scene.add(this.ship.group);
 
     // sky: stars, then moons and planets, then the air over them
     const dome = new SphereGeometry(900, 48, 32);
@@ -336,10 +388,24 @@ export class SurfaceView {
     this.pitch = 0.02;
     this.fov = this.fovGoal = FOV;
     this.drop = 1;
+    const sea = t.sea;
+    const field = this.field;
+    const ceiling = Math.min(16000, Math.max(900, facts.radiusKm * 150));
+    this.flight = new Flight(sea === null ? (a, b) => field.height(a, b) : (a, b) => Math.max(sea, field.height(a, b)), ceiling);
+    if (this.deck) this.deck.height = (sea ?? 0) + Math.min(3000, ceiling * 0.2);
+    this.aboard = !!l.byShip;
+    this.leaving = false;
+    this.glide = 0;
+    if (l.byShip) {
+      this.flight.arrive(x, z, this.yaw);
+      this.drop = 0;
+      this.gear = 0;
+      this.pos.set(this.flight.x, field.height(this.flight.x, this.flight.z), this.flight.z);
+    } else this.parkNear(-0.5);
     // enough ground to stand on before anything is shown
-    while (!this.tiles.update(x, z, 1000)) {/* builds a level at a time */}
-    this.heights.update(x, z);
-    this.plants?.update(x, z);
+    while (!this.tiles.update(this.pos.x, this.pos.z, 1000, this.aboard ? this.flight.height : 0)) {/* builds a level at a time */}
+    this.heights.update(this.pos.x, this.pos.z);
+    this.plants?.update(this.pos.x, this.pos.z);
     this.scatter(true);
     this.renderPanel(l, facts, air, solarName, au);
     this.shadowKey = '';
@@ -398,7 +464,11 @@ export class SurfaceView {
     this.heights?.dispose();
     this.plants?.dispose();
     this.weather?.dispose();
-    this.heights = this.plants = this.weather = null;
+    this.ship?.dispose();
+    this.deck?.mesh.geometry.dispose();
+    this.heights = this.plants = this.weather = this.ship = this.deck = this.flight = this.air = null;
+    this.aboard = false;
+    this.lead = this.shipButton = this.shipLine = null;
     for (const b of this.bodies) b.object.dispose();
     this.bodies = [];
     for (const m of this.materials) m.dispose();
@@ -413,30 +483,60 @@ export class SurfaceView {
   frame(dt: number, time: number, w: number, h: number): void {
     if (!this.tiles || !this.field || !this.landing) return;
     dt = Math.min(dt, 0.1);
-    this.walk(dt);
     const u = this.u;
     u.uTime.value = time;
     const eye = u.uEye.value as Vector3;
-    const bob = this.onGround ? Math.sin(this.stride * 2) * 0.035 : 0;
-    const fall = this.drop > 0 ? 55 * this.drop ** 3 : 0;
-    eye.set(this.pos.x, this.pos.y + EYE + bob + fall, this.pos.z);
-    this.fov += (this.fovGoal - this.fov) * (1 - Math.exp(-dt * 10));
-    const rot = new Euler(this.pitch - (this.drop > 0 ? 0.35 * this.drop ** 2 : 0), this.yaw, 0, 'YXZ');
+    const flight = this.flight!;
+    let zoom = 1;
+    if (this.aboard) zoom = this.fly(dt);
+    if (this.aboard) {
+      this.turn.setFromEuler(new Euler(flight.lookPitch, flight.lookYaw, flight.roll * 0.22, 'YXZ'));
+      const back = 13 + 5 * Math.min(1, flight.speed / 500);
+      eye.set(0, 0, back).applyQuaternion(this.turn).add(new Vector3(flight.x, flight.y + 2.4, flight.z));
+      eye.y = Math.max(eye.y, this.floor(eye.x, eye.z) + 1.2);
+    } else {
+      this.walk(dt);
+      const bob = this.onGround ? Math.sin(this.stride * 2) * 0.035 : 0;
+      const fall = this.drop > 0 ? 55 * this.drop ** 3 : 0;
+      eye.set(this.pos.x, this.pos.y + EYE + bob + fall, this.pos.z);
+      this.turn.setFromEuler(new Euler(this.pitch - (this.drop > 0 ? 0.35 * this.drop ** 2 : 0), this.yaw, 0, 'YXZ'));
+    }
+    if (this.glide > 0) {
+      this.glide = Math.max(0, this.glide - dt / 1.1);
+      const k = smooth(0, 1, 1 - this.glide);
+      eye.lerpVectors(this.fromEye, eye, k);
+      this.turn.slerpQuaternions(this.fromTurn, this.turn, k);
+    }
+    this.fov += (this.fovGoal * zoom - this.fov) * (1 - Math.exp(-dt * (this.aboard ? 3 : 10)));
     for (const c of [this.camera, this.skyCamera]) {
       c.fov = w < h ? Math.min(100, this.fov * 1.25) : this.fov;
       c.aspect = w / Math.max(1, h);
-      c.quaternion.setFromEuler(rot);
+      c.quaternion.copy(this.turn);
       c.updateProjectionMatrix();
     }
     this.camera.position.copy(eye);
+    const up = Math.max(0, eye.y - this.floor(eye.x, eye.z));
     this.liquid?.position.set(eye.x, this.terrain!.sea!, eye.z);
-    this.tiles.update(this.pos.x, this.pos.z, 3);
-    this.scatter(false);
-    this.heights!.update(this.pos.x, this.pos.z);
-    if (this.plants?.update(this.pos.x, this.pos.z)) this.shadowKey = '';
-    if (this.weather) this.weather.update(dt);
-    else u.uSway.value += dt;
+    this.tiles.update(this.pos.x, this.pos.z, this.aboard ? 5 : 3, up);
+    // what is small is left out from high up
+    const low = up < 350;
+    for (const m of this.rocks) m.visible = low;
+    if (this.plants) this.plants.visible = low;
+    if (low) {
+      this.scatter(false);
+      this.heights!.update(this.pos.x, this.pos.z);
+      if (this.plants?.update(this.pos.x, this.pos.z)) this.shadowKey = '';
+    }
+    if (this.aboard && up < 150) this.shadowKey = '';
+    this.breathe(dt, eye.y);
     u.uWave.value = this.calmWave * (1 + 1.1 * (this.weather?.strength ?? 0));
+    const s = this.ship!;
+    s.group.position.set(flight.x, flight.y, flight.z);
+    s.group.rotation.set(flight.pitch, flight.yaw, flight.roll);
+    this.gear += ((flight.state === 'flying' && flight.height > 14 ? 0 : 1) - this.gear) * (1 - Math.exp(-dt * 3));
+    const H = flight.ceiling;
+    const rush = this.aboard ? smooth(0.25, 0.7, flight.speed / (H / 18)) : 0;
+    s.update(this.throttle, rush * this.air!.density * smooth(0.16 * H, 0.4 * H, flight.y) * (1 - smooth(0.7 * H, 0.95 * H, flight.y)), this.gear);
     for (const b of this.bodies) b.object.update(dt, time, 0);
     const r = this.renderer;
     this.castShadows();
@@ -496,8 +596,171 @@ export class SurfaceView {
     this.plants?.thin(k);
   }
 
+  /** Air and clouds around someone `y` metres up: it thins out, and the weather stays below. */
+  private breathe(dt: number, y: number): void {
+    const { u, air, deck, weather } = this;
+    const H = this.flight!.ceiling;
+    const above = deck ? smooth(deck.height - 60, deck.height + 260, y) : smooth(0.1 * H, 0.25 * H, y);
+    if (weather) weather.update(dt, above);
+    else {
+      u.uSway.value += dt;
+      u.uDensity.value = air!.density;
+      u.uClouds.value = air!.clouds;
+      u.uFog.value = 1 / (air!.view * 1000 * 0.45);
+    }
+    if (deck) {
+      const wet = weather && weather.climate.kind !== 'dust' ? weather.strength : 0;
+      const cover = air!.clouds + (0.97 - Math.min(0.97, air!.clouds)) * wet;
+      deck.mesh.position.set(this.camera.position.x, deck.height, this.camera.position.z);
+      deck.cover.value = cover;
+      deck.show.value = smooth(deck.height - 260, deck.height + 60, y);
+      deck.mesh.visible = deck.show.value > 0 && cover > 0.05;
+      u.uClouds.value *= 1 - above;
+      // white all round while passing through
+      const inside = Math.exp(-(((y - deck.height) / 150) ** 2)) * Math.min(1, cover * 1.4) ** 1.5;
+      u.uFog.value = Math.max(u.uFog.value * Math.exp(-Math.max(0, y) / (0.9 * H)), inside / 80);
+    } else u.uFog.value *= Math.exp(-Math.max(0, y) / (0.9 * H));
+    u.uVeil.value = u.uDensity.value;
+    u.uDensity.value *= 1 - 0.97 * smooth(0.22 * H, 0.95 * H, y);
+  }
+
+  // --- the ship ----------------------------------------------------------------------------------
+
+  /** Height of land or water. */
+  private floor(x: number, z: number): number {
+    const h = this.field!.height(x, z);
+    return this.terrain!.sea === null ? h : Math.max(h, this.terrain!.sea);
+  }
+
+  private isWater(x: number, z: number): boolean {
+    return this.terrain!.sea !== null && this.field!.height(x, z) < this.terrain!.sea + 0.6;
+  }
+
+  /** Put the ship on the flattest place near you, `side` radians off to where you look. */
+  private parkNear(side: number): void {
+    let best = [this.pos.x, this.pos.z];
+    let score = Infinity;
+    for (let i = 0; i < 40; i++) {
+      const a = this.yaw + side + (i % 2 ? 1 : -1) * i * 0.05;
+      const d = 15 + (i % 5) * 3;
+      const [x, z] = [this.pos.x - Math.sin(a) * d, this.pos.z - Math.cos(a) * d];
+      const s = this.field!.slope(x, z, 3) + i * 0.004 + (this.isWater(x, z) ? 9 : 0);
+      if (s < score) [best, score] = [[x, z], s];
+    }
+    this.flight!.park(best[0], best[1], this.yaw + 0.9);
+    this.gear = 1;
+  }
+
+  /** One step of flying; gives how much wider the view should be. */
+  private fly(dt: number): number {
+    const k = this.keys;
+    const f = this.flight!;
+    const on = (...c: string[]): number => (c.some((x) => k.has(x)) ? 1 : 0);
+    const boost = !!on('ShiftLeft', 'ShiftRight');
+    const go = on('KeyW') - on('KeyS') - this.push.y;
+    const down = f.step(dt, { throttle: go, turn: on('KeyD', 'ArrowRight') - on('KeyA', 'ArrowLeft') + this.push.x, nose: on('ArrowUp') - on('ArrowDown'), lift: !!on('Space'), boost });
+    const share = Math.min(1, f.speed / f.topSpeed());
+    const push = f.state === 'landing' ? 0.25 : Math.min(1, 0.12 + 0.45 * share + 0.25 * Math.max(0, go) + (boost ? 0.3 : 0) + 0.2 * on('Space'));
+    this.throttle += (push - this.throttle) * (1 - Math.exp(-dt * 4));
+    this.pos.set(f.x, this.floor(f.x, f.z), f.z);
+    if (down) this.climbOut();
+    else if (f.height > f.ceiling && !this.leaving) {
+      this.leaving = true;
+      queueMicrotask(this.onBack); // leaving clears everything this frame still needs
+    }
+    if (this.aboard) this.tellFlight();
+    return 1 + 0.2 * Math.min(1, f.speed / 600) + (boost ? 0.08 : 0);
+  }
+
+  private startGlide(): void {
+    this.glide = 1;
+    this.fromEye.copy(this.camera.position);
+    this.fromTurn.copy(this.camera.quaternion);
+  }
+
+  private climbOut(): void {
+    const f = this.flight!;
+    this.startGlide();
+    this.aboard = false;
+    this.throttle = 0;
+    // out on the left, looking past the nose
+    const [s, c] = [Math.sin(f.yaw), Math.cos(f.yaw)];
+    const [x, z] = [f.x - c * 8.5 + s * 4, f.z + s * 8.5 + c * 4];
+    this.pos.set(x, this.floor(x, z), z);
+    this.vel.set(0, 0, 0);
+    this.onGround = true;
+    this.yaw = f.yaw - 0.35;
+    this.pitch = 0;
+    this.showControls();
+  }
+
+  /** The button and the F key: get in, or land. */
+  useShip(): void {
+    const f = this.flight;
+    if (!f || this.leaving || this.glide > 0.3) return;
+    if (!this.aboard) {
+      // it comes to you if you walked away from it
+      if (Math.hypot(this.pos.x - f.x, this.pos.z - f.z) > 25) this.parkNear(0);
+      this.startGlide();
+      this.aboard = true;
+      this.drop = 0;
+      this.fovGoal = FOV;
+      f.takeOff();
+    } else if (f.state === 'flying') {
+      const said = f.land((x, z) => this.field!.slope(x, z, 3), (x, z) => this.isWater(x, z));
+      if (said !== 'ok') this.say(said === 'high' ? 'Too high to land. Go lower first.' : 'No flat, dry ground here. Fly on a little.');
+    }
+    this.showControls();
+  }
+
+  private say(text: string): void {
+    if (!this.shipLine) return;
+    this.shipLine.textContent = text;
+    this.saidUntil = performance.now() + 4000;
+  }
+
+  private tellFlight(): void {
+    const f = this.flight!;
+    if (!this.shipLine || performance.now() < this.saidUntil) return;
+    const h = Math.max(0, f.height);
+    const text = f.state === 'landing' ? 'Landing…' : `${h < 1000 ? `${Math.round(h / 10) * 10} m` : `${(h / 1000).toFixed(1)} km`} up, ${Math.round((f.speed * 3.6) / 10) * 10} km/h`;
+    if (this.shipLine.textContent !== text) this.shipLine.textContent = text;
+  }
+
+  /** Say what the keys do now. */
+  private showControls(): void {
+    const touch = matchMedia('(pointer: coarse)').matches;
+    const state: FlightState = this.aboard ? this.flight!.state : 'parked';
+    if (this.lead)
+      this.lead.textContent = this.aboard
+        ? touch
+          ? 'Drag to steer. Push the round stick up to go faster, down to slow down.'
+          : 'Drag to steer. W faster, S slower, A and D to turn, Space to rise, Shift to boost. Fly up out of the sky to get back to space.'
+        : touch
+          ? 'Drag to look and pinch to zoom. Push the round stick to walk.'
+          : 'Drag to look and scroll to zoom. WASD to walk, Shift to run, Space to jump.';
+    if (this.where) this.where.data = this.aboard ? 'Over ' : 'On ';
+    if (this.shipButton) {
+      this.shipButton.textContent = state === 'parked' ? 'Fly the ship' : 'Land';
+      this.shipButton.title = 'F';
+      this.shipButton.disabled = state === 'landing';
+    }
+    if (this.shipLine && !this.aboard) this.shipLine.textContent = '';
+  }
+
+  /** Walking about, not flying. */
+  get onFoot(): boolean {
+    return !this.aboard;
+  }
+
+  /** 0..1: how hard the engines work. */
+  get drive(): number {
+    return this.throttle;
+  }
+
   /** 0..1: how much air there is to blow about here. */
   get wind(): number {
+    if (this.aboard) return Math.min(1, (this.u.uDensity.value as number) * (0.3 + this.flight!.speed / 260));
     return this.weather?.wind ?? (this.landing ? Math.min(1, this.u.uDensity.value as number) : 0);
   }
 
@@ -508,7 +771,7 @@ export class SurfaceView {
 
   private setAir(a: Air): void {
     const u = this.u;
-    u.uDensity.value = a.density;
+    u.uDensity.value = u.uVeil.value = a.density;
     (u.uZenith.value as Color).setRGB(...a.zenith);
     (u.uHorizon.value as Color).setRGB(...a.horizon);
     (u.uSunset.value as Color).setRGB(...a.sunset);
@@ -723,7 +986,8 @@ export class SurfaceView {
       this.pos.x += this.vel.x * dt;
       this.pos.z += this.vel.z * dt;
     }
-    for (const r of this.plants ? [...this.near, ...this.plants.near] : this.near) {
+    const f2 = this.flight!;
+    for (const r of [...this.near, ...(this.plants?.near ?? []), { x: f2.x, y: f2.y - STANCE, z: f2.z, r: 2.6 }]) {
       const [dx, dz] = [this.pos.x - r.x, this.pos.z - r.z];
       const d = Math.hypot(dx, dz);
       const reach = r.r * 0.85 + 0.3;
@@ -756,6 +1020,7 @@ export class SurfaceView {
   private readonly onKey = (e: KeyboardEvent): void => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.target instanceof HTMLInputElement && e.target.type !== 'range') return;
+    if (e.code === 'KeyF' && !e.repeat) this.useShip();
     if (/^(Key[WASD]|Arrow|Space|Shift)/.test(e.code)) {
       if (e.code !== 'ShiftLeft' && e.code !== 'ShiftRight') e.preventDefault();
       this.keys.add(e.code);
@@ -794,8 +1059,14 @@ export class SurfaceView {
       this.zoom(before / Math.max(1, now));
     } else {
       const k = (((this.fov * Math.PI) / 180) / this.canvas.clientHeight) * 1.15;
-      this.yaw += (e.clientX - t.x) * k;
-      this.pitch = Math.min(1.5, Math.max(-1.5, this.pitch + (e.clientY - t.y) * k));
+      if (this.aboard) {
+        const f = this.flight!;
+        f.lookYaw += (e.clientX - t.x) * k;
+        f.lookPitch = Math.min(1.35, Math.max(-1.35, f.lookPitch + (e.clientY - t.y) * k));
+      } else {
+        this.yaw += (e.clientX - t.x) * k;
+        this.pitch = Math.min(1.5, Math.max(-1.5, this.pitch + (e.clientY - t.y) * k));
+      }
     }
     this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
   };
@@ -842,15 +1113,28 @@ export class SurfaceView {
     });
     time.append(el('span', '', 'Time of day'), slider);
     const sky = this.weather && this.weatherChoice(this.weather);
-    const title = el('h2', '', 'On ');
-    title.append(nameEl('span', '', name));
+    const title = el('h2');
+    this.where = document.createTextNode('');
+    title.append(this.where, nameEl('span', '', name));
     const back = el('button', 'back', 'Back to space');
     back.addEventListener('click', () => this.onBack());
     const real = solarName && solarMap(solarName);
+    this.lead = el('p', 'lead');
+    this.shipLine = el('p', 'flight');
+    this.shipButton = el('button', 'primary') as HTMLButtonElement;
+    this.shipButton.addEventListener('click', () => {
+      this.useShip();
+      this.shipButton?.blur();
+    });
+    const actions = el('div', 'actions');
+    actions.append(this.shipButton);
+    this.showControls();
     this.panel.replaceChildren(
       back,
       title,
-      el('p', 'lead', matchMedia('(pointer: coarse)').matches ? 'Drag to look and pinch to zoom. Push the round stick to walk.' : 'Drag to look and scroll to zoom. WASD to walk, Shift to run, Space to jump.'),
+      this.lead,
+      actions,
+      this.shipLine,
       ...factNodes(rows),
       time,
       ...(sky ? [sky] : []),

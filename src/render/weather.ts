@@ -74,12 +74,14 @@ export class Weather {
     scene.add(this.mesh);
   }
 
-  update(dt: number): void {
+  /** `above`: 0 on the ground .. 1 over the clouds, where the weather stays behind. */
+  update(dt: number, above = 0): void {
     this.age += dt;
     const goal = this.mode === 'calm' ? 0 : this.mode === 'storm' ? 1 : spell(this.age, this.seed);
     this.strength += (goal - this.strength) * ease(this.mode === 'changing' ? 1.5 : 0.55, dt);
     if (Math.abs(goal - this.strength) < 0.002) this.strength = goal;
-    const { u, base: b, climate: c, strength: s } = this;
+    const { u, base: b, climate: c } = this;
+    const s = this.strength * (1 - above);
     const dust = c.kind === 'dust' || c.kind === 'ash';
     // the sky goes first, then things start to fall
     const sky = Math.min(1, s * 1.35);

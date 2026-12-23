@@ -111,7 +111,7 @@ const sound: Sound = new Sound(document.getElementById('sound') as HTMLButtonEle
     local.surface.onLightning = (s) => sound.thunder(s);
   }
   return {
-    drive: view === 'galaxy' ? controls.drive : 0,
+    drive: view === 'galaxy' ? controls.drive : view === 'surface' ? local!.surface.drive : 0,
     warp: view === 'galaxy' ? controls.warp : 0,
     wind: view === 'surface' ? local!.surface.wind : 0,
     rain: view === 'surface' ? local!.surface.rain : 0,
