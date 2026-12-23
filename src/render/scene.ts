@@ -74,6 +74,7 @@ export class App {
     // near/far span 0.0001 pc .. 200 kpc comfortably; log depth keeps precision across the range
     this.camera = new PerspectiveCamera(60, 1, 1e-7, 1e7);
     this.controls = new Controls(this.camera, el.canvas);
+    this.controls.minSpeed = 6; // pc/s: nearby stars visibly slide past
     this.labels = new LabelLayer(el.labels);
     window.addEventListener('resize', this.resize);
     this.resize();

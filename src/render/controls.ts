@@ -29,6 +29,9 @@ export function flightAt(
 /** Time to turn toward a newly focused star. */
 const TURN_MS = 600;
 
+/** Free flight speeds up while a key is held: it doubles every second, up to this many times `minSpeed`. */
+const MAX_BOOST = 24;
+
 const isTextField = (t: EventTarget | null): boolean => {
   const tag = (t as HTMLElement | null)?.tagName;
   return (tag === 'INPUT' && (t as HTMLInputElement).type !== 'range') || tag === 'TEXTAREA' || (t as HTMLElement | null)?.isContentEditable === true;
@@ -57,6 +60,13 @@ export class Controls {
   private turn: { from: Quaternion; start: number } | null = null;
   /** false: input is ignored (another view has the canvas) */
   enabled = true;
+  /** Slowest free flight, in units per second. Without it, flight close to a focus is as slow as the focus is
+   *  near: only the focus moves on screen and the traveller seems to stand still. */
+  minSpeed = 0;
+  /** true after free flight: dragging looks around from where you are instead of circling the focus */
+  private flying = false;
+  /** seconds the movement keys have been held */
+  private held = 0;
   private readonly keys = new Set<string>();
   private flight: Flight | null = null;
   /** Pointers currently down (id -> last position): one drags the view, two pinch-zoom. */
@@ -85,6 +95,7 @@ export class Controls {
   setView(focus: Vector3, distance: number, dir: Vector3): void {
     this.cancelFlight();
     this.turn = null;
+    this.flying = false;
     this.focus.copy(focus);
     this.distance = clampDist(distance);
     const d = this.tmp.copy(dir).normalize().negate(); // camera offset from focus
@@ -96,6 +107,7 @@ export class Controls {
 
   flyTo(target: Vector3, distance: number, ms = 2500): Promise<void> {
     this.cancelFlight();
+    this.flying = false;
     return new Promise((resolve) => {
       this.flight = {
         from: this.focus.clone(),
@@ -121,6 +133,8 @@ export class Controls {
       }
     } else if (this.keys.size) {
       this.freeFly(dtSec);
+    } else {
+      this.held = 0;
     }
     this.apply();
   }
@@ -137,7 +151,6 @@ export class Controls {
   }
 
   private freeFly(dt: number): void {
-    const speed = this.distance * 1.5 * (this.keys.has('shift') ? 5 : 1) * Math.min(dt, 0.1);
     this.camera.getWorldDirection(this.fwd);
     this.right.crossVectors(this.fwd, this.camera.up).normalize();
     const move = this.tmp.set(0, 0, 0);
@@ -147,9 +160,27 @@ export class Controls {
     if (this.keys.has('a')) move.sub(this.right);
     if (this.keys.has('e')) move.add(this.camera.up);
     if (this.keys.has('q')) move.sub(this.camera.up);
+    if (move.lengthSq() === 0) {
+      this.held = 0; // only Shift, or opposite keys
+      return;
+    }
+    const step = Math.min(dt, 0.1);
+    const cruise = this.minSpeed * Math.min(MAX_BOOST, 2 ** this.held);
+    const speed = Math.max(this.distance * 1.5, cruise) * (this.keys.has('shift') ? 5 : 1);
+    this.held += step;
+    this.flying = true;
     // flying away from the selected star: later zooms must not pull the view back to it
     if (this.target?.equals(this.focus)) this.target = null;
-    if (move.lengthSq() > 0) this.focus.addScaledVector(move.normalize(), speed);
+    this.focus.addScaledVector(move.normalize(), speed * step);
+  }
+
+  /** Moves the focus so that the new view direction starts at the camera's current place. */
+  private pivotOnCamera(): void {
+    const cp = Math.cos(this.pitch);
+    this.focus
+      .set(cp * Math.sin(this.yaw), Math.sin(this.pitch), cp * Math.cos(this.yaw))
+      .multiplyScalar(-this.distance)
+      .add(this.camera.position);
   }
 
   private apply(): void {
@@ -176,6 +207,7 @@ export class Controls {
       if (d > 0) {
         this.turn = { from: this.camera.quaternion.clone(), start: performance.now() };
         this.focus.copy(t);
+        this.flying = false;
         this.distance = clampDist(d);
         this.pitch = Math.asin(Math.max(-1, Math.min(1, off.y / d)));
         this.yaw = Math.atan2(off.x, off.z);
@@ -214,6 +246,7 @@ export class Controls {
       this.yaw -= (e.clientX - p.x) * 0.005;
       this.pitch += (e.clientY - p.y) * 0.005;
       this.clampPitch();
+      if (this.flying) this.pivotOnCamera();
     }
     p.x = e.clientX;
     p.y = e.clientY;

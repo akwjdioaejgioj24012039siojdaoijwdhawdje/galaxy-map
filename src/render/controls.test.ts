@@ -65,6 +65,44 @@ describe('Controls input', () => {
     expect(controls.focus.length()).toBeGreaterThan(0);
   });
 
+  it('flies at a visible speed next to a star, and faster while the key is held', () => {
+    controls.minSpeed = 6;
+    controls.setView(new Vector3(), 0.0001, new Vector3(1, 0, 0));
+    win.dispatchEvent(ev('keydown', { key: 'w' }));
+    for (let i = 0; i < 20; i++) controls.update(0.05);
+    const first = controls.focus.x;
+    expect(first).toBeGreaterThan(5);
+    for (let i = 0; i < 20; i++) controls.update(0.05);
+    expect(controls.focus.x - first).toBeGreaterThan(first * 1.8);
+    win.dispatchEvent(ev('keyup', { key: 'w' }));
+    const stop = controls.focus.x;
+    controls.update(0.05);
+    expect(controls.focus.x).toBe(stop);
+  });
+
+  it('dragging after free flight looks around without moving the camera; before it, it circles the focus', () => {
+    const camera = new PerspectiveCamera();
+    controls.dispose();
+    controls = new Controls(camera, dom as unknown as HTMLElement);
+    controls.setView(new Vector3(), 100, new Vector3(1, 0, 0));
+    const drag = (): number => {
+      const was = camera.position.clone();
+      dom.dispatchEvent(ptr('pointerdown', 1, 100, 100, 'mouse'));
+      win.dispatchEvent(ptr('pointermove', 1, 300, 140, 'mouse'));
+      win.dispatchEvent(ptr('pointerup', 1, 300, 140, 'mouse'));
+      controls.update(0.016);
+      return camera.position.distanceTo(was);
+    };
+    expect(drag()).toBeGreaterThan(50);
+    win.dispatchEvent(ev('keydown', { key: 'd' }));
+    controls.update(0.05);
+    win.dispatchEvent(ev('keyup', { key: 'd' }));
+    controls.update(0.05);
+    const look = camera.getWorldDirection(new Vector3());
+    expect(drag()).toBeLessThan(1e-6);
+    expect(camera.getWorldDirection(new Vector3()).dot(look)).toBeLessThan(0.9);
+  });
+
   it('stops dragging on pointercancel', () => {
     dom.dispatchEvent(ptr('pointerdown', 1, 100, 100, 'mouse'));
     win.dispatchEvent(ptr('pointercancel', 1, 100, 100, 'mouse'));
