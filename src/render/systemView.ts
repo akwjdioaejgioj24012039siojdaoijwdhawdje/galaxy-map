@@ -426,6 +426,13 @@ export class SystemView {
     }
   }
 
+  /** What is being looked at, for share links; null while on the way somewhere. */
+  get visiting(): { body?: string; ground: boolean } | null {
+    if (this.busy || this.mode === 'galaxy') return null;
+    if (this.mode === 'system' || this.mode === 'object') return { ground: false };
+    return { body: this.selectedMoon || this.slots[this.selected]?.p.name, ground: this.mode === 'surface' };
+  }
+
   private leaveGalaxy(): void {
     this.isOpen = true;
     const g = this.host.galaxyControls;

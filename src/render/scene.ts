@@ -147,6 +147,12 @@ export class App {
       .catch((err) => console.error('star names failed to load', err));
   }
 
+  /** Star names, once they have loaded. */
+  async loadNames(): Promise<void> {
+    await this.ready;
+    await this.namesPromise;
+  }
+
   /** systems.json, fetched once; also builds the exoplanet-host markers. */
   loadSystems(): Promise<SystemRecord[]> {
     this.systemsPromise ??= loadSystems().then((systems) => {
@@ -225,6 +231,9 @@ export class App {
     }
   }
 
+  /** the star or object whose close-up was opened last */
+  openRef: StarRef | null = null;
+
   /** Fade to the system view of `ref` (optionally straight into one of its planets by name). */
   async openSystem(ref: StarRef, opts: { planet?: string } = {}): Promise<void> {
     const object = ref.kind === 'object' ? objectById(ref.id) : undefined;
@@ -232,6 +241,7 @@ export class App {
     // HYG stars learn their planets from systems.json
     await this.loadSystems().catch((err) => console.error('systems.json failed to load', err));
     this.local ??= new SystemView({ renderer: this.renderer, canvas: this.el.canvas, galaxyControls: this.controls, drawGalaxy: this.drawGalaxy, skyFrom: this.skyFrom, loadSky: this.loadSky });
+    if (!this.local.isOpen) this.openRef = ref;
     if (object) return this.local.openObject(object);
     this.refPosition(ref, this.local.site);
     await this.local.open(systemModelFor(ref, this.starContext), opts);

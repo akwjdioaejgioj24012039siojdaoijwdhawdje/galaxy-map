@@ -19,6 +19,8 @@ A 3D map of the Milky Way that runs in the browser. Real stars stream in as you 
 
 From the ground, the stars, the size of the sun and the moons or planets in the sky are worked out from real positions; what the ground looks like is generated.
 
+The address always names what you're looking at, so it can be sent to someone: `#h0-sol--mars--ground` opens standing on Mars. "Copy link" copies it. If the page is embedded somewhere that hides its own address, build with `VITE_SHARE_URL` set to the address people should open.
+
 Estimated values read "about" or "probably"; generated stars and planets are called invented. Real stars with no known planets say so; none are invented.
 
 ## Run it

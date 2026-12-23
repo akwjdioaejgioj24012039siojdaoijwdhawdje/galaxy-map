@@ -6,6 +6,7 @@ import { equatorialToScene, GALACTIC_CENTER_SCENE } from './core/coords';
 import { describeStar, InfoPanel, starName } from './ui/infoPanel';
 import { Picker } from './ui/picking';
 import { StarMarker } from './ui/marker';
+import { systemModelFor } from './render/systemView';
 import { refKey, SearchBox, type StarRef } from './ui/search';
 import { MOONS } from './data/moons';
 import { arrivalPc, objectById } from './data/objects';
@@ -13,6 +14,7 @@ import { SMALL_BODIES } from './data/smallBodies';
 import { generateSector } from './gen/sectors';
 import { generatePlanets } from './gen/planets';
 import { classifyPlanet } from './core/planetClass';
+import { looksLikePlace, type Place, placeFromHash, placeToHash } from './ui/shareLink';
 import { legendCounts, showIntroHint, startFpsCounter } from './ui/hud';
 
 const app = new App({
@@ -51,7 +53,7 @@ const views: Record<string, () => void> = {
 };
 const startView = location.hash.slice(1);
 (Object.hasOwn(views, startView) ? views[startView] : views.home)();
-if (!startView || startView === 'home') {
+if (!looksLikePlace(startView) && (!startView || startView === 'home')) {
   if (matchMedia('(pointer: coarse)').matches) {
     document.getElementById('intro-how')!.textContent = 'Drag to look, pinch to zoom, tap any star to select it.';
   }
@@ -214,6 +216,98 @@ window.addEventListener('keydown', (e) => {
   if (e.key.toLowerCase() !== 'h' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.target instanceof HTMLInputElement && e.target.type !== 'range') return;
   toggleMenus();
+});
+
+// --- share links: the address always names what you're looking at --------------------------------
+const shareButton = document.getElementById('share') as HTMLButtonElement;
+const statusLine = document.getElementById('status') as HTMLElement;
+/** Where the page is served, when it is embedded somewhere that hides its own address (set at build time). */
+const SHARE_URL: string = import.meta.env.VITE_SHARE_URL || location.href.split('#')[0];
+let written = location.hash.slice(1);
+let opening = 0;
+
+/** Planets, moons and asteroids that can be visited around a star. */
+function bodiesOf(ref: StarRef): string[] {
+  if (ref.kind === 'object') return [];
+  const m = systemModelFor(ref, app.starContext);
+  return [...m.planets.map((p) => p.name), ...(m.solar ? [...MOONS, ...SMALL_BODIES].map((b) => b.name) : [])];
+}
+
+/** The current place as a link hash; '' when nothing is selected, null while on the way somewhere. */
+function placeHash(): string | null {
+  let place: Place | null = selected && { ref: selected };
+  if (app.local?.isOpen) {
+    const v = app.local.visiting;
+    if (!v || !app.openRef) return null;
+    place = { ref: app.openRef, close: true, body: v.body, ground: v.ground };
+  }
+  if (!place) return '';
+  return placeToHash(place, starName(place.ref, app.starContext), app.systems);
+}
+
+async function openLink(hash: string): Promise<void> {
+  const mine = ++opening;
+  const failed = (text: string): void => {
+    statusLine.textContent = text;
+    setTimeout(() => statusLine.textContent === text && (statusLine.textContent = ''), 6000);
+  };
+  try {
+    await app.ready;
+    statusLine.textContent = 'Opening the link…';
+    const [systems] = await Promise.all([app.loadSystems(), app.loadNames().catch(() => {})]);
+    if (mine !== opening) return;
+    const place = placeFromHash(hash, systems, bodiesOf);
+    const at = place && app.refPosition(place.ref);
+    if (!place || !at || !Number.isFinite(at.x)) return failed('This link doesn’t lead anywhere on the map.');
+    if (app.local?.isOpen) await app.local.close();
+    select(place.ref);
+    const o = place.ref.kind === 'object' ? objectById(place.ref.id) : undefined;
+    app.controls.setView(at, o ? arrivalPc(o) : ARRIVAL_PC, at.lengthSq() ? at.clone().normalize() : GC_DIR);
+    if (place.close) await app.openSystem(place.ref, { planet: place.body });
+    if (place.ground) await app.local?.land();
+    statusLine.textContent = '';
+  } catch (err) {
+    console.error('could not open the link', err);
+    failed('Couldn’t open this link. Reload the page to try again.');
+  } finally {
+    if (mine === opening) opening = 0;
+  }
+}
+if (looksLikePlace(written)) void openLink(written);
+window.addEventListener('hashchange', () => {
+  const h = location.hash.slice(1);
+  if (h === written) return;
+  written = h;
+  if (looksLikePlace(h)) void openLink(h);
+});
+setInterval(() => {
+  const h = opening ? null : placeHash();
+  // a named starting view stays in the address until something is selected
+  if (h === null || h === written || (h === '' && !looksLikePlace(written))) return;
+  written = h;
+  location.replace(`${location.href.split('#')[0]}#${h}`);
+}, 400);
+
+shareButton.addEventListener('click', async () => {
+  const link = `${SHARE_URL}#${placeHash() || written}`.replace(/#$/, '');
+  document.getElementById('share-link')?.remove();
+  shareButton.blur();
+  try {
+    await navigator.clipboard.writeText(link);
+    shareButton.textContent = 'Copied';
+    setTimeout(() => (shareButton.textContent = 'Copy link'), 1800);
+  } catch {
+    // copying is not allowed here: show the link so that it can be copied by hand
+    const box = document.createElement('input');
+    box.id = 'share-link';
+    box.className = 'hud';
+    box.readOnly = true;
+    box.value = link;
+    box.setAttribute('aria-label', 'Link to this place');
+    box.addEventListener('blur', () => box.remove());
+    document.body.append(box);
+    box.select();
+  }
 });
 
 app.renderer.domElement.addEventListener('webglcontextlost', () => {
