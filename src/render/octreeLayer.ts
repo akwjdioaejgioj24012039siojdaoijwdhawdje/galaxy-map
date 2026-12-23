@@ -66,9 +66,10 @@ export class OctreeLayer {
     this.manifest = (await res.json()) as OctreeManifest;
   }
 
-  get loadedStarCount(): number {
+  /** Stars drawn now: nodes kept in memory for later are not. */
+  get shownStarCount(): number {
     let t = 0;
-    for (const l of this.loaded.values()) t += l.n;
+    for (const l of this.loaded.values()) if (l.points.visible) t += l.n;
     return t;
   }
   get loadedNodeCount(): number {
@@ -119,6 +120,13 @@ export class OctreeLayer {
         this.loaded.set(id, l);
       }
     }
+    let changed = false;
+    for (const [id, l] of this.loaded) {
+      const show = this.wantedSet.has(id);
+      if (l.points.visible !== show) changed = true;
+      l.points.visible = show;
+    }
+    if (changed) this.onChange?.();
     this.pump();
     this.evict();
   }
@@ -214,7 +222,8 @@ export class OctreeLayer {
     if (!this.group.visible) return null; // faded out in far views
     const cone = new ConePick(ray, maxAngle);
     let best: OctreePick | null = null;
-    for (const [nodeId, { stars }] of this.loaded) {
+    for (const [nodeId, { stars, points }] of this.loaded) {
+      if (!points.visible) continue;
       const node = this.manifest?.nodes[nodeId];
       if (node && !cone.mayHit(node.c[0], node.c[1], node.c[2], node.h * CUBE_TO_SPHERE)) continue;
       const { pos, absMagQ } = stars;

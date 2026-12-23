@@ -76,6 +76,14 @@ body[data-view='planet'] .sys-ui { padding-bottom: 14px; }
 .time input { width: 100%; accent-color: var(--text); }
 .time .speed { grid-column: 2; font-variant-numeric: tabular-nums; }
 
+.choice { display: flex; flex-wrap: wrap; gap: 6px; margin: 18px 0 0; padding: 0; border: 0; font-size: 14px; }
+.choice legend { padding: 0 0 6px; color: var(--quiet); }
+.choice label { cursor: pointer; }
+.choice input { position: absolute; opacity: 0; pointer-events: none; }
+.choice span { display: block; padding: 6px 11px; border-radius: 8px; background: var(--raised); color: var(--quiet); }
+.choice input:checked + span { background: var(--text); color: #17181a; }
+.choice input:focus-visible + span { outline: 2px solid var(--text); outline-offset: 2px; }
+
 /* the log */
 #log h2 { padding-right: 28px; font-size: 23px; }
 .visits { margin: 14px -10px 0; }

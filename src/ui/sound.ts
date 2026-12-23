@@ -8,6 +8,8 @@ export interface Scene {
   warp: number;
   /** 0..1: air on the ground being stood on (wind) */
   wind: number;
+  /** 0..1: rain on the ground being stood on */
+  rain: number;
   /** the place decides the mood of the music */
   view: 'galaxy' | 'system' | 'ground' | 'hole';
 }
@@ -57,6 +59,7 @@ export class Synth {
   private readonly engine: { gain: GainNode; tone: BiquadFilterNode; oscs: OscillatorNode[] };
   private readonly rush: { gain: GainNode; band: BiquadFilterNode; whine: OscillatorNode; whineGain: GainNode };
   private readonly wind: { gain: GainNode; band: BiquadFilterNode };
+  private readonly rain: GainNode;
   private nextChord = 0;
   private chord = 0;
   private wasWarping = false;
@@ -135,6 +138,17 @@ export class Synth {
     this.loop(0.83).connect(windBand);
     windBand.connect(windGain).connect(this.out);
     this.wind = { gain: windGain, band: windBand };
+
+    // rain: the soft upper part of noise
+    this.rain = ctx.createGain();
+    this.rain.gain.value = 0;
+    const patter = ctx.createBiquadFilter();
+    patter.type = 'highpass';
+    patter.frequency.value = 900;
+    const dull = ctx.createBiquadFilter();
+    dull.type = 'lowpass';
+    dull.frequency.value = 5200;
+    this.loop(1.1).connect(patter).connect(dull).connect(this.rain).connect(this.out);
   }
 
   private loop(rate: number): AudioBufferSourceNode {
@@ -160,6 +174,7 @@ export class Synth {
     const gust = 0.6 + 0.4 * Math.sin(now * 0.31) * Math.sin(now * 0.113 + 1);
     wind.gain.gain.setTargetAtTime(0.5 * s.wind * gust, now, 0.7);
     wind.band.frequency.setTargetAtTime(220 + 330 * gust, now, 0.7);
+    this.rain.gain.setTargetAtTime(0.16 * s.rain, now, 0.8);
     if (s.warp > 0.5) this.wasWarping = true;
     else if (this.wasWarping && s.warp < 0.25) {
       this.wasWarping = false;
@@ -241,6 +256,33 @@ export class Synth {
     o.stop(at + 1.7);
   }
 
+  /** A long, low roll, `wait` seconds from now; far-off thunder is duller. */
+  thunder(wait: number): void {
+    const { ctx } = this;
+    const at = ctx.currentTime + wait;
+    const s = ctx.createBufferSource();
+    s.buffer = this.noise;
+    s.loop = true;
+    s.playbackRate.value = 0.42;
+    const f = ctx.createBiquadFilter();
+    f.type = 'lowpass';
+    f.frequency.setValueAtTime(700 / (0.6 + wait), at);
+    f.frequency.exponentialRampToValueAtTime(70, at + 3.5);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, at);
+    let t = at;
+    for (let i = 0; i < 6; i++) {
+      t += 0.05 + 0.5 * this.rand() * (i ? 1 : 0.2);
+      g.gain.exponentialRampToValueAtTime((1.1 * (0.5 + 0.5 * this.rand())) / (1 + 0.5 * i) / (0.8 + 0.25 * wait), t);
+    }
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 2.6);
+    s.connect(f).connect(g);
+    g.connect(this.out);
+    g.connect(this.wet);
+    s.start(at, this.rand() * 3);
+    s.stop(t + 2.7);
+  }
+
   /** Something was selected. */
   tick(): void {
     this.bell(hz(36 + [0, 3, 7, 10][Math.floor(this.rand() * 4)]), this.ctx.currentTime, 0.12);
@@ -307,6 +349,10 @@ export class Sound {
 
   select(): void {
     if (this.playing) this.synth?.tick();
+  }
+
+  thunder(wait: number): void {
+    if (this.playing) this.synth?.thunder(wait);
   }
 
   step(): void {

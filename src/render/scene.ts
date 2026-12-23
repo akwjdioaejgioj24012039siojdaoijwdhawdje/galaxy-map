@@ -252,7 +252,7 @@ export class App {
   }
 
   private updateStatus(): void {
-    this.onCounts?.({ hyg: this.hygCount, gaia: this.gaia.loadedStarCount, generated: this.generated.shownStarCount });
+    this.onCounts?.({ hyg: this.hygCount, gaia: this.gaia.shownStarCount, generated: this.generated.shownStarCount });
   }
 
   /** Fade the real-star layers out in far views (6..20 kpc from the Sun); the "Sol" label stays. */
@@ -278,14 +278,28 @@ export class App {
     return out.set(p[index * 3], p[index * 3 + 1], p[index * 3 + 2]);
   }
 
+  private walking = false;
+  private readonly ground = new AdaptiveQuality(starCeiling());
+  /** what is being kept fast right now */
+  private get speed(): AdaptiveQuality {
+    return this.walking ? this.ground : this.quality;
+  }
+
   private readonly frame = (): void => {
     const now = performance.now();
     const dt = (now - this.last) / 1000;
     this.last = now;
-    if (this.quality.tick(dt)) {
+    // the ground and the stars are different work, so each finds its own limit
+    const walking = this.local?.viewing === 'surface';
+    if (walking !== this.walking) {
+      this.walking = walking;
+      this.resize();
+    }
+    if (this.speed.tick(dt)) {
       this.gaia.maxStars = this.quality.current.maxStars;
       this.resize();
     }
+    if (walking) this.local!.surface.growth = this.speed.current.growth;
     if (this.local?.active) {
       this.local.frame(dt);
       return;
@@ -364,7 +378,7 @@ export class App {
   private readonly resize = (): void => {
     this.width = window.innerWidth;
     this.height = window.innerHeight;
-    const pr = Math.min(window.devicePixelRatio, this.quality.current.maxPixelRatio);
+    const pr = Math.min(window.devicePixelRatio, this.speed.current.maxPixelRatio);
     this.renderer.setPixelRatio(pr);
     this.renderer.setSize(this.width, this.height, false);
     this.camera.aspect = this.width / this.height;

@@ -33,17 +33,21 @@ import {
   type WebGLRenderer,
 } from 'three';
 import { airOf, AIR_TEXT, gravityOf, massFromSize, terrainOf, type Air, type RGB, type Terrain } from '../data/ground';
+import { climateOf, type WeatherMode } from '../data/weather';
 import type { Moon } from '../data/moons';
 import { mulberry32 } from '../gen/rng';
 import type { InfoRow } from '../ui/infoPanel';
 import { el, factNodes } from '../ui/plain';
 import { nameEl } from '../ui/names';
+import { HeightMap } from './heightMap';
 import { noiseVolumeSmooth } from './noiseTexture';
 import { planetLook, PlanetObject } from './planetMaterial';
+import { Plants } from './plants';
 import { solarMap } from './solarMaps';
 import { AIR_F, DEPTH_F, DEPTH_V, GROUND_F, GROUND_V, LIQUID_F, LIQUID_V, ROCKS_F, ROCKS_V, SKY_V, STARS_F } from './surfaceShaders';
 import type { SysPlanet, SystemModel } from './systemView';
 import { HeightField, TileField } from './terrain';
+import { Weather } from './weather';
 
 const EYE = 1.75; // m
 const SUN_FROM_EARTH = 0.00465; // angular radius, rad
@@ -141,6 +145,9 @@ export class SurfaceView {
   private near: Rock[] = [];
   private rockAt = '';
   private liquid: Mesh | null = null;
+  private heights: HeightMap | null = null;
+  private plants: Plants | null = null;
+  private weather: Weather | null = null;
   private landing: Landing | null = null;
   private terrain: Terrain | null = null;
   private materials: ShaderMaterial[] = [];
@@ -148,6 +155,8 @@ export class SurfaceView {
   private pole = new Vector3();
   private bodies: { object: PlanetObject; dir: Vector3; angle: number; fixed: boolean }[] = [];
   private shadowKey = '';
+  /** lightning struck; the thunder comes this many seconds later */
+  onLightning: ((seconds: number) => void) | null = null;
   /** a foot came down */
   onStep: (() => void) | null = null;
   readonly panel: HTMLElement;
@@ -164,6 +173,7 @@ export class SurfaceView {
   private onGround = true;
   private stride = 0;
   private drop = 0;
+  private calmWave = 0;
   private hour = 0;
   private readonly keys = new Set<string>();
   private readonly touches = new Map<number, { x: number; y: number }>();
@@ -212,6 +222,16 @@ export class SurfaceView {
       uDuneDir: { value: new Vector2(1, 0) },
       uDeep: { value: new Color() },
       uShallow: { value: new Color() },
+      uHeights: { value: null },
+      uWave: { value: 0 },
+      uWind: { value: 0 },
+      uSway: { value: 0 },
+      uStorm: { value: 0 },
+      uWet: { value: 0 },
+      uBlow: { value: 0 },
+      uHaze: { value: new Color() },
+      uFlash: { value: 0 },
+      uBolt: { value: new Vector3(1, 0, 0) },
     };
     this.depthMaterial = new ShaderMaterial({ vertexShader: DEPTH_V, fragmentShader: DEPTH_F, uniforms: this.u });
     this.panel = el('aside', 'hud planet-panel surface-panel');
@@ -220,6 +240,7 @@ export class SurfaceView {
     this.stick.append(el('i'));
     this.stick.hidden = true;
     document.body.append(this.panel, this.stick);
+    this.camera.layers.enable(1); // grass and rain: seen, but without a shadow
   }
 
   /** Build the ground for this place. The scene is drawn by frame(). */
@@ -254,14 +275,30 @@ export class SurfaceView {
     this.tiles = new TileField(this.field, mat(GROUND_V, GROUND_F), u.uBend.value);
     this.scene.add(this.tiles.group);
     this.makeRocks(seed, mat(ROCKS_V, ROCKS_F));
+    this.heights = new HeightMap(this.field);
+    u.uHeights.value = this.heights.texture;
+    const life = u.uLife.value as number;
+    if (life > 0.05) {
+      const green = (u.uGreen.value as Color).toArray() as RGB;
+      this.plants = new Plants({ seed, field: this.field, sea: t.sea, snow: u.uSnow.value as number, life, green, homely: solarName === 'Earth' }, this.scene, u, mat);
+    }
+    for (const k of ['uStorm', 'uWet', 'uBlow', 'uFlash']) u[k].value = 0;
+    u.uWind.value = 2 * air.density;
+    const climate = climateOf(p.cls, air, solarName);
+    if (climate) {
+      (u.uHaze.value as Color).setRGB(...climate.sky);
+      this.weather = new Weather(climate, air, u, seed, this.scene, mat);
+      this.weather.onLightning = (s) => this.onLightning?.(s);
+    }
+    this.calmWave = u.uLava.value ? 0 : p.cls === 'ocean' ? 0.75 : 0.32;
     if (t.sea !== null) {
       // rings that widen with distance
-      const g = new RingGeometry(0.5, 1, 96, 60).rotateX(-Math.PI / 2);
+      const g = new RingGeometry(0.5, 1, 160, 170).rotateX(-Math.PI / 2);
       const at = g.getAttribute('position') as BufferAttribute;
       for (let i = 0; i < at.count; i++) {
         const [x, z] = [at.getX(i), at.getZ(i)];
         const r = Math.hypot(x, z);
-        const k = (((r - 0.5) * 2) ** 5 * 45000 + (r - 0.5) * 60) / r;
+        const k = (((r - 0.5) * 2) ** 5 * 45000 + (r - 0.5) * 160) / r;
         at.setXYZ(i, x * k, 0, z * k);
       }
       this.liquid = new Mesh(g, mat(LIQUID_V, LIQUID_F));
@@ -301,6 +338,8 @@ export class SurfaceView {
     this.drop = 1;
     // enough ground to stand on before anything is shown
     while (!this.tiles.update(x, z, 1000)) {/* builds a level at a time */}
+    this.heights.update(x, z);
+    this.plants?.update(x, z);
     this.scatter(true);
     this.renderPanel(l, facts, air, solarName, au);
     this.shadowKey = '';
@@ -356,6 +395,10 @@ export class SurfaceView {
     this.rockAt = '';
     this.liquid?.geometry.dispose();
     this.liquid = null;
+    this.heights?.dispose();
+    this.plants?.dispose();
+    this.weather?.dispose();
+    this.heights = this.plants = this.weather = null;
     for (const b of this.bodies) b.object.dispose();
     this.bodies = [];
     for (const m of this.materials) m.dispose();
@@ -389,6 +432,11 @@ export class SurfaceView {
     this.liquid?.position.set(eye.x, this.terrain!.sea!, eye.z);
     this.tiles.update(this.pos.x, this.pos.z, 3);
     this.scatter(false);
+    this.heights!.update(this.pos.x, this.pos.z);
+    if (this.plants?.update(this.pos.x, this.pos.z)) this.shadowKey = '';
+    if (this.weather) this.weather.update(dt);
+    else u.uSway.value += dt;
+    u.uWave.value = this.calmWave * (1 + 1.1 * (this.weather?.strength ?? 0));
     for (const b of this.bodies) b.object.update(dt, time, 0);
     const r = this.renderer;
     this.castShadows();
@@ -443,9 +491,19 @@ export class SurfaceView {
     this.shadowKey = '';
   }
 
+  /** 0..1: how much grows here, less on slow machines. */
+  set growth(k: number) {
+    this.plants?.thin(k);
+  }
+
   /** 0..1: how much air there is to blow about here. */
   get wind(): number {
-    return this.landing ? Math.min(1, this.u.uDensity.value as number) : 0;
+    return this.weather?.wind ?? (this.landing ? Math.min(1, this.u.uDensity.value as number) : 0);
+  }
+
+  /** 0..1: how hard it rains. */
+  get rain(): number {
+    return this.weather?.rain ?? 0;
   }
 
   private setAir(a: Air): void {
@@ -665,7 +723,7 @@ export class SurfaceView {
       this.pos.x += this.vel.x * dt;
       this.pos.z += this.vel.z * dt;
     }
-    for (const r of this.near) {
+    for (const r of this.plants ? [...this.near, ...this.plants.near] : this.near) {
       const [dx, dz] = [this.pos.x - r.x, this.pos.z - r.z];
       const d = Math.hypot(dx, dz);
       const reach = r.r * 0.85 + 0.3;
@@ -783,6 +841,7 @@ export class SurfaceView {
       this.turnSky();
     });
     time.append(el('span', '', 'Time of day'), slider);
+    const sky = this.weather && this.weatherChoice(this.weather);
     const title = el('h2', '', 'On ');
     title.append(nameEl('span', '', name));
     const back = el('button', 'back', 'Back to space');
@@ -794,8 +853,30 @@ export class SurfaceView {
       el('p', 'lead', matchMedia('(pointer: coarse)').matches ? 'Drag to look and pinch to zoom. Push the round stick to walk.' : 'Drag to look and scroll to zoom. WASD to walk, Shift to run, Space to jump.'),
       ...factNodes(rows),
       time,
-      el('p', 'note', `${real ? 'The colour of the ground comes from the real map; its shape is invented.' : 'The ground is invented to fit what is known.'} ${air.clouds >= 1 ? 'Cloud and haze hide the stars.' : 'Nearby stars are where they really are, seen from here.'}${g < 0.045 ? ' Jumps are toned down: for real, you could leap off into space or hang for minutes.' : ''}`),
+      ...(sky ? [sky] : []),
+      el('p', 'note', `${this.weather?.climate.known ?? ''} ${this.plants ? (solarName ? 'The plants are made up, but look like Earth’s.' : 'The plants are invented: nobody knows if anything lives here.') : ''} ${real ? 'The colour of the ground comes from the real map; its shape is invented.' : 'The ground is invented to fit what is known.'} ${air.clouds >= 1 ? 'Cloud and haze hide the stars.' : 'Nearby stars are where they really are, seen from here.'}${g < 0.045 ? ' Jumps are toned down: for real, you could leap off into space or hang for minutes.' : ''}`),
     );
+  }
+
+  /** Leave the weather to itself, or hold it calm or stormy. */
+  private weatherChoice(w: Weather): HTMLElement {
+    const box = el('fieldset', 'choice');
+    box.append(el('legend', '', 'Weather'));
+    const all: [WeatherMode, string][] = [['changing', 'Changing'], ['calm', 'Calm'], ['storm', w.climate.storm]];
+    for (const [mode, text] of all) {
+      const label = el('label');
+      const input = document.createElement('input');
+      input.type = 'radio';
+      input.name = 'weather';
+      input.checked = w.mode === mode;
+      input.addEventListener('change', () => {
+        w.mode = mode;
+        input.blur();
+      });
+      label.append(input, el('span', '', text));
+      box.append(label);
+    }
+    return box;
   }
 }
 

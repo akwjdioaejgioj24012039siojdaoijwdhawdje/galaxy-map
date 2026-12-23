@@ -1,3 +1,5 @@
+import { HEIGHT_GLSL } from './heightMap';
+
 /** Shaders of the walk on the ground: sky, ground, rocks, liquid and their shadows. World units are metres, Y is up. */
 
 const AIR = /* glsl */ `
@@ -8,6 +10,7 @@ uniform float uDensity;
 uniform vec3 uZenith, uHorizon, uSunset;
 uniform float uClouds;
 uniform vec3 uCloudColor;
+uniform float uFlash; // lightning, 0..1
 float sq(float x) { return x * x; }
 float dayLight() { return smoothstep(-0.2, 0.12, uSun.y); }
 // light scattered by the air in this direction
@@ -22,7 +25,7 @@ vec3 airColor(vec3 dir) {
   c = mix(c, uSunset * (0.35 + 0.65 * smoothstep(-0.25, 0.05, uSun.y)), low * pow(side, 2.5) * exp(-up * 4.5) * 0.85 * (1.0 - step(0.99, uClouds) * 0.6));
   float veil = 1.0 - 0.75 * step(0.99, uClouds);
   c += uSunColor * (0.32 * pow(max(mu, 0.0), 90.0) + 0.14 * pow(max(mu, 0.0), 7.0)) * veil * smoothstep(-0.25, 0.1, uSun.y);
-  return c * uDensity;
+  return c * uDensity + vec3(0.5, 0.56, 0.72) * uFlash * (0.35 + 0.65 * up);
 }
 vec3 shoulder(vec3 c) { // keep bright things from clipping to flat white
   vec3 over = max(c - 0.75, 0.0);
@@ -75,6 +78,7 @@ export const AIR_F = /* glsl */ `
 precision highp sampler3D;
 uniform sampler3D uNoise;
 uniform float uTime;
+uniform vec3 uBolt; // way to the lightning (x, z) and its shape
 varying vec3 vDir;
 ${AIR}
 void main() {
@@ -118,6 +122,15 @@ void main() {
     }
   }
   col += sun * ground;
+  if (uFlash > 0.02 && d.y > -0.02) {
+    vec2 h = normalize(d.xz);
+    float side = h.x * uBolt.y - h.y * uBolt.x;
+    float bend = 0.16 * (texture(uNoise, vec3(d.y * 0.9, uBolt.z, 0.1)).r - 0.5) + 0.05 * (texture(uNoise, vec3(d.y * 5.0, uBolt.z, 0.6)).r - 0.5);
+    float fork = bend + 0.35 * max(0.0, 0.28 - d.y) * (uBolt.z - 0.5) + 0.03 * (texture(uNoise, vec3(d.y * 7.0, uBolt.z, 0.3)).r - 0.5);
+    float line = 0.0011 / (abs(side - bend) + 0.0006) + 0.45 * step(d.y, 0.28) * 0.0007 / (abs(side - fork) + 0.0006);
+    col += vec3(0.82, 0.87, 1.0) * line * uFlash * step(0.0, dot(h, uBolt.xy)) * (1.0 - smoothstep(0.42, 0.62, d.y));
+    cover = max(cover, uFlash * 0.6);
+  }
   gl_FragColor = vec4(shoulder(col), cover);
 }
 `;
@@ -152,7 +165,7 @@ vec3 light(vec3 n, float shade) {
   vec3 amb = mix(uHorizon, uZenith, 0.35 * up) * uDensity * day * (0.3 + 0.42 * up + 0.35 * thick);
   // light thrown back by the ground around you, and enough starlight to find your way
   vec3 bounce = uSunColor * 0.045 * high * (1.0 - 0.5 * n.y);
-  return uSunColor * warm * direct * 1.5 + amb + bounce + uGlow * (0.15 + max(dot(n, uGlowDir), 0.0)) + vec3(0.018, 0.02, 0.026);
+  return uSunColor * warm * direct * 1.5 + amb + bounce + uGlow * (0.15 + max(dot(n, uGlowDir), 0.0)) + vec3(0.03, 0.034, 0.044) + vec3(0.4, 0.45, 0.6) * uFlash * up;
 }
 vec3 haze(vec3 c, vec3 p, float dist) {
   if (uDensity <= 0.0) return c;
@@ -192,6 +205,9 @@ ${SHADOW_F}
 ${LIT}
 ${PALETTE}
 uniform float uTime;
+uniform float uWet;  // rain on the ground
+uniform float uBlow; // dust or snow blowing over it
+uniform vec3 uHaze;  // its colour
 uniform float uDunes;
 uniform vec2 uDuneDir;
 varying vec3 vP;
@@ -254,6 +270,7 @@ void main() {
   col *= 1.0 - 0.55 * gap;
   // wet edge of the water
   float wet = (1.0 - smoothstep(0.1, 1.4, p.y - uSea)) * (1.0 - uLava);
+  wet = max(wet, uWet * (0.35 + 0.65 * smoothstep(0.42, 0.6, mid + 0.25 * (a2 - 0.5))) * (1.0 - smoothstep(0.05, 0.3, steep)));
   col *= 1.0 - 0.4 * wet;
   float shade = sunlight(p + n * 0.05, dist);
   vec3 c = col * light(n, shade);
@@ -268,6 +285,16 @@ void main() {
     float edge = (1.0 - smoothstep(0.0, 1.6, p.y - uSea));
     float heat = max(crack, edge * 0.8) * (0.8 + 0.2 * sin(uTime * 0.7 + 12.0 * mid));
     c += vec3(1.0, 0.27, 0.035) * heat * 1.5 + vec3(0.5, 0.35, 0.1) * pow(heat, 4.0);
+  }
+  if (uBlow > 0.0) {
+    // thin sheets of it snaking along the ground with the wind
+    vec2 w = vec2(dot(p.xz, uDuneDir), dot(p.xz, vec2(-uDuneDir.y, uDuneDir.x)));
+    w.y += 2.5 * (grain(w / 60.0, 0.7) - 0.5) * 6.0;
+    float run = uTime * (5.0 + 9.0 * uBlow);
+    float s1 = texture(uNoise, vec3((w.x - run) / 70.0, w.y / 7.0, 0.2 + uTime * 0.02)).r;
+    float s2 = texture(uNoise, vec3((w.x - run * 1.3) / 23.0, w.y / 2.6, 0.6)).r;
+    float sheet = smoothstep(0.62 - 0.22 * uBlow, 0.95 - 0.2 * uBlow, 0.7 * s1 + 0.4 * s2);
+    c = mix(c, uHaze * light(vec3(0.0, 1.0, 0.0), 0.7), sheet * min(0.75, 0.15 + 0.7 * uBlow) * exp(-dist / 260.0) * (1.0 - smoothstep(0.25, 0.6, steep)));
   }
   gl_FragColor = vec4(shoulder(haze(c, p, dist)), 1.0);
   #include <logdepthbuf_fragment>
@@ -319,11 +346,38 @@ void main() {
 }
 `;
 
+const WAVES = /* glsl */ `
+${HEIGHT_GLSL}
+uniform float uWave; // height of the waves, m
+uniform float uSea;
+// how deep the water is; only known near you
+float depthAt(vec2 p, float dist) { return mix(uSea - groundAt(p), 30.0, smoothstep(50.0, 72.0, dist)); }
+// height in x, slope in y and z
+vec3 waves(vec2 p, float t) {
+  vec3 s = vec3(0.0);
+  vec4 A = vec4(0.42, 0.27, 0.19, 0.12);
+  vec4 K = vec4(0.16, 0.27, 0.43, 0.71);
+  vec2 D[4] = vec2[4](vec2(0.8, 0.6), vec2(0.95, -0.3), vec2(0.35, 0.94), vec2(-0.5, 0.87));
+  for (int i = 0; i < 4; i++) {
+    float a = dot(p, D[i]) * K[i] - t * sqrt(9.8 * K[i]) * 0.8;
+    s += A[i] * vec3(sin(a) + 0.25 * sin(2.0 * a + 0.8), D[i] * K[i] * (cos(a) + 0.5 * cos(2.0 * a + 0.8)));
+  }
+  return s;
+}
+`;
+
 export const LIQUID_V = /* glsl */ `
 ${HEAD_V}
+${WAVES}
+uniform float uTime;
 varying vec3 vP;
+varying float vCrest;
 void main() {
   vec4 w = modelMatrix * vec4(position, 1.0);
+  float dist = length(w.xz - uEye.xz);
+  float a = uWave * (1.0 - smoothstep(150.0, 420.0, dist)) * smoothstep(0.1, 3.5, depthAt(w.xz, dist)) * mix(0.45, 1.0, smoothstep(3.0, 16.0, dist));
+  vCrest = waves(w.xz, uTime).x;
+  w.y += vCrest * a;
   vP = w.xyz;
   gl_Position = projectionMatrix * viewMatrix * vec4(bent(w.xyz), 1.0);
   #include <logdepthbuf_vertex>
@@ -333,9 +387,11 @@ void main() {
 export const LIQUID_F = /* glsl */ `
 ${HEAD_F}
 ${LIT}
-uniform float uTime, uLava, uFrozen;
+${WAVES}
+uniform float uTime, uLava, uFrozen, uStorm;
 uniform vec3 uDeep, uShallow;
 varying vec3 vP;
+varying float vCrest;
 float swell(vec2 p) {
   float t = uTime;
   return texture(uNoise, vec3(p / 23.0 + t * 0.011, t * 0.012)).r + 0.45 * texture(uNoise, vec3(p.yx / 7.3 - t * 0.02, t * 0.021 + 0.4)).b + 0.2 * texture(uNoise, vec3(p / 2.1 + t * 0.05, t * 0.04 + 0.7)).r;
@@ -355,14 +411,25 @@ void main() {
     float h = swell(vP.xz);
     float k = 0.55 / (1.0 + dist * 0.012);
     vec3 n = normalize(vec3((h - swell(vP.xz + vec2(e, 0.0))) * k / e, 1.0, (h - swell(vP.xz + vec2(0.0, e))) * k / e));
+    float depth = depthAt(vP.xz, dist);
+    float calm = 1.0 - smoothstep(150.0, 900.0, dist);
+    n = normalize(n - vec3(waves(vP.xz, uTime).yz * uWave * calm * smoothstep(0.1, 3.5, depth), 0.0).xzy);
     float f = 0.02 + 0.98 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
     vec3 r = reflect(-v, n);
     r.y = abs(r.y);
     vec3 sky = airColor(normalize(r));
-    vec3 body = mix(uShallow, uDeep, 0.35 + 0.65 * smoothstep(0.0, 0.5, v.y)) * (light(vec3(0.0, 1.0, 0.0), 1.0));
+    vec3 body = mix(uShallow, uDeep, (0.35 + 0.65 * smoothstep(0.0, 0.5, v.y)) * smoothstep(-0.5, 5.0, depth)) * (light(vec3(0.0, 1.0, 0.0), 1.0));
     vec3 c = mix(body, sky, min(f, 0.85));
     vec3 hv = normalize(uSun + v);
     c += uSunColor * (pow(max(dot(n, hv), 0.0), 380.0) * 2.2 + pow(max(dot(n, hv), 0.0), 40.0) * 0.12) * smoothstep(-0.01, 0.04, uSun.y) * (1.0 - 0.95 * step(0.99, uClouds));
+    // foam where waves run up the shore, and on their crests
+    float lace = texture(uNoise, vec3(vP.xz / 3.1 + uTime * 0.02, uTime * 0.03)).g * 0.6 + texture(uNoise, vec3(vP.xz / 0.9, 0.3 + uTime * 0.05)).g * 0.4;
+    float run = 0.5 + 0.5 * sin(depth * 4.2 + uTime * 1.1 + 5.0 * texture(uNoise, vec3(vP.xz / 19.0, 0.5)).r);
+    float shore = (1.0 - smoothstep(0.05, 1.5, depth)) * (0.35 + 0.65 * run * run);
+    float caps = smoothstep(0.5 - 0.25 * uStorm, 1.0, vCrest) * smoothstep(0.15, 0.7, uWave) * calm;
+    float much = max(shore, caps * 0.8);
+    float foam = much * smoothstep(0.6 - 0.45 * much, 0.78 - 0.2 * much, lace);
+    c = mix(c, vec3(0.92, 0.95, 0.96) * light(vec3(0.0, 1.0, 0.0), 1.0) * 0.8, foam * 0.85);
     gl_FragColor = vec4(shoulder(haze(c, vP, dist)), 1.0);
   }
   #include <logdepthbuf_fragment>
@@ -382,3 +449,143 @@ void main() {
 }
 `;
 export const DEPTH_F = /* glsl */ `void main() { gl_FragColor = vec4(1.0); }`;
+
+export const PLANT_V = /* glsl */ `
+${HEAD_V}
+attribute vec4 aColor;
+attribute float aTint;
+uniform float uReach, uSwing, uSway, uWind;
+uniform vec2 uDuneDir;
+varying vec3 vP;
+varying vec3 vN;
+varying vec4 vColor;
+void main() {
+  vec3 root = instanceMatrix[3].xyz;
+  // grows out of the ground at the edge of what is drawn, instead of popping up
+  float size = 1.0 - smoothstep(uReach * 0.8, uReach * 0.97, length(root.xz - uEye.xz));
+  vec4 w = instanceMatrix * vec4(position * size, 1.0);
+  float up = max(w.y - root.y, 0.0);
+  float phase = uSway * 1.7 - dot(root.xz, uDuneDir) * 0.16 + aTint * 2.0;
+  float lean = uSwing * uWind * up * up * (0.7 + 0.5 * sin(phase) + 0.2 * sin(phase * 2.7 + up)) / (1.0 + uSwing * 3.0 * up);
+  w.xz += uDuneDir * min(lean, up * 0.75);
+  vP = w.xyz;
+  vN = normalize(mat3(instanceMatrix) * normal);
+  vColor = vec4(aColor.rgb * (0.78 + 0.5 * aTint), aColor.a);
+  gl_Position = projectionMatrix * viewMatrix * vec4(bent(w.xyz), 1.0);
+  #include <logdepthbuf_vertex>
+}
+`;
+
+export const GRASS_V = /* glsl */ `
+${HEAD_V}
+${HEIGHT_GLSL}
+precision highp sampler3D;
+attribute vec4 aSeed;
+uniform sampler3D uNoise;
+uniform float uSway, uWind, uSea, uSnow, uLife;
+uniform vec3 uGreen;
+uniform vec2 uDuneDir;
+varying vec3 vP;
+varying vec3 vN;
+varying vec4 vColor;
+void main() {
+  // the same patch of grass goes with you, but every tuft stays where it stands
+  vec2 at = uEye.xz + mod(aSeed.xy - uEye.xz + 32.0, 64.0) - 32.0;
+  float dist = length(at - uEye.xz);
+  float y = groundAt(at);
+  float steep = length(vec2(groundAt(at + vec2(0.7, 0.0)) - y, groundAt(at + vec2(0.0, 0.7)) - y)) / 0.7;
+  float mid = textureLod(uNoise, vec3(at / 71.0, 0.63), 0.0).r;
+  float wide = textureLod(uNoise, vec3(at / 640.0, 0.37), 0.0).r;
+  float grows = smoothstep(2.2, 5.5, y - uSea + 3.0 * mid) * (1.0 - smoothstep(0.3, 0.6, steep)) * (1.0 - smoothstep(uSnow * 0.5, uSnow * 0.75, y)) * smoothstep(0.25, 0.5, mid + 0.4 * aSeed.z) * smoothstep(0.2, 0.7, uLife);
+  float size = grows * (1.0 - smoothstep(20.0, 31.0, dist)) * (0.5 + 0.9 * aSeed.w * aSeed.w) * 0.42;
+  float t = position.y;
+  float a = position.z + aSeed.z * 6.283;
+  vec2 out2 = vec2(cos(a), sin(a));
+  float phase = uSway * 1.9 - dot(at, uDuneDir) * 0.35 + aSeed.z;
+  vec2 bend = out2 * (0.12 + 0.4 * t * t) + uDuneDir * min(0.9, 0.045 * uWind * (1.0 + 0.6 * sin(phase))) * t * t;
+  vec3 p = vec3(at.x, y - 0.03, at.y);
+  p.xz += (bend + vec2(-out2.y, out2.x) * position.x * 0.045 * (1.0 - 0.5 * t)) * size;
+  p.y += size * t * (1.0 - 0.3 * dot(bend, bend));
+  vP = p;
+  vN = normalize(vec3(out2.x * 0.35, 1.0, out2.y * 0.35));
+  vec3 g = mix(uGreen, vec3(dot(uGreen, vec3(0.33))), 0.15) * (0.6 + 0.55 * wide + 0.35 * aSeed.w);
+  g = mix(g, uGreen * vec3(1.45, 1.1, 0.75), smoothstep(0.5, 0.8, mid) * 0.5);
+  vColor = vec4(g * mix(0.55, 1.35, t), 0.0);
+  gl_Position = projectionMatrix * viewMatrix * vec4(bent(p), 1.0);
+  #include <logdepthbuf_vertex>
+}
+`;
+
+export const PLANT_F = /* glsl */ `
+${HEAD_F}
+${SHADOW_F}
+${LIT}
+varying vec3 vP;
+varying vec3 vN;
+varying vec4 vColor;
+void main() {
+  float dist = length(vP - uEye);
+  vec3 v = normalize(uEye - vP);
+  vec3 n = normalize(vN);
+  if (dot(n, v) < 0.0) n = -n;
+  float fine = texture(uNoise, vP * 0.9).r;
+  n = normalize(n + 0.5 * (vec3(fine, texture(uNoise, vP.yzx * 0.9 + 0.3).r, texture(uNoise, vP.zxy * 0.9 + 0.6).r) - 0.5) * exp(-dist / 40.0));
+  float shade = sunlight(vP + n * 0.06, dist);
+  vec3 col = vColor.rgb * (0.75 + 0.5 * fine);
+  // light that comes through the leaves
+  float through = pow(max(dot(-v, uSun), 0.0), 3.0) * 0.6 + 0.15 * max(-dot(n, uSun), 0.0);
+  vec3 c = col * (light(n, shade) + uSunColor * through * shade * smoothstep(-0.012, 0.035, uSun.y));
+  c += vColor.rgb * vColor.a * 1.5 * (1.0 - smoothstep(-0.12, 0.12, uSun.y));
+  gl_FragColor = vec4(shoulder(haze(c, vP, dist)), 1.0);
+  #include <logdepthbuf_fragment>
+}
+`;
+
+/** Rain, snow, dust and ash: a box of it goes with you, and what leaves on one side comes back on the other. */
+export const FALLING_V = /* glsl */ `
+${HEAD_V}
+attribute vec4 aSeed;
+uniform vec3 uMoved, uVel, uBox;
+uniform float uWidth, uStreak, uWander, uStorm, uTime;
+varying vec2 vQ;
+varying float vSeen, vSeed;
+void main() {
+  vec3 p = mod(aSeed.xyz * uBox + uMoved - uEye, uBox) - uBox * 0.5;
+  p += uWander * vec3(sin(uTime * 1.3 + aSeed.w * 40.0), 0.6 * sin(uTime * 1.7 + aSeed.x * 40.0), cos(uTime * 1.1 + aSeed.y * 40.0));
+  float d = length(p);
+  vSeen = smoothstep(0.6, 2.0, d) * (1.0 - smoothstep(uBox.x * 0.36, uBox.x * 0.5, d)) * step(aSeed.w, smoothstep(0.1, 0.95, uStorm));
+  vSeed = fract(aSeed.w * 57.0);
+  vQ = position.xy;
+  // never thinner than about a pixel: far drops would flicker
+  float size = max(uWidth * (0.7 + 0.7 * vSeed), d * 0.0011);
+  vec3 side, along;
+  if (uStreak > 0.0) {
+    along = uVel * uStreak * 0.5;
+    side = normalize(cross(along, p)) * size;
+  } else {
+    side = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]) * size;
+    along = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]) * size;
+  }
+  p += (side * position.x + along * position.y) * step(0.001, vSeen);
+  gl_Position = projectionMatrix * viewMatrix * vec4(p + uEye, 1.0);
+  #include <logdepthbuf_vertex>
+}
+`;
+export const FALLING_F = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_fragment>
+precision highp sampler3D;
+uniform vec3 uTint;
+uniform float uAlpha, uEmbers;
+varying vec2 vQ;
+varying float vSeen, vSeed;
+${AIR}
+void main() {
+  float a = (1.0 - smoothstep(0.2, 1.0, length(vQ))) * vSeen * uAlpha;
+  float ember = uEmbers * step(0.8, vSeed);
+  vec3 c = uTint * (0.06 + 0.9 * dayLight()) + vec3(0.5, 0.55, 0.7) * uFlash;
+  c = mix(c, vec3(1.0, 0.42, 0.08), ember);
+  gl_FragColor = vec4(c, a);
+  #include <logdepthbuf_fragment>
+}
+`;

@@ -106,11 +106,15 @@ const onStep = (): void => sound.step();
 const sound: Sound = new Sound(document.getElementById('sound') as HTMLButtonElement, () => {
   const { local, controls } = app;
   const view = local?.active ? local.viewing : 'galaxy';
-  if (local) local.surface.onStep = onStep;
+  if (local) {
+    local.surface.onStep = onStep;
+    local.surface.onLightning = (s) => sound.thunder(s);
+  }
   return {
     drive: view === 'galaxy' ? controls.drive : 0,
     warp: view === 'galaxy' ? controls.warp : 0,
     wind: view === 'surface' ? local!.surface.wind : 0,
+    rain: view === 'surface' ? local!.surface.rain : 0,
     view: view === 'surface' ? 'ground' : view === 'object' ? 'hole' : view === 'galaxy' ? 'galaxy' : 'system',
   };
 });

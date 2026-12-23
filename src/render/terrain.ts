@@ -91,7 +91,7 @@ export class HeightField {
 
   private craters(x: number, z: number): number {
     let h = 0;
-    const sizes = [900, 330, 110, 36, 11];
+    const sizes = [2300, 900, 330, 110, 36, 11];
     for (let k = 0; k < sizes.length; k++) {
       const cell = sizes[k] * 3;
       const cx = Math.floor(x / cell);
@@ -99,7 +99,7 @@ export class HeightField {
       for (let i = -1; i <= 1; i++)
         for (let j = -1; j <= 1; j++) {
           const q = this.hash(cx + i, cz + j, k * 7);
-          if (q > this.t.craters * (k < 2 ? 0.45 : 0.6)) continue;
+          if (q > this.t.craters * (k < 3 ? 0.45 : 0.6)) continue;
           const r = sizes[k] * (0.45 + 0.75 * this.hash(cx + i, cz + j, k * 7 + 1));
           const dx = x - (cx + i + 0.15 + 0.7 * this.hash(cx + i, cz + j, k * 7 + 2)) * cell;
           const dz = z - (cz + j + 0.15 + 0.7 * this.hash(cx + i, cz + j, k * 7 + 3)) * cell;
@@ -107,9 +107,16 @@ export class HeightField {
           if (d2 > 3.2) continue;
           const d = Math.sqrt(d2);
           const worn = 0.35 + 0.65 * this.hash(cx + i, cz + j, k * 7 + 4);
-          const depth = Math.min(r * 0.22, 95) * worn;
+          const depth = Math.min(r * 0.22, 95 + r * 0.05) * worn;
           // a bowl with a raised rim that dies away outside
-          h += depth * (d < 1 ? -1 + 1.28 * d2 * (1.5 - 0.5 * d2) - 0.02 : 0.26 * ((1.79 - d) / 0.79) ** 2);
+          let c = d < 1 ? -1 + 1.28 * d2 * (1.5 - 0.5 * d2) - 0.02 : 0.26 * ((1.79 - d) / 0.79) ** 2;
+          if (r > 420 && d < 1) {
+            // big ones have a flat floor, a wall that slumped in steps and a mountain in the middle
+            const wall = sstep(0.55, 1, d);
+            const steps = wall + 0.05 * Math.sin(wall * 18 + 2 * this.noise(x / 190, z / 190)) * (1 - wall) * Math.min(1, wall * 6);
+            c = -1 + 1.26 * steps + 0.62 * Math.exp(-d2 * 55) * (0.75 + 0.7 * this.noise(x / 120, z / 120));
+          }
+          h += depth * c;
         }
     }
     return h;

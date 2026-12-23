@@ -37,11 +37,11 @@ export interface StarCounts {
 
 const fmt = (n: number): string => n.toLocaleString('en-US');
 
-/** Legend lines: real stars loaded / generated stars shown. */
+/** Legend lines: real stars shown / generated stars shown. */
 export function legendCounts(c: StarCounts): { real: string; generated: string } {
   const real = c.hyg + c.gaia;
   return {
-    real: real > 0 ? `${fmt(real)} real stars loaded` : 'Loading stars…',
+    real: real > 0 ? `${fmt(real)} real stars shown` : 'Loading stars…',
     generated: c.generated > 0 ? `${fmt(c.generated)} invented stars nearby` : '',
   };
 }
