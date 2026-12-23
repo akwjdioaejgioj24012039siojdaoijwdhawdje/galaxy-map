@@ -2,6 +2,7 @@ import { BufferGeometry, Color, Float32BufferAttribute, Group, LineBasicMaterial
 import { PLANET_CLASS_LABELS, planetSeed, solarTypeLabel } from '../core/planetClass';
 import { UNKNOWN, type InfoRow } from '../ui/infoPanel';
 import { el, factNodes } from '../ui/plain';
+import { nameEl } from '../ui/names';
 import { moonCountText, moonOrbits, type Moon, type MoonOrbit } from '../data/moons';
 import { createLocalSky, disposeTree, StarGlow, teffColor } from './localSky';
 import { hasTail, periodDays, SMALL_KIND, type SmallBody } from '../data/smallBodies';
@@ -413,7 +414,7 @@ export class PlanetView {
     back.addEventListener('click', () => this.handlers.onBack());
     this.panel.replaceChildren(
       back,
-      el('h2', '', info.title),
+      nameEl('h2', '', info.title),
       el('p', 'lead', info.source),
       ...(land ? [actions] : []),
       ...factNodes(info.rows),

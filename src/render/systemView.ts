@@ -26,6 +26,7 @@ import type { SystemPlanet, SystemRecord } from '../data/systems';
 import { generatePlanets } from '../gen/planets';
 import { describeStar, matchSystemByPosition, type StarContext } from '../ui/infoPanel';
 import { el } from '../ui/plain';
+import { nameEl } from '../ui/names';
 import type { StarRef } from '../ui/search';
 import { Controls } from './controls';
 import { createLocalSky, disposeTree, lightColor, StarGlow, teffColor } from './localSky';
@@ -755,7 +756,7 @@ export class SystemView {
       this.root.add(obj.group);
       const orbit = this.orbitLine(A, p.ecc ?? 0, p.orbitKnown);
       this.root.add(orbit);
-      const label = el('div', model.generated ? 'sys-label gen' : 'sys-label', p.name);
+      const label = nameEl('div', model.generated ? 'sys-label gen' : 'sys-label', p.name);
       this.labels.append(label);
       const li = this.planetListItem(p, i);
       const moons = (model.solar ? moonOrbits(p.name, 6371 * (p.radiusE ?? 1), (obj.look.rings?.outer ?? 1.3) + 0.4, 0.4) : []).map((o) => {
@@ -771,7 +772,7 @@ export class SystemView {
       this.belts = new Belts(jupiter.phase, (2 * Math.PI) / jupiter.drawP, this.host.renderer.getPixelRatio());
       this.root.add(this.belts.points);
     }
-    const starLabel = el('div', 'sys-label star', model.solar ? 'Sun' : model.title);
+    const starLabel = nameEl('div', 'sys-label star', model.solar ? 'Sun' : model.title);
     starLabel.dataset.star = '1';
     this.labels.append(starLabel);
     // time: the innermost planet goes round in ~10 s at the default speed
@@ -966,7 +967,7 @@ export class SystemView {
     if (st.spect) bits.push(`type ${st.spect}`);
     else if (st.teff !== null) bits.push(`probably type ${spectralClassFromTeff(st.teff)}`);
     if (st.teff !== null) bits.push(`${st.teffEst && !model.generated ? 'about ' : ''}${Math.round(st.teff)} K`);
-    const nodes: HTMLElement[] = [this.backBtn, el('h2', '', model.title)];
+    const nodes: HTMLElement[] = [this.backBtn, nameEl('h2', '', model.title)];
     if (bits.length) nodes.push(el('p', 'lead', `Star: ${bits.join(', ')}`));
     if (model.generated) nodes.push(el('p', 'invented', 'This star and its planets are invented.'));
     nodes.push(el('h3', '', model.planetsText.replace(' (generated)', '')));
@@ -991,7 +992,8 @@ export class SystemView {
 
   private planetListItem(p: SysPlanet, i: number): HTMLElement {
     const li = el('li');
-    const b = el('button', '', p.name);
+    const b = el('button');
+    b.append(nameEl('span', '', p.name));
     const solarType = this.model?.solar ? solarTypeLabel(p.name) : null;
     const moons = this.model?.solar ? moonsOf(p.name) : [];
     const more = moons.length ? `, ${moons.length} moon${moons.length > 1 ? 's' : ''}` : '';

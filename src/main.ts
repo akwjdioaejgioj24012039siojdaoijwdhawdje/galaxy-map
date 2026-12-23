@@ -9,13 +9,17 @@ import { StarMarker } from './ui/marker';
 import { systemModelFor } from './render/systemView';
 import { refKey, SearchBox, type StarRef } from './ui/search';
 import { MOONS } from './data/moons';
-import { arrivalPc, objectById } from './data/objects';
+import { arrivalPc, OBJECT_KIND, objectById } from './data/objects';
 import { SMALL_BODIES } from './data/smallBodies';
 import { generateSector } from './gen/sectors';
 import { generatePlanets } from './gen/planets';
 import { classifyPlanet } from './core/planetClass';
 import { looksLikePlace, type Place, placeFromHash, placeToHash } from './ui/shareLink';
 import { Sound } from './ui/sound';
+import { called, setNames } from './ui/names';
+import { LogPanel } from './ui/logPanel';
+import { Logbook, placeId, type Visit } from './data/logbook';
+import { syncLog } from './data/host';
 import { legendCounts, showIntroHint, startFpsCounter } from './ui/hud';
 
 const app = new App({
@@ -130,7 +134,7 @@ const panel = new InfoPanel(document.getElementById('info') as HTMLElement, {
 
 /** Name beside a marker: Gaia stars only have a 19-digit number, so just its end is shown. */
 const markerName = (ref: StarRef): string =>
-  ref.kind === 'gaia' ? (ref.id ? `Gaia star …${ref.id.slice(-4)}` : 'Gaia star') : starName(ref, app.starContext);
+  ref.kind === 'gaia' ? (called(starName(ref, app.starContext)) !== starName(ref, app.starContext) ? called(starName(ref, app.starContext)) : ref.id ? `Gaia star …${ref.id.slice(-4)}` : 'Gaia star') : called(starName(ref, app.starContext));
 
 /** star under the pointer, so that its marker is only reset when it changes */
 let hoverKey = '';
@@ -248,9 +252,10 @@ menuButton.addEventListener('click', () => {
 });
 window.addEventListener('keydown', (e) => {
   const key = e.key.toLowerCase();
-  if ((key !== 'h' && key !== 'm') || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (!'hml'.includes(key) || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.target instanceof HTMLInputElement && e.target.type !== 'range') return;
   if (key === 'h') toggleMenus();
+  else if (key === 'l') logPanel.toggle();
   else sound.toggle();
 });
 
@@ -269,15 +274,20 @@ function bodiesOf(ref: StarRef): string[] {
   return [...m.planets.map((p) => p.name), ...(m.solar ? [...MOONS, ...SMALL_BODIES].map((b) => b.name) : [])];
 }
 
-/** The current place as a link hash; '' when nothing is selected, null while on the way somewhere. */
-function placeHash(): string | null {
+/** What is being looked at; undefined while on the way somewhere. */
+function placeNow(): Place | null | undefined {
   let place: Place | null = selected && { ref: selected };
   if (app.local?.isOpen) {
     const v = app.local.visiting;
-    if (!v || !app.openRef) return null;
+    if (!v || !app.openRef) return undefined;
     place = { ref: app.openRef, close: true, body: v.body, ground: v.ground };
   }
-  if (!place) return '';
+  return place;
+}
+
+/** The current place as a link hash; '' when nothing is selected, null while on the way somewhere. */
+function placeHash(place = placeNow()): string | null {
+  if (!place) return place === null ? '' : null;
   return placeToHash(place, starName(place.ref, app.starContext), app.systems);
 }
 
@@ -318,11 +328,81 @@ window.addEventListener('hashchange', () => {
 });
 setInterval(() => {
   const h = opening ? null : placeHash();
+  if (!opening) writeDown();
   // a named starting view stays in the address until something is selected
   if (h === null || h === written || (h === '' && !looksLikePlace(written))) return;
   written = h;
   location.replace(`${location.href.split('#')[0]}#${h}`);
 }, 400);
+
+// --- the log of places you've been ----------------------------------------------------------------
+const log = new Logbook((() => {
+  try {
+    return localStorage;
+  } catch {
+    return null; // not allowed here
+  }
+})());
+const logPanel = new LogPanel(document.getElementById('log') as HTMLElement, document.getElementById('log-open') as HTMLButtonElement, document.getElementById('note') as HTMLElement, log, {
+  onGo: (v) => void goTo(v),
+});
+const useNames = (): void => setNames(log.all.filter((v) => v.own).map((v) => [v.name, v.own]));
+log.onChange = () => {
+  useNames();
+  if (selected) selectedMarker.set(app.refPosition(selected), markerName(selected));
+  logPanel.refresh();
+};
+useNames();
+void syncLog(log).catch((err) => console.warn('the log is only saved in this browser', err));
+
+function describePlace(place: Place): Pick<Visit, 'name' | 'what' | 'invented'> {
+  const star = starName(place.ref, app.starContext);
+  const invented = place.ref.kind === 'gen';
+  if (place.body) {
+    const moon = MOONS.find((m) => m.name === place.body);
+    const small = SMALL_BODIES.find((b) => b.name === place.body);
+    const solar = place.ref.kind === 'hyg' && place.ref.index === 0;
+    const what = solar && moon ? `Moon of ${moon.planet}` : solar && small ? 'Small world of the Sun' : `${invented ? 'Invented planet' : 'Planet'} of ${solar ? 'the Sun' : star}`;
+    return { name: place.body, what, invented };
+  }
+  if (place.ref.kind === 'object') return { name: star, what: OBJECT_KIND[objectById(place.ref.id)!.type], invented };
+  return { name: star, what: `${invented ? 'Invented. ' : ''}${describeStar(place.ref, app.starContext).lead.replace(/\.$/, '')}`, invented };
+}
+
+/** Add the place you're at to the log, once you have really got there. */
+let wroteDown = '';
+function writeDown(): void {
+  const place = placeNow();
+  const hash = place ? placeHash(place) : place === null ? '' : null;
+  if (hash === null) return;
+  if (!place || !hash || !app.hygNames) {
+    logPanel.here = wroteDown = '';
+    return;
+  }
+  if (!place.close) {
+    const o = place.ref.kind === 'object' ? objectById(place.ref.id) : undefined;
+    const at = app.refPosition(place.ref);
+    if (app.controls.warp || !(app.camera.position.distanceTo(at) < 3 * (o ? arrivalPc(o) : ARRIVAL_PC))) return;
+  }
+  if (hash === wroteDown) return;
+  wroteDown = hash;
+  const id = placeId(hash);
+  const landedBefore = log.get(id)?.landed;
+  logPanel.here = id;
+  const isNew = log.arrive({ id, ...describePlace(place), landed: !!place.ground });
+  if (isNew || (place.ground && !landedBefore)) logPanel.announce(log.get(id)!);
+}
+
+/** Go back to a place in the log. */
+async function goTo(v: Visit): Promise<void> {
+  logPanel.toggle(false);
+  const place = placeFromHash(v.id, await app.loadSystems(), bodiesOf);
+  if (!place) return;
+  if (app.local?.isOpen) await app.local.close();
+  select(place.ref);
+  if (place.body) await openFrom(place.ref, place.body);
+  else await flyTo(place.ref);
+}
 
 shareButton.addEventListener('click', async () => {
   const link = `${SHARE_URL}#${placeHash() || written}`.replace(/#$/, '');

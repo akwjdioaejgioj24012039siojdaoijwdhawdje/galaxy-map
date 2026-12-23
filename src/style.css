@@ -22,14 +22,15 @@ button { cursor: pointer; }
 :focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 
 .hud { position: fixed; z-index: 2; }
-#info, .sys-ui, .planet-panel, #intro { background: var(--slip); border-radius: 14px; }
-#info, .sys-ui, .planet-panel { top: 20px; width: 320px; max-height: calc(100% - 40px); overflow: auto; padding: 20px;
+#info, .sys-ui, .planet-panel, #intro, #log, #note { background: var(--slip); border-radius: 14px; }
+#info, .sys-ui, .planet-panel, #log { top: 20px; width: 320px; max-height: calc(100% - 40px); overflow: auto; padding: 20px;
   scrollbar-width: thin; scrollbar-color: var(--rule) transparent; }
 #info, .planet-panel { right: 20px; }
+#log { left: 20px; z-index: 4; background: #17181a; }
 .sys-ui { left: 20px; width: 290px; }
 
 /* what every panel shares */
-#info h2, .sys-ui h2, .planet-panel h2 { font-size: 27px; line-height: 1.15; font-weight: 650; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+#info h2, .sys-ui h2, .planet-panel h2, #log h2 { font-size: 27px; line-height: 1.15; font-weight: 650; letter-spacing: -0.01em; overflow-wrap: anywhere; }
 #info h2 { padding-right: 28px; }
 #info h2.long { font-size: 20px; }
 h3 { margin-top: 20px; font-size: 15px; font-weight: 650; }
@@ -53,7 +54,7 @@ h3 { margin-top: 20px; font-size: 15px; font-weight: 650; }
 .back { margin-bottom: 18px; }
 .close { border: 0; background: none; padding: 2px 8px; font-size: 22px; line-height: 1; color: var(--quiet); }
 .close:hover { color: var(--text); }
-#info .close { position: absolute; top: 18px; right: 12px; }
+:is(#info, #log) .close { position: absolute; top: 18px; right: 12px; }
 
 /* planet lists */
 .planet-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
@@ -74,6 +75,26 @@ body[data-view='planet'] .sys-ui { padding-bottom: 14px; }
 .time { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; align-items: center; margin-top: 18px; color: var(--quiet); font-size: 14px; }
 .time input { width: 100%; accent-color: var(--text); }
 .time .speed { grid-column: 2; font-variant-numeric: tabular-nums; }
+
+/* the log */
+#log h2 { padding-right: 28px; font-size: 23px; }
+.visits { margin: 14px -10px 0; }
+.visits li { display: flex; align-items: center; border-radius: 8px; }
+.visits li:hover, .visits li[aria-current] { background: var(--raised); }
+.visits button { border: 0; background: none; }
+.visits .go { flex: 1; min-width: 0; padding: 7px 4px 7px 10px; text-align: left; }
+.visits .place { display: block; overflow-wrap: anywhere; font-weight: 550; }
+.visits .type { display: block; color: var(--quiet); font-size: 13px; }
+.visits .tool { padding: 6px 7px; color: var(--quiet); font-size: 18px; line-height: 1; }
+.visits .tool.text { font-size: 13px; }
+.visits .tool:hover, .visits .tool[aria-pressed='true'] { color: var(--text); }
+.visits form { display: flex; gap: 8px; flex: 1; padding: 7px 10px; }
+.visits input { flex: 1; min-width: 0; padding: 6px 10px; border: 1px solid var(--quiet); border-radius: 8px; background: none; outline: none; }
+.visits form button { padding: 6px 12px; border-radius: 8px; background: var(--text); color: #161719; }
+#note { left: 50%; bottom: 66px; z-index: 3; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; width: max-content; max-width: calc(100vw - 24px); padding: 10px 12px 10px 18px; animation: appear 0.4s ease both; }
+#note button { padding: 6px 12px; border: 0; border-radius: 8px; background: var(--raised); font-size: 14px; white-space: nowrap; }
+#note button:hover { background: rgba(255, 255, 255, 0.17); }
+#note:not([hidden]) ~ #intro { display: none; }
 
 /* search */
 #top { top: 20px; left: 20px; width: 300px; }
@@ -155,6 +176,7 @@ body[data-menus='off'] :is(.hud:not(#tools), #tools button:not(#menus)) { displa
 #labels { transition: opacity 0.3s; }
 body[data-jump] #labels { opacity: 0; }
 #info, .planet-panel { max-height: calc(100% - 90px); }
+#log { max-height: calc(100% - 80px); }
 
 /* on the ground */
 body[data-view='surface'] .planet-panel:not(.surface-panel) { display: none; }
@@ -164,6 +186,8 @@ body[data-view='surface'] .planet-panel:not(.surface-panel) { display: none; }
 
 @media (max-width: 720px) {
   #top { left: 12px; right: 12px; top: 12px; width: auto; }
+  #log { left: 10px; right: 10px; top: 110px; width: auto; max-height: calc(100% - 122px); padding: 16px; }
+  #note { flex-wrap: wrap; bottom: calc(42vh + 20px); }
   #info, .sys-ui, .planet-panel { left: 10px; right: 10px; top: auto; bottom: 10px; width: auto; max-height: 42vh; padding: 16px; }
   #info:not([hidden]) ~ #legend, #info:not([hidden]) ~ #intro { display: none; }
   #info h2, .sys-ui h2, .planet-panel h2 { font-size: 23px; }

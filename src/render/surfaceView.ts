@@ -37,6 +37,7 @@ import type { Moon } from '../data/moons';
 import { mulberry32 } from '../gen/rng';
 import type { InfoRow } from '../ui/infoPanel';
 import { el, factNodes } from '../ui/plain';
+import { nameEl } from '../ui/names';
 import { noiseVolumeSmooth } from './noiseTexture';
 import { planetLook, PlanetObject } from './planetMaterial';
 import { solarMap } from './solarMaps';
@@ -782,12 +783,14 @@ export class SurfaceView {
       this.turnSky();
     });
     time.append(el('span', '', 'Time of day'), slider);
+    const title = el('h2', '', 'On ');
+    title.append(nameEl('span', '', name));
     const back = el('button', 'back', 'Back to space');
     back.addEventListener('click', () => this.onBack());
     const real = solarName && solarMap(solarName);
     this.panel.replaceChildren(
       back,
-      el('h2', '', `On ${name}`),
+      title,
       el('p', 'lead', matchMedia('(pointer: coarse)').matches ? 'Drag to look and pinch to zoom. Push the round stick to walk.' : 'Drag to look and scroll to zoom. WASD to walk, Shift to run, Space to jump.'),
       ...factNodes(rows),
       time,

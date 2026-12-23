@@ -6,6 +6,7 @@ import { apparentMag, estimateTeff, LY_PER_PC, spectralClassFromTeff } from '../
 import type { StarRef } from './search';
 import { hasCloseUp, OBJECT_KIND, objectById } from '../data/objects';
 import { objectRows } from '../render/objectView';
+import { called, nameEl } from './names';
 import { el, factNodes, starColourWord } from './plain';
 
 /** What the info panel needs to know about the loaded data (all optional while loading). */
@@ -254,7 +255,7 @@ export class InfoPanel {
     const close = el('button', 'close', '×');
     close.setAttribute('aria-label', 'Close');
     close.addEventListener('click', () => this.hide());
-    const nodes: HTMLElement[] = [close, el('h2', info.title.length > 18 ? 'long' : '', info.title), el('p', 'lead', info.lead)];
+    const nodes: HTMLElement[] = [close, nameEl('h2', called(info.title).length > 18 ? 'long' : '', info.title), el('p', 'lead', info.lead)];
     if (info.generated) nodes.push(el('p', 'invented', INVENTED_STAR));
     const fly = el('button', 'primary', 'Fly here');
     fly.addEventListener('click', () => this.handlers.onFly(ref));
@@ -275,7 +276,7 @@ export class InfoPanel {
       nodes.push(el('h3', '', info.planets.text.replace(' (generated)', '')));
       const ul = el('ul', 'planet-list');
       for (const n of info.planets.names) {
-        const b = el('button', '', n);
+        const b = nameEl('button', '', n);
         b.addEventListener('click', () => this.handlers.onOpenSystem(ref, n));
         const li = el('li');
         li.append(b);
@@ -284,6 +285,7 @@ export class InfoPanel {
       nodes.push(ul);
     }
     const extra: HTMLElement[] = [];
+    if (called(info.title) !== info.title) extra.push(el('p', 'ids', `On the map as ${info.title}`));
     if (info.ids) extra.push(el('p', 'ids', `Also called ${info.ids.split('; ').join(', ')}`));
     if (!info.generated && info.source) extra.push(el('p', 'ids', info.source));
     nodes.push(...factNodes(info.rows, extra));
