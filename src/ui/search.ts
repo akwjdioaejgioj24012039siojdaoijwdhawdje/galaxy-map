@@ -4,6 +4,7 @@ import { SMALL_BODIES } from '../data/smallBodies';
 import type { GenStar } from '../gen/sectors';
 import type { HygNameEntry } from '../data/hyg';
 import type { SystemRecord } from '../data/systems';
+import { FAMOUS, galaxyId, type Galaxy } from '../data/galaxies';
 
 /** What a search result / pick / info panel points at. */
 export type StarRef =
@@ -14,7 +15,9 @@ export type StarRef =
   | { kind: 'gaia'; id: string; node?: string; index?: number; pos: [number, number, number]; absMagQ: number; bpRpQ: number }
   | { kind: 'gen'; star: GenStar }
   /** a black hole, nebula, cluster... (src/data/objects.ts) */
-  | { kind: 'object'; id: string };
+  | { kind: 'object'; id: string }
+  /** another galaxy (src/data/galaxies.ts) */
+  | { kind: 'galaxy'; id: string };
 
 export function refKey(r: StarRef): string {
   switch (r.kind) {
@@ -27,6 +30,8 @@ export function refKey(r: StarRef): string {
       return `gen:${r.star.id}`;
     case 'object':
       return `object:${r.id}`;
+    case 'galaxy':
+      return `galaxy:${r.id}`;
   }
 }
 
@@ -271,10 +276,11 @@ function runSearch(index: SearchIndex, nq: string, limit: number, out: Result[],
 }
 
 /** Search sources: HYG display + catalog names, system names + alt names, planet names (incl. the Solar System's). */
-export function searchEntries(names: Map<number, HygNameEntry>, systems: readonly SystemRecord[]): IndexEntry[] {
+export function searchEntries(names: Map<number, HygNameEntry>, systems: readonly SystemRecord[], galaxies: readonly Galaxy[] = []): IndexEntry[] {
   const out: IndexEntry[] = [];
   // objects first, so that they win over a star of the same name
   for (const o of OBJECTS) for (const key of [o.name, ...o.alt]) out.push({ key, label: o.name, ref: { kind: 'object', id: o.id }, rank: 0 });
+  for (const g of galaxies) for (const key of [g.name, ...g.alt]) out.push({ key, label: g.name, ref: { kind: 'galaxy', id: g.id }, rank: /^(PGC|IC|NGC)/.test(key) ? 1 : 0 });
   for (const [i, n] of names) {
     const ref: StarRef = { kind: 'hyg', index: i };
     if (n.name) out.push({ key: n.name, label: n.name, ref, rank: /^(HD|HIP|HR|Gliese) /.test(n.name) ? 1 : 0 });
@@ -294,8 +300,10 @@ export function searchEntries(names: Map<number, HygNameEntry>, systems: readonl
 }
 
 /** Places to go, listed while the search box is empty. */
-export const suggestions = (): Result[] =>
-  PLACES.map((id) => objectById(id)!).map((o) => ({ label: o.name, ref: { kind: 'object', id: o.id }, match: OBJECT_KIND[o.type] }));
+export const suggestions = (): Result[] => [
+  ...PLACES.map((id) => objectById(id)!).map((o): Result => ({ label: o.name, ref: { kind: 'object', id: o.id }, match: OBJECT_KIND[o.type] })),
+  ...FAMOUS.map((name): Result => ({ label: name, ref: { kind: 'galaxy', id: galaxyId(name) }, match: 'Galaxy' })),
+];
 
 const U64_MAX = (1n << 64n) - 1n;
 

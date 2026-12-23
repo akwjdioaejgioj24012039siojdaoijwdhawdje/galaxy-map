@@ -1,4 +1,5 @@
 import { CubeCamera, PerspectiveCamera, Quaternion, Scene, Vector3, WebGLCubeRenderTarget, WebGLRenderer, type CubeTexture, type Points, type ShaderMaterial } from 'three';
+import { GALACTIC_CENTER_SCENE } from '../core/coords';
 import { Controls } from './controls';
 import { createStarPoints, FALLBACK_ABS_MAG, realStarFade, setMotion } from './starMaterial';
 import { LabelLayer, type LabelCandidate } from './labels';
@@ -15,6 +16,8 @@ import { AdaptiveQuality, starCeiling } from './quality';
 import { StarField } from './starField';
 import { driftOf, setYears, starAt, storeSpeed } from '../core/time';
 import { genVelocity } from '../gen/sectors';
+import { GalaxyLayer, OUTSIDE_PC } from './galaxyLayer';
+import { loadCosmos, loadGalaxies, type Galaxy } from '../data/galaxies';
 import { Constellations } from './constellations';
 import { Warp } from './warp';
 import { SectorLayer } from './sectorLayer';
@@ -30,6 +33,7 @@ export interface AppElements {
 }
 
 const FOV = 60;
+const FAR = 4e10;
 
 /** Owns renderer, scene, camera, controls and the real-star layer. */
 export class App {
@@ -69,6 +73,13 @@ export class App {
   private hygCount = 0;
   private field: StarField | null = null;
   private readonly post: Post;
+  /** the other galaxies (after the first stars) */
+  galaxies: GalaxyLayer | null = null;
+  private readonly galaxyLabels: LabelLayer;
+  private galaxiesPromise: Promise<GalaxyLayer> | null = null;
+  private cosmosAsked = false;
+  /** far enough out that galaxies, not stars, are what there is to see */
+  outside = false;
   private readonly warp = new Warp();
   /** nebulae, clusters and the marks of black holes and the like */
   objects: ObjectLayer | null = null;
@@ -88,8 +99,8 @@ export class App {
     this.renderer = new WebGLRenderer({ canvas: el.canvas, antialias: false, powerPreference: 'high-performance', logarithmicDepthBuffer: true });
     this.renderer.setClearColor(0x000000, 1);
     this.post = new Post(this.renderer);
-    // near/far span 0.0001 pc .. 200 kpc comfortably; log depth keeps precision across the range
-    this.camera = new PerspectiveCamera(FOV, 1, 1e-7, 1e7);
+    // from 20 AU to the farthest quasars; log depth keeps precision across the range
+    this.camera = new PerspectiveCamera(FOV, 1, 1e-7, FAR);
     this.controls = new Controls(this.camera, el.canvas);
     this.controls.minSpeed = 6; // pc/s: nearby stars visibly slide past
     this.labels = new LabelLayer(el.labels);
@@ -119,6 +130,7 @@ export class App {
     this.objects = new ObjectLayer(this.renderer.getPixelRatio());
     this.scene.add(this.objects.group);
     this.labels.objects = OBJECTS;
+    this.galaxyLabels = new LabelLayer(el.labels, 'galaxy-label');
   }
 
   private async loadStars(): Promise<void> {
@@ -181,9 +193,57 @@ export class App {
     return this.systemsPromise;
   }
 
+  /** The other galaxies, fetched once. */
+  loadGalaxies(): Promise<GalaxyLayer> {
+    this.galaxiesPromise ??= loadGalaxies().then((all) => {
+      const layer = new GalaxyLayer(all, this.renderer.getPixelRatio());
+      layer.setDensity(this.quality.current.density);
+      this.galaxies = layer;
+      this.scene.add(layer.group);
+      // those with a name of their own, not only a number
+      this.galaxyLabels.setCandidates(all.flatMap((g, index) => (/^(NGC|IC|PGC|UGC|ESO|HCG)/.test(g.name) ? [] : [{ index, name: g.name, x: g.pos[0], y: g.pos[1], z: g.pos[2], absMag: g.absMag, radius: g.radiusPc }])));
+      return layer;
+    });
+    return this.galaxiesPromise;
+  }
+
+  /** The marker names the selected galaxy, so its label isn't needed. */
+  nameGalaxy(selected: string): void {
+    this.galaxyLabels.skip = this.galaxies?.all.findIndex((g) => g.id === selected) ?? -1;
+  }
+
+  /** Look out for having left the Milky Way. */
+  private leaveOrEnter(): void {
+    const p = this.camera.position;
+    const [x, y, z] = GALACTIC_CENTER_SCENE;
+    const d = Math.hypot(p.x - x, p.y - y, p.z - z);
+    const outside = d > OUTSIDE_PC;
+    if (outside && !this.cosmosAsked && this.galaxies) {
+      this.cosmosAsked = true;
+      loadCosmos().then((c) => {
+        this.galaxies!.addCosmos(c);
+        this.updateStatus();
+      }).catch((err) => {
+        this.cosmosAsked = false;
+        console.error('far galaxies failed to load', err);
+      });
+    }
+    if (outside !== this.outside) {
+      this.outside = outside;
+      this.updateStatus();
+    }
+    // between galaxies there is nothing for a long way
+    const gap = this.galaxies && d > 30_000 ? Math.max(0, this.galaxies.nearestPc - this.galaxies.nearest.radiusPc) : 0;
+    this.controls.minSpeed = 6 + 0.04 * gap;
+  }
+
   private async prepareSearch(): Promise<void> {
     try {
-      const [names, systems] = await Promise.all([
+      const [galaxies, names, systems] = await Promise.all([
+        this.loadGalaxies().then((l) => l.all, (err): readonly Galaxy[] => {
+          console.error('galaxies failed to load', err);
+          return [];
+        }),
         // without the names file the index still covers the exoplanet systems
         this.namesPromise!.catch(() => new Map<number, HygNameEntry>()),
         this.loadSystems().catch((err) => {
@@ -193,7 +253,7 @@ export class App {
       ]);
       // let frames render before the one-off index build (~250 ms for ~230k names)
       await new Promise((r) => setTimeout(r, 50));
-      this.searchIndex = buildIndex(searchEntries(names, systems));
+      this.searchIndex = buildIndex(searchEntries(names, systems, galaxies));
       this.onSearchReady?.();
     } catch (err) {
       console.error('search index failed to build', err);
@@ -202,7 +262,7 @@ export class App {
 
   /** Data the info panel reads. */
   get starContext(): StarContext {
-    return { hyg: this.hyg, hygNames: this.hygNames, systems: this.systems, hygSystem: this.hygSystem };
+    return { hyg: this.hyg, hygNames: this.hygNames, systems: this.systems, hygSystem: this.hygSystem, galaxies: this.galaxies?.all };
   }
 
   /** Loaded Gaia star with this source_id as a search result, or null. */
@@ -222,6 +282,10 @@ export class App {
     };
     const label = starName(ref, this.starContext);
     return { label, ref, match: label };
+  }
+
+  galaxy(id: string): Galaxy | undefined {
+    return this.galaxies?.all.find((g) => g.id === id);
   }
 
   /** Scene position of any star reference (NaN if its data is not loaded). */
@@ -249,6 +313,10 @@ export class App {
         const o = objectById(ref.id);
         return o ? out.set(...o.pos) : out.set(NaN, NaN, NaN);
       }
+      case 'galaxy': {
+        const g = this.galaxy(ref.id);
+        return g ? out.set(...g.pos) : out.set(NaN, NaN, NaN);
+      }
     }
   }
 
@@ -258,7 +326,7 @@ export class App {
   /** Fade to the system view of `ref` (optionally straight into one of its planets by name). */
   async openSystem(ref: StarRef, opts: { planet?: string } = {}): Promise<void> {
     const object = ref.kind === 'object' ? objectById(ref.id) : undefined;
-    if (object && !hasCloseUp(object)) return;
+    if (ref.kind === 'galaxy' || (object && !hasCloseUp(object))) return;
     // HYG stars learn their planets from systems.json
     await this.loadSystems().catch((err) => console.error('systems.json failed to load', err));
     // the sky there is a picture of the galaxy: wait until all of it is there
@@ -271,7 +339,7 @@ export class App {
   }
 
   private updateStatus(): void {
-    this.onCounts?.({ hyg: this.hygCount, gaia: this.gaia.shownStarCount, generated: this.generated.shownStarCount });
+    this.onCounts?.({ hyg: this.hygCount, gaia: this.gaia.shownStarCount, generated: this.generated.shownStarCount, galaxies: this.outside ? (this.galaxies?.shownCount ?? 0) : 0 });
   }
 
   /** Fade the real-star layers out in far views (6..20 kpc from the Sun); the "Sol" label stays. */
@@ -360,7 +428,12 @@ export class App {
     this.controls.update(dt);
     this.warp.update(this.camera, FOV / this.lens, this.controls.warp, dt);
     this.drawGalaxy();
+    this.leaveOrEnter();
+    // stars and nebulae have no names out here
+    this.labels.off = this.outside;
     this.labels.update(this.camera, this.width, this.height);
+    this.galaxyLabels.limit = this.outside ? 11 : 7.5;
+    this.galaxyLabels.update(this.camera, this.width, this.height);
     if (this.objects) this.objects.shown = this.labels.shownObjects;
     this.onFrame?.(this.camera, this.width, this.height);
   }
@@ -407,10 +480,13 @@ export class App {
   private readonly drawGalaxy = (): void => {
     this.updateRealFade();
     this.gaia.update(this.camera, this.height);
-    this.generated.update(this.camera);
+    this.generated.group.visible = !this.outside;
+    if (!this.outside) this.generated.update(this.camera);
+    this.galaxies?.update(this.camera, this.height);
     this.glow?.update(this.camera, this.height);
     this.field?.update(this.camera, this.realFade);
-    this.objects?.update(this.camera, this.height);
+    if (this.objects) this.objects.group.visible = !this.outside;
+    if (!this.outside) this.objects?.update(this.camera, this.height);
     this.constellations?.update(this.camera.position);
     this.post.view('galaxy', () => {
       this.glow?.render(this.renderer, this.camera);
@@ -428,7 +504,7 @@ export class App {
   /** A picture of the whole sky as seen from a place in the galaxy. */
   private readonly skyFrom = (at: Vector3): CubeTexture => {
     this.skyTarget ??= new WebGLCubeRenderTarget(this.width > 720 ? 1536 : 1024);
-    const faces = new CubeCamera(1e-7, 1e7, this.skyTarget);
+    const faces = new CubeCamera(1e-7, FAR, this.skyTarget);
     faces.coordinateSystem = this.renderer.coordinateSystem;
     faces.updateCoordinateSystem();
     faces.updateMatrixWorld(true);
@@ -455,6 +531,7 @@ export class App {
         }
         this.field?.update(cam, this.realFade);
         this.objects?.update(cam, size);
+        this.galaxies?.update(cam, size);
         this.glow?.update(cam, size);
         this.glow?.render(r, cam);
         r.setRenderTarget(this.skyTarget, i);
@@ -469,7 +546,7 @@ export class App {
     return this.skyTarget.texture;
   };
   private skyTarget: WebGLCubeRenderTarget | null = null;
-  private readonly skyCamera = new PerspectiveCamera(90, 1, 1e-7, 1e7);
+  private readonly skyCamera = new PerspectiveCamera(90, 1, 1e-7, FAR);
 
   private readonly resize = (): void => {
     this.width = window.innerWidth;
@@ -485,6 +562,8 @@ export class App {
     this.generated.setPixelRatio(pr);
     this.field?.setPixelRatio(pr);
     this.objects?.setPixelRatio(pr);
+    this.galaxies?.setPixelRatio(pr);
+    this.galaxies?.setDensity(this.shotRatio ? 1 : this.quality.current.density);
     this.systemLayer?.setPixelRatio(pr);
     this.field?.setDensity(this.shotRatio ? 1 : this.quality.current.density);
     this.glow?.setSize(this.width, this.height, pr);

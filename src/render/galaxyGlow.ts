@@ -24,6 +24,7 @@ import {
   type Texture,
   type WebGLRenderer,
 } from 'three';
+import { outside } from './galaxyLayer';
 import { GALACTIC_CENTER_SCENE } from '../core/coords';
 import { noiseVolume } from './noiseTexture';
 import { ARM_PITCH_DEG, armInfo, BAR_ANGLE_DEG, galactocentricToScene } from '../gen/galaxyModel';
@@ -609,7 +610,7 @@ export class GalaxyGlow {
     const local = 1 - smooth(6000, 15000, cam.length());
     const dGC = cam.distanceTo(GC);
     const inside = 1 - smooth(14000, 30000, dGC);
-    const exposure = EXPOSURE * (1 - (1 - INSIDE_EXPOSURE) * inside);
+    const exposure = EXPOSURE * (1 - (1 - INSIDE_EXPOSURE) * inside) * (1 - outside(dGC));
     this.composite.material.uniforms.uExposure.value = exposure;
     this.composite.material.uniforms.uCeiling.value = CEILING - (CEILING - INSIDE_CEILING) * inside;
     this.drawn = glowDrawn(exposure);

@@ -33,12 +33,15 @@ export interface StarCounts {
   gaia: number;
   /** generated stars currently shown */
   generated: number;
+  /** galaxies drawn, when you are outside the Milky Way */
+  galaxies?: number;
 }
 
 const fmt = (n: number): string => n.toLocaleString('en-US');
 
 /** Legend lines: real stars shown / generated stars shown. */
 export function legendCounts(c: StarCounts): { real: string; generated: string } {
+  if (c.galaxies) return { real: `${fmt(c.galaxies)} real galaxies shown`, generated: '' };
   const real = c.hyg + c.gaia;
   return {
     real: real > 0 ? `${fmt(real)} real stars shown` : 'Loading stars…',

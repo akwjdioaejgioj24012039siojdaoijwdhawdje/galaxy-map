@@ -22,6 +22,8 @@ import { Logbook, placeId, type Visit } from './data/logbook';
 import { saveFile, syncLog } from './data/host';
 import { PhotoMode } from './ui/photo';
 import { TimePanel } from './ui/timePanel';
+import { galaxyArrival } from './render/galaxyLayer';
+import { KIND_WORDS } from './data/galaxies';
 import { SHAPES } from './render/constellations';
 import { starAt } from './core/time';
 import { LY_PER_PC } from './core/starPhysics';
@@ -148,13 +150,17 @@ const markerName = (ref: StarRef): string =>
 /** star under the pointer, so that its marker is only reset when it changes */
 let hoverKey = '';
 
+const radiusOf = (ref: StarRef | null): number => (ref?.kind === 'galaxy' ? (app.galaxy(ref.id)?.radiusPc ?? 0) : 0);
+
 function showSelection(): void {
   const at = selected && app.refPosition(selected);
   app.controls.target = at && Number.isFinite(at.x) ? at.clone() : null;
   selectedMarker.inset = hoverMarker.inset = selected && innerWidth > 720 && document.body.dataset.menus !== 'off' ? 340 : 0;
+  selectedMarker.radius = radiusOf(selected);
   selectedMarker.set(at, selected ? markerName(selected) : '');
   app.labels.skipObject = selected?.kind === 'object' ? selected.id : '';
   app.labels.skip = selected?.kind === 'hyg' ? selected.index : -1;
+  app.nameGalaxy(selected?.kind === 'galaxy' ? selected.id : '');
   hoverMarker.set(null);
   hoverKey = '';
   app.systemLayer?.setSelected(selected?.kind === 'system' ? selected.index : -1);
@@ -174,11 +180,17 @@ function select(ref: StarRef): void {
   }
 }
 
+/** How far from its middle to stop, pc. */
+function stopAt(ref: StarRef): number {
+  if (ref.kind === 'object') return arrivalPc(objectById(ref.id)!);
+  const g = ref.kind === 'galaxy' ? app.galaxy(ref.id) : undefined;
+  return g ? galaxyArrival(g) : ARRIVAL_PC;
+}
+
 function flyTo(ref: StarRef): Promise<void> {
   const p = app.refPosition(ref);
   if (![p.x, p.y, p.z].every(Number.isFinite)) return Promise.resolve();
-  const o = ref.kind === 'object' ? objectById(ref.id) : undefined;
-  const stop = o ? arrivalPc(o) : ARRIVAL_PC;
+  const stop = stopAt(ref);
   return calm.matches ? app.controls.flyTo(p, stop) : app.controls.warpTo(p, stop);
 }
 
@@ -203,7 +215,7 @@ const picker = new Picker(
   app.renderer.domElement,
   app.camera,
   // faded-out real stars (far views) are not pickable
-  () => ({ hyg: app.hygPoints?.visible === false ? null : app.hyg, gaia: app.gaia, generated: app.generated, systems: app.systemLayer, objects: app.objects }),
+  () => ({ hyg: app.hygPoints?.visible === false ? null : app.hyg, gaia: app.gaia, generated: app.generated, systems: app.systemLayer, objects: app.objects, galaxies: app.galaxies, outside: app.outside }),
   {
     onHover(ref) {
       const show = ref && !app.local?.isOpen && !(selected && refKey(ref) === refKey(selected)) ? ref : null;
@@ -211,6 +223,7 @@ const picker = new Picker(
       if (key === hoverKey) return;
       hoverKey = key;
       app.renderer.domElement.style.cursor = show ? 'pointer' : '';
+      hoverMarker.radius = radiusOf(show);
       hoverMarker.set(show && app.refPosition(show), show ? markerName(show) : '');
     },
     onSelect: (ref) => {
@@ -281,7 +294,7 @@ let opening = 0;
 
 /** Planets, moons and asteroids that can be visited around a star. */
 function bodiesOf(ref: StarRef): string[] {
-  if (ref.kind === 'object') return [];
+  if (ref.kind === 'object' || ref.kind === 'galaxy') return [];
   const m = systemModelFor(ref, app.starContext);
   return [...m.planets.map((p) => p.name), ...(m.solar ? [...MOONS, ...SMALL_BODIES].map((b) => b.name) : [])];
 }
@@ -312,15 +325,14 @@ async function openLink(hash: string): Promise<void> {
   try {
     await app.ready;
     statusLine.textContent = 'Opening the link…';
-    const [systems] = await Promise.all([app.loadSystems(), app.loadNames().catch(() => {})]);
+    const [systems] = await Promise.all([app.loadSystems(), app.loadNames().catch(() => {}), hash.startsWith('g-') ? app.loadGalaxies() : null]);
     if (mine !== opening) return;
     const place = placeFromHash(hash, systems, bodiesOf);
     const at = place && app.refPosition(place.ref);
     if (!place || !at || !Number.isFinite(at.x)) return failed('This link doesn’t lead anywhere on the map.');
     if (app.local?.isOpen) await app.local.close();
     select(place.ref);
-    const o = place.ref.kind === 'object' ? objectById(place.ref.id) : undefined;
-    app.controls.setView(at, o ? arrivalPc(o) : ARRIVAL_PC, at.lengthSq() ? at.clone().normalize() : GC_DIR);
+    app.controls.setView(at, stopAt(place.ref), at.lengthSq() ? at.clone().normalize() : GC_DIR);
     if (place.close) await app.openSystem(place.ref, { planet: place.body });
     if (place.ground) await app.local?.land();
     statusLine.textContent = '';
@@ -378,6 +390,7 @@ function describePlace(place: Place): Pick<Visit, 'name' | 'what' | 'invented'> 
     return { name: place.body, what, invented };
   }
   if (place.ref.kind === 'object') return { name: star, what: OBJECT_KIND[objectById(place.ref.id)!.type], invented };
+  if (place.ref.kind === 'galaxy') return { name: star, what: KIND_WORDS[app.galaxy(place.ref.id)!.kind], invented };
   return { name: star, what: `${invented ? 'Invented. ' : ''}${describeStar(place.ref, app.starContext).lead.replace(/\.$/, '')}`, invented };
 }
 
@@ -392,9 +405,8 @@ function writeDown(): void {
     return;
   }
   if (!place.close) {
-    const o = place.ref.kind === 'object' ? objectById(place.ref.id) : undefined;
     const at = app.refPosition(place.ref);
-    if (app.controls.warp || !(app.camera.position.distanceTo(at) < 3 * (o ? arrivalPc(o) : ARRIVAL_PC))) return;
+    if (app.controls.warp || !(app.camera.position.distanceTo(at) < 3 * stopAt(place.ref))) return;
   }
   if (hash === wroteDown) return;
   wroteDown = hash;

@@ -46,6 +46,8 @@ function starPart(ref: StarRef, name: string, systems: readonly SystemRecord[] |
     }
     case 'object':
       return `o-${ref.id}`;
+    case 'galaxy':
+      return `g-${ref.id}`;
   }
 }
 
@@ -69,6 +71,7 @@ function starFrom(s: string, systems: readonly SystemRecord[]): StarRef | null {
     const id = rest.join('-');
     return objectById(id) ? { kind: 'object', id } : null;
   }
+  if (kind === 'g') return rest.length ? { kind: 'galaxy', id: rest.join('-') } : null;
   if (kind === 'gaia' && rest.length === 6 && /^\d{1,20}$/.test(rest[0])) {
     const [x, y, z, absMagQ, bpRpQ] = rest.slice(1).map(unint);
     const byte = (v: number): boolean => v >= 0 && v <= 255;
@@ -86,7 +89,7 @@ function starFrom(s: string, systems: readonly SystemRecord[]): StarRef | null {
   return null;
 }
 
-export const looksLikePlace = (hash: string): boolean => /^(h\d|(sys|gaia|gen|o)-)/.test(hash);
+export const looksLikePlace = (hash: string): boolean => /^(h\d|(sys|gaia|gen|o|g)-)/.test(hash);
 
 /** The place a link points to, or null. `bodies`: names of the planets, moons and asteroids of a star. */
 export function placeFromHash(hash: string, systems: readonly SystemRecord[], bodies: (ref: StarRef) => string[]): Place | null {

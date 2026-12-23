@@ -132,8 +132,8 @@ body[data-view='planet'] .sys-ui { padding-bottom: 14px; }
 
 /* names and markers in the sky */
 #labels, .sys-labels { position: fixed; inset: 0; z-index: 1; pointer-events: none; overflow: hidden; }
-.star-label, .sys-label, .marker { position: absolute; left: 0; top: 0; white-space: nowrap; will-change: transform; text-shadow: 0 0 3px #000, 0 0 7px #000; }
-.star-label { padding-left: 10px; margin-top: -10px; font-size: 13px; color: rgba(241, 239, 234, 0.76); }
+.star-label, .galaxy-label, .sys-label, .marker { position: absolute; left: 0; top: 0; white-space: nowrap; will-change: transform; text-shadow: 0 0 3px #000, 0 0 7px #000; }
+.star-label, .galaxy-label { padding-left: 10px; margin-top: -10px; font-size: 13px; color: rgba(241, 239, 234, 0.76); }
 /* marks of objects that aren't stars: a hole, a flash, a cloud, a swarm */
 .object-mark { position: absolute; left: 0; top: 0; white-space: nowrap; will-change: transform; font-size: 13px; color: rgba(241, 239, 234, 0.86); text-shadow: 0 0 3px #000, 0 0 7px #000; }
 .object-mark i { position: absolute; left: -7px; top: -7px; width: 14px; height: 14px; border-radius: 50%; }
@@ -160,6 +160,10 @@ body[data-view='planet'] .sys-ui { padding-bottom: 14px; }
 /* a dot, since a faint star can be hard to see inside its ring */
 .marker.selected i::after { content: ''; position: absolute; inset: calc(50% - 1.5px); border-radius: 50%; background: #fff; }
 .marker.selected.edge i::after { display: none; }
+/* around a galaxy */
+.marker.wide i, .marker.selected.wide i { left: calc(-1 * var(--r)); top: calc(-1 * var(--r)); width: calc(2 * var(--r)); height: calc(2 * var(--r)); border-width: 1.5px; box-shadow: none; opacity: 0.7; }
+.marker.selected.wide i::after { display: none; }
+.marker.wide .marker-name, .marker.selected.wide .marker-name { left: 0; right: auto; top: calc(var(--r) + 6px); transform: translateX(-50%); }
 /* out of view: an arrow on the border, pointing at the star */
 .marker.selected.edge i { left: -8px; top: -9px; width: 0; height: 0; border: 9px solid transparent; border-left: 16px solid var(--pick); border-right: 0; border-radius: 0; box-shadow: none; animation: none; transform: rotate(var(--turn)); }
 .sys-hover-ring { position: absolute; left: 0; top: 0; border: 1.5px solid rgba(241, 239, 234, 0.75); border-radius: 50%; }

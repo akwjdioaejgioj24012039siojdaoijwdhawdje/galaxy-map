@@ -8,6 +8,8 @@ export interface LabelCandidate {
   y: number;
   z: number;
   absMag: number;
+  /** pc: from close by, the name goes below it */
+  radius?: number;
   /** Always labelled (e.g. the Sun), ahead of everything else. */
   always?: boolean;
 }
@@ -23,6 +25,7 @@ export function rankLabels(
   cands: readonly LabelCandidate[],
   cam: { x: number; y: number; z: number },
   max = MAX_LABELS,
+  limit = LABEL_MAG_LIMIT,
 ): LabelCandidate[] {
   const scored: { c: LabelCandidate; m: number }[] = [];
   for (const c of cands) {
@@ -31,7 +34,7 @@ export function rankLabels(
     // near stars always come first (nearest first), then the rest by apparent magnitude
     if (c.always) scored.push({ c, m: -2000 });
     else if (d <= LABEL_NEAR_PC) scored.push({ c, m: -1000 + d });
-    else if (m <= LABEL_MAG_LIMIT) scored.push({ c, m });
+    else if (m <= limit) scored.push({ c, m });
   }
   scored.sort((a, b) => a.m - b.m);
   return scored.slice(0, max).map((s) => s.c);
@@ -52,7 +55,12 @@ export class LabelLayer {
   private readonly marks = new Map<string, HTMLDivElement>();
   private readonly v = new Vector3();
 
-  constructor(private readonly root: HTMLElement) {}
+  /** faintest that is labelled */
+  limit = LABEL_MAG_LIMIT;
+  /** no labels at all */
+  off = false;
+
+  constructor(private readonly root: HTMLElement, private readonly cls = 'star-label') {}
 
   setCandidates(cands: LabelCandidate[]): void {
     this.cands = cands;
@@ -66,18 +74,21 @@ export class LabelLayer {
   update(camera: PerspectiveCamera, width: number, height: number): void {
     const cam = camera.position;
     // rank a few extra so labels behind the camera / off-screen don't eat the budget
-    const ranked = rankLabels(this.cands, cam, MAX_LABELS * 3);
+    const ranked = this.off ? [] : rankLabels(this.cands, cam, MAX_LABELS * 3, this.limit);
     let used = 0;
     const placed: [number, number, number][] = [];
     this.placeObjects(camera, width, height, placed);
     for (const c of ranked) {
       if (used >= MAX_LABELS) break;
       if (c.index === this.skip) continue;
+      const near = c.radius ? c.radius / camera.position.distanceTo(this.v.set(c.x, c.y, c.z)) : 0;
       this.v.set(c.x, c.y, c.z).project(camera);
       if (this.v.z > 1 || this.v.z < -1 || Math.abs(this.v.x) > 1 || Math.abs(this.v.y) > 1) continue;
-      const px = ((this.v.x + 1) / 2) * width;
-      const py = ((1 - this.v.y) / 2) * height;
       const w = 16 + 7 * c.name.length;
+      const r = (near * height) / 2 / Math.tan((camera.fov * Math.PI) / 360);
+      if (r > height * 0.45) continue;
+      const px = ((this.v.x + 1) / 2) * width - (r > 14 ? w / 2 : 0);
+      const py = ((1 - this.v.y) / 2) * height + (r > 14 ? r * 0.85 + 12 : 0);
       if (placed.some(([x, y, pw]) => Math.abs(y - py) < 16 && px < x + pw && x < px + w)) continue;
       placed.push([px, py, w]);
       const el = this.pool[used] ?? this.makeLabel();
@@ -105,6 +116,10 @@ export class LabelLayer {
     }
     for (const o of this.objects) {
       let m = this.marks.get(o.id);
+      if (this.off) {
+        if (m) m.style.display = 'none';
+        continue;
+      }
       this.v.set(...o.pos);
       const dist = camera.position.distanceTo(this.v);
       const near = o.radiusPc ? dist / o.radiusPc : Infinity;
@@ -139,7 +154,7 @@ export class LabelLayer {
 
   private makeLabel(): HTMLDivElement {
     const el = document.createElement('div');
-    el.className = 'star-label';
+    el.className = this.cls;
     this.root.appendChild(el);
     this.pool.push(el);
     return el;

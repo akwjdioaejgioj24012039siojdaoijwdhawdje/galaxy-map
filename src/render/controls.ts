@@ -1,7 +1,7 @@
 import { Quaternion, Vector3, type PerspectiveCamera } from 'three';
 
 export const MIN_DISTANCE = 0.0001; // pc (~20 AU)
-export const MAX_DISTANCE = 200_000; // pc (200 kpc)
+export const MAX_DISTANCE = 1.6e10; // pc: past the farthest quasar
 
 const clampDist = (d: number): number => Math.min(MAX_DISTANCE, Math.max(MIN_DISTANCE, d));
 const easeInOutCubic = (t: number): number => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);

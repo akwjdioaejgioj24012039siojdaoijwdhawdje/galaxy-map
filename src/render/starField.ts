@@ -1,5 +1,6 @@
 import { AdditiveBlending, BufferAttribute, BufferGeometry, Group, Points, ShaderMaterial, Vector2, Vector3, type PerspectiveCamera, type Texture } from 'three';
 import { GALACTIC_CENTER_SCENE } from '../core/coords';
+import { outside } from './galaxyLayer';
 import { ARM_PITCH_DEG, ARM_REF_R } from '../gen/galaxyModel';
 import { mulberry32 } from '../gen/rng';
 
@@ -174,7 +175,9 @@ export class StarField {
   update(camera: PerspectiveCamera, realFade: number): void {
     const p = camera.position;
     const [gx, gy, gz] = GALACTIC_CENTER_SCENE;
-    const thin = farThinning(Math.hypot(p.x - gx, p.y - gy, p.z - gz));
+    const dGC = Math.hypot(p.x - gx, p.y - gy, p.z - gz);
+    this.group.visible = outside(dGC) < 1;
+    const thin = farThinning(dGC);
     for (const { period, material, points } of this.levels) {
       const u = material.uniforms;
       u.uFade.value = levelFade(period, p.y - GALACTIC_CENTER_SCENE[1]);

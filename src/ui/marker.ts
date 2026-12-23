@@ -49,6 +49,8 @@ export class StarMarker {
 
   /** px at the right covered by a panel: names flip to the left before it */
   inset = 0;
+  /** size (pc) of a target that is more than a point: from close by, the ring goes around it */
+  radius = 0;
 
   constructor(
     root: HTMLElement,
@@ -86,7 +88,12 @@ export class StarMarker {
     if (!this.target) return;
     const tanY = Math.tan((camera.fov * Math.PI) / 360);
     const p = placeMarker(this.v.copy(this.target).applyMatrix4(camera.matrixWorldInverse), tanY * camera.aspect, tanY, width, height);
-    this.el.hidden = p.edge && !this.edges;
+    const r = p.edge ? 0 : ((this.radius / camera.position.distanceTo(this.target)) * height) / 2 / tanY;
+    const wide = r > 20;
+    // around you: nothing left to point at
+    this.el.hidden = (p.edge && !this.edges) || r > height * 0.46;
+    this.el.classList.toggle('wide', wide);
+    if (wide) this.el.style.setProperty('--r', `${r.toFixed(1)}px`);
     this.el.classList.toggle('edge', p.edge);
     this.el.classList.toggle('flip', p.x + 30 + this.name.offsetWidth > width - this.inset);
     this.el.style.transform = `translate(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px)`;

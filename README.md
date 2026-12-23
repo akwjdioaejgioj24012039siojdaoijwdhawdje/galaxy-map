@@ -1,6 +1,6 @@
 # Galaxy Map
 
-A 3D map of the Milky Way that runs in the browser. Real stars stream in as you fly, real exoplanets orbit their stars, and planets we have no pictures of get a surface generated to fit what is known about them.
+A 3D map of the Milky Way, and of the galaxies around it, that runs in the browser. Real stars stream in as you fly, real exoplanets orbit their stars, and planets we have no pictures of get a surface generated to fit what is known about them.
 
 ## What is real and what is generated
 
@@ -13,6 +13,8 @@ A 3D map of the Milky Way that runs in the browser. Real stars stream in as you 
 | 18 asteroids, dwarf planets, comets and interstellar visitors | Real orbits (JPL); real maps of Ceres and Vesta, other surfaces **generated** |
 | Stars far from the Sun, and their planets | **Generated** from a Milky Way density model, the same every visit |
 | The glowing galaxy: arms, bar, dust, and the specks of background stars | **Generated** from the same model |
+| 10,238 other galaxies you can fly to | OpenNGC: real places, sizes, tilts and types; arms, clouds and single stars **generated** |
+| 600,000 far galaxies and quasars | Redshifts from DESI DR1 and SDSS DR18, a fair sample of 19 million |
 | Surfaces of the Solar System's planets, Pluto and 14 moons | Real maps (Solar System Scope, USGS); see CREDITS.md |
 | Surfaces of 8 more moons (Deimos, Mimas, Proteus and Uranus's five) | **Generated**; the moons are real |
 | Every other planet's surface | **Generated** from size, mass, temperature and star |
@@ -39,6 +41,7 @@ Needs numpy, pandas, scipy, pyarrow, requests and astropy-healpix. The scripts r
 - `raw/src/hyg_v41.csv` from <https://raw.githubusercontent.com/astronexus/HYG-Database/main/hyg/CURRENT/hygdata_v41.csv>
 - `raw/src/oec.xml.gz` from <https://raw.githubusercontent.com/OpenExoplanetCatalogue/oec_gzip/master/systems.xml.gz>
 - `raw/gaia_dr4/`, which `fetch_gaia.py` fills, and `raw/gaia_dr4_motion/`, which `fetch_motion.py` fills
+- `raw/galaxies/`, which `fetch_galaxies.py` fills
 
 Three Python tests need the exoplanet file and are skipped without it. Order matters: `exoplanets` updates flags in the file `hyg` writes.
 
@@ -49,6 +52,8 @@ python3 -m pipeline.hyg
 python3 -m pipeline.gaia_octree     # MAX_STARS sets how many Gaia stars ship
 python3 -m pipeline.exoplanets
 python3 -m pipeline.motion          # adds movements to the planet systems
+python3 pipeline/fetch_galaxies.py  # redshifts and the list of nearby galaxies
+python3 -m pipeline.galaxies
 python3 pipeline/solar_maps.py SRC_DIR USGS_DIR   # planet and moon maps; sources in the script
 ```
 
@@ -63,9 +68,11 @@ answered `.bin` requests with HTTP 415 when checked.
 - Proxima Centauri's planets are listed under the Alpha Centauri system.
 - You can land on rocky planets, moons and asteroids, but the shape of the ground is invented, also where a real map gives its colour.
 - Black holes, nebulae and clusters are in their real places, but the detail of clouds, discs and most small bodies is invented, and says so.
+- Distances of most galaxies come from how fast they move away from us, so they say “about”. Which side of a disc faces us is a guess.
+- The far galaxies fill only the parts of the sky that the surveys have looked at.
 - Asteroids and comets follow their real paths, but nothing is where it is today.
 
 ## Credits
 
-Made with real data from ESA's Gaia mission, the HYG database, the Open Exoplanet Catalogue, Solar System Scope and USGS
+Made with real data from ESA's Gaia mission, the HYG database, the Open Exoplanet Catalogue, OpenNGC, DESI, SDSS, Solar System Scope and USGS
 Astrogeology. Sources, licences and the changes made to each are in [CREDITS.md](CREDITS.md).

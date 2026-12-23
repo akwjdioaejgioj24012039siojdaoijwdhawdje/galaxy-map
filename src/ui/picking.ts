@@ -4,6 +4,7 @@ import type { OctreeLayer } from '../render/octreeLayer';
 import type { SectorLayer } from '../render/sectorLayer';
 import type { ObjectLayer } from '../render/objectLayer';
 import type { SystemLayer } from '../render/systemLayer';
+import type { GalaxyLayer } from '../render/galaxyLayer';
 import { ConePick } from '../render/pickCone';
 import { driftOf } from '../core/time';
 import { DEFAULT_MAG_LIMIT, FALLBACK_ABS_MAG } from '../render/starMaterial';
@@ -24,6 +25,9 @@ export interface PickSources {
   generated: SectorLayer;
   systems: SystemLayer | null;
   objects?: ObjectLayer | null;
+  galaxies?: GalaxyLayer | null;
+  /** outside the Milky Way only galaxies can be picked */
+  outside?: boolean;
 }
 
 /** HYG star in the cone that is drawn visibly (apparent mag <= the HYG magLimit), brightest first. */
@@ -41,6 +45,10 @@ export function pickHyg(stars: DecodedStars, ray: Ray, maxAngle: number): { inde
 /** The star under the ray across all layers: an exoplanet-host marker if one is in the cone (markers are
  *  explicit UI targets), else the visible star that looks brightest (HYG, Gaia, generated). */
 export function pickStar(src: PickSources, ray: Ray, maxAngle: number): StarRef | null {
+  if (src.outside) {
+    const g = src.galaxies?.pick(ray, maxAngle * 1.3);
+    return g ? { kind: 'galaxy', id: g.id } : null;
+  }
   // the marks of objects are bigger than a star
   const object = src.objects?.pick(ray, maxAngle * 1.6);
   if (object) return { kind: 'object', id: object.id };
@@ -72,7 +80,10 @@ export function pickStar(src: PickSources, ray: Ray, maxAngle: number): StarRef 
   }
   const s = src.generated.pick(ray, maxAngle);
   if (s && s.mag < bestMag) best = { kind: 'gen', star: s.star };
-  return best;
+  if (best) return best;
+  // from in here only the brightest galaxies stand out
+  const other = src.galaxies?.pick(ray, maxAngle, 9);
+  return other && other.id !== 'milky-way' ? { kind: 'galaxy', id: other.id } : null;
 }
 
 export interface PickerHandlers {

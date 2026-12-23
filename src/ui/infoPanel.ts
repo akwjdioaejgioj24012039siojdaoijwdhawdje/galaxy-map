@@ -6,6 +6,7 @@ import { apparentMag, estimateTeff, LY_PER_PC, spectralClassFromTeff } from '../
 import type { StarRef } from './search';
 import { hasCloseUp, OBJECT_KIND, objectById } from '../data/objects';
 import { objectRows } from '../render/objectView';
+import { ABOUT, KIND_WORDS, type Galaxy } from '../data/galaxies';
 import { called, nameEl } from './names';
 import { el, factNodes, starColourWord } from './plain';
 
@@ -16,6 +17,7 @@ export interface StarContext {
   systems: SystemRecord[] | null;
   /** HYG index -> systems.json index */
   hygSystem: Map<number, number> | null;
+  galaxies?: readonly Galaxy[];
 }
 
 export interface InfoRow {
@@ -54,6 +56,20 @@ const fmt = (v: number | null | undefined, digits = 2): string =>
   v === null || v === undefined || !Number.isFinite(v) ? UNKNOWN : v.toFixed(digits);
 const sig = (v: number): string =>
   Math.abs(v) >= 1000 ? Math.round(v).toLocaleString('en-US') : Number(v.toPrecision(3)).toString();
+
+/** 2540000 -> "2.54 million" */
+function bigText(v: number, unit: string): string {
+  if (v < 1e6) return `${Number(v.toPrecision(2)).toLocaleString('en-US')}${unit}`;
+  const [n, word] = v < 1e9 ? [v / 1e6, 'million'] : [v / 1e9, 'billion'];
+  return `${Number(n.toPrecision(3))} ${word}${unit}`;
+}
+
+/** Years since the light left a galaxy that is `ly` light-years away now: fewer than that, as space has grown since. */
+export function lookBack(ly: number): number {
+  const hubbleLy = 13.97e9;
+  const z = ly / hubbleLy;
+  return ly * (1 - z / 2);
+}
 
 function distanceText(d: number): string {
   if (!Number.isFinite(d)) return UNKNOWN;
@@ -110,6 +126,8 @@ export function starName(ref: StarRef, ctx: StarContext): string {
       return ref.star.id;
     case 'object':
       return objectById(ref.id)?.name ?? ref.id;
+    case 'galaxy':
+      return ctx.galaxies?.find((g) => g.id === ref.id)?.name ?? ref.id;
   }
 }
 
@@ -140,6 +158,24 @@ export function describeStar(ref: StarRef, ctx: StarContext): StarInfo {
       planets: { text: '', gen: false, names: [] }, pos: o.pos, closeUp: hasCloseUp(o) ? 'See it up close' : null,
       ...(o.type === 'nebula' && { note: 'Its place, size and main colours are real. The detail of the cloud is invented.' }),
       ...(o.type === 'globular' && { note: 'The cluster is real. Its single stars are invented and can’t be selected.' }),
+    };
+  }
+
+  if (ref.kind === 'galaxy') {
+    const g = ctx.galaxies?.find((x) => x.id === ref.id);
+    const empty = { text: '', gen: false, names: [] };
+    if (!g) return { title, lead: 'A galaxy.', source: '', generated: false, ids: '', rows: [], planets: empty, pos, closeUp: null };
+    const home = g.id === 'milky-way';
+    const far = Math.hypot(...g.pos) * LY_PER_PC;
+    const about = g.rough ? ' est.' : '';
+    if (!home) row(`Distance${about}`, bigText(far, ' light-years'), g.rough);
+    row('Width est.', bigText(2 * g.radiusPc * LY_PER_PC, ' light-years'), true);
+    if (!home) row(`Its light left${about}`, bigText(lookBack(far), ' years ago'), g.rough);
+    if (g.hubble) more('Type', g.hubble);
+    more('Absolute magnitude', fmt(g.absMag, 1));
+    return {
+      title, lead: ABOUT[g.id] ?? `${KIND_WORDS[g.kind]}.`, source: home ? '' : 'From the OpenNGC catalogue', generated: false, ids: g.alt.join('; '), rows, planets: empty, pos: g.pos, closeUp: null,
+      ...(!home && { note: `Its place, size and shape are real. ${g.kind === 'elliptical' ? 'Its single stars are' : 'The pattern of its arms and clouds and its single stars are'} invented.` }),
     };
   }
 
