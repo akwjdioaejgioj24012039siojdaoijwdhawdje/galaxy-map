@@ -413,14 +413,15 @@ void main() {
 const compositeFragment = /* glsl */ `
 uniform sampler2D tGlow;
 uniform float uExposure;
+uniform float uCeiling;
 varying vec2 vUv;
 void main() {
-  vec3 c = max(texture2D(tGlow, vUv).rgb, 0.0) * uExposure;
+  vec3 c = max(texture2D(tGlow, vUv).rgb, 0.0) * uExposure / uCeiling;
   float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
   // luminance tone map keeps hue; a little per-channel mapping lets the very core whiten
   vec3 byLum = c * ((1.0 - exp(-l)) / max(l, 1e-6));
   vec3 byChan = 1.0 - exp(-c);
-  gl_FragColor = vec4(mix(byLum, byChan, 0.25), 1.0);
+  gl_FragColor = vec4(mix(byLum, byChan, 0.25) * uCeiling, 1.0);
 }
 `;
 
@@ -434,6 +435,9 @@ const NEAR_FADE_DUST = 3500;
 const EXPOSURE = 1.3;
 const INSIDE_EXPOSURE = 0.04;
 const INSIDE_DUST = 0.12;
+/** Brightest the glow gets inside the disc, where an arm seen end-on would otherwise be a white blob. Faint parts
+ *  are hardly changed. */
+const INSIDE_CEILING = 0.42;
 
 const GC = new Vector3(...GALACTIC_CENTER_SCENE);
 const BULGE_SPRITE_SIZE = 6000; // pc
@@ -467,7 +471,7 @@ export class GalaxyGlow {
       new ShaderMaterial({
         vertexShader: compositeVertex,
         fragmentShader: compositeFragment,
-        uniforms: { tGlow: { value: this.target.texture }, uExposure: { value: EXPOSURE } },
+        uniforms: { tGlow: { value: this.target.texture }, uExposure: { value: EXPOSURE }, uCeiling: { value: 1 } },
         blending: AdditiveBlending,
         transparent: true,
         depthTest: false,
@@ -516,6 +520,7 @@ export class GalaxyGlow {
     const inside = 1 - smooth(14000, 30000, dGC);
     const exposure = EXPOSURE * (1 - (1 - INSIDE_EXPOSURE) * inside);
     this.composite.material.uniforms.uExposure.value = exposure;
+    this.composite.material.uniforms.uCeiling.value = 1 - (1 - INSIDE_CEILING) * inside;
     this.drawn = glowDrawn(exposure);
     this.composite.visible = this.drawn;
     (this.dust.material as ShaderMaterial).uniforms.uGain.value = 1 - (1 - INSIDE_DUST) * inside;

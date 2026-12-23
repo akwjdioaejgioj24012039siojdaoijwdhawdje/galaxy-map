@@ -1,6 +1,6 @@
 import { PerspectiveCamera, type Points, type ShaderMaterial } from 'three';
 import { describe, expect, it } from 'vitest';
-import { levelFade, StarField, wrapped } from './starField';
+import { farThinning, levelFade, StarField, wrapped } from './starField';
 
 describe('StarField', () => {
   it('wraps to one period, also for negative and huge coordinates', () => {
@@ -17,6 +17,13 @@ describe('StarField', () => {
     cam.position.set(0, 9000, 0);
     f.update(cam, 1);
     expect(f.group.children.filter((o) => o.visible)).toHaveLength(1);
+  });
+  it('thins the whole galaxy out from far away, and not from within it', () => {
+    expect(farThinning(0)).toBe(1);
+    expect(farThinning(8178)).toBe(1);
+    expect(farThinning(20000)).toBeLessThan(0.5);
+    expect(farThinning(45000)).toBeLessThan(0.1);
+    expect(farThinning(110000)).toBeGreaterThan(0);
   });
   it('gives the shader finite positions and the wrapped camera', () => {
     const f = new StarField();

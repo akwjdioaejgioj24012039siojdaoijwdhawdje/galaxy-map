@@ -12,7 +12,9 @@ import { mulberry32 } from '../gen/rng';
  *  galaxy model (disc, bulge, spiral arms), so stars stay where they are while the camera moves. Three levels,
  *  each four times wider, keep the number of stars on screen similar at any zoom. They only work from within the
  *  disc: from above, a level would show as a dense round patch under the camera. So each fades as the camera
- *  climbs, and a last one, which covers the whole galaxy and stays put, takes over. */
+ *  climbs, and a last one, which covers the whole galaxy and stays put, takes over. Seen from further and further
+ *  away its stars would pile up into a white blob, so it thins out with distance (farThinning) and leaves the arms
+ *  and the centre to the glow. */
 
 const LEVELS: { period: number; n: number; whole?: boolean }[] = [
   { period: 1600, n: 90_000 },
@@ -25,12 +27,17 @@ const LEVELS: { period: number; n: number; whole?: boolean }[] = [
 const REAL_INNER = 700;
 const REAL_OUTER = 2600;
 
-/** Remainder that is never negative. Worked out in doubles, so the shader only sees small numbers. */
 /** How much of a level is drawn with the camera `height` above or below the galactic plane. */
 export const levelFade = (period: number, height: number): number => {
   const t = Math.min(1, Math.max(0, (Math.abs(height) / period - 0.05) / 0.17));
   return 1 - t * t * (3 - 2 * t);
 };
+/** Distance from the galactic centre (pc) beyond which the whole-galaxy level thins out. */
+const THIN_FROM = 13000;
+/** Share of the whole-galaxy level that is kept with the camera `dist` from the galactic centre. It falls with the
+ *  area the galaxy covers on screen, and a little faster so that the glow shows better the further out you go. */
+export const farThinning = (dist: number): number => Math.min(1, (THIN_FROM / Math.max(dist, 1)) ** 2.4);
+/** Remainder that is never negative. Worked out in doubles, so the shader only sees small numbers. */
 export const wrapped = (v: number, period: number): number => v - period * Math.floor(v / period);
 
 const glsl = (v: number): string => (Number.isInteger(v) ? `${v}.0` : String(v));
@@ -44,6 +51,7 @@ uniform vec2 uCamWrap; // camera x, z within one period
 uniform float uPeriod;
 uniform float uFade;
 uniform float uWhole; // 1: covers the galaxy and does not move with the camera
+uniform float uThin;   // share of the stars kept, for the level that covers the galaxy
 uniform float uReal;   // opacity of the real-star layers
 uniform float uPixelRatio;
 varying vec3 vColor;
@@ -77,6 +85,11 @@ void main() {
   // each level covers a shell around the camera
   float shell = smoothstep(0.02, 0.09, d / uPeriod) * mix((1.0 - smoothstep(0.36, 0.5, length(rel) / uPeriod)) * uFade, 1.0, uWhole);
   float keep = step(rnd.x, p);
+  if (uWhole > 0.5) {
+    // from outside, even out the crowded inner galaxy, and let stars fade rather than blink out
+    p = mix(p / (1.0 + 2.0 * p), min(p, 1.0), uThin) * uThin;
+    keep = 1.0 - smoothstep(0.7 * p, p, rnd.x);
+  }
   vAlpha = keep * shell * (0.16 + 0.75 * rnd.z * rnd.z * rnd.z * rnd.z);
   vColor = blue > 0.5 ? vec3(0.68, 0.8, 1.0) : mix(vec3(1.0, 0.7, 0.45), vec3(1.0, 0.95, 0.86), rnd.y / 0.8);
   gl_PointSize = (1.1 + 1.3 * rnd.z * rnd.z * rnd.z * rnd.z) * uPixelRatio;
@@ -129,6 +142,7 @@ export class StarField {
           uPeriod: { value: period },
           uFade: { value: 1 },
           uWhole: { value: whole ? 1 : 0 },
+          uThin: { value: 1 },
           uReal: { value: 1 },
           uPixelRatio: { value: pixelRatio },
         },
@@ -150,12 +164,15 @@ export class StarField {
   /** `realFade`: current opacity of the real-star layers. */
   update(camera: PerspectiveCamera, realFade: number): void {
     const p = camera.position;
+    const [gx, gy, gz] = GALACTIC_CENTER_SCENE;
+    const thin = farThinning(Math.hypot(p.x - gx, p.y - gy, p.z - gz));
     for (const { period, material, points } of this.levels) {
       const u = material.uniforms;
       u.uFade.value = levelFade(period, p.y - GALACTIC_CENTER_SCENE[1]);
       points.visible = u.uFade.value > 0 || u.uWhole.value > 0;
       (u.uCam.value as Vector3).copy(p);
       (u.uCamWrap.value as Vector2).set(wrapped(p.x, period), wrapped(p.z, period));
+      u.uThin.value = thin;
       u.uReal.value = realFade;
     }
   }

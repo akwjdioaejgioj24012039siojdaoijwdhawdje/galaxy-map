@@ -324,6 +324,8 @@ export class App {
     this.updateRealFade(at);
     const rings = this.systemLayer?.points;
     if (rings) rings.visible = false;
+    // the glow is drawn at the size of a face, or its points would come out too big and too bright
+    this.glow?.setSize(size, size, 1);
     try {
       faces.children.forEach((f, i) => {
         cam.position.copy(at);
@@ -345,6 +347,7 @@ export class App {
       });
     } finally {
       r.setRenderTarget(null);
+      this.glow?.setSize(this.width, this.height, r.getPixelRatio());
       if (rings) rings.visible = true;
     }
     return this.skyTarget.texture;

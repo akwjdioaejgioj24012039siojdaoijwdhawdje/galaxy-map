@@ -23,6 +23,7 @@ uniform sampler3D uNoise;
 uniform vec3 uCam;      // camera, in nebula radii from its middle
 uniform vec3 uInner, uOuter, uSeed;
 uniform float uDust;
+uniform float uCover; // how much it hides what is behind it
 uniform int uShape;
 in vec3 vP;
 out vec4 fragColor;
@@ -90,7 +91,7 @@ void main() {
     t += dt;
   }
   col = 1.0 - exp(-col * 1.5);
-  fragColor = vec4(col, 1.0 - clear);
+  fragColor = vec4(col, (1.0 - clear) * uCover);
 }
 `;
 
@@ -116,6 +117,7 @@ export class Nebula {
         uOuter: { value: new Vector3(...look.outer) },
         uSeed: { value: new Vector3(index * 0.137, index * 0.311, index * 0.523) },
         uDust: { value: look.dust ?? 0 },
+        uCover: { value: 1 },
         uShape: { value: SHAPES[look.shape] },
       },
       side: BackSide,
@@ -136,6 +138,9 @@ export class Nebula {
     const d = camera.position.distanceTo(this.mesh.position);
     // under about 2 pixels there is nothing to see
     this.mesh.visible = (this.radius / Math.max(d, 1e-9)) * height > 1.5;
+    // from far away its dust would look like a hole in the Milky Way, so there it only adds light
+    const t = Math.min(1, Math.max(0, (this.radius / Math.max(d, 1e-9) - 0.03) / 0.12));
+    this.material.uniforms.uCover.value = 0.15 + 0.85 * t * t * (3 - 2 * t);
     (this.material.uniforms.uCam.value as Vector3).copy(camera.position).sub(this.mesh.position).divideScalar(this.radius);
   }
 }
