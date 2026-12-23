@@ -169,6 +169,7 @@ describe('search as you type', () => {
 describe('parseGaiaQuery', () => {
   it('recognises "gaia dr3 <id>" in any case/spacing and long bare numbers', () => {
     expect(parseGaiaQuery('Gaia DR3 4472832130942575872')).toBe(4472832130942575872n);
+    expect(parseGaiaQuery('gaia dr4 4472832130942575872')).toBe(4472832130942575872n);
     expect(parseGaiaQuery('gaiadr3 4472832130942575872')).toBe(4472832130942575872n);
     expect(parseGaiaQuery('  4472832130942575872 ')).toBe(4472832130942575872n);
     expect(parseGaiaQuery('gaia dr3 123')).toBe(123n);

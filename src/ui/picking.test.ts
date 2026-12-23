@@ -17,7 +17,6 @@ const gaiaNode: DecodedStars = {
   pos: new Float32Array([200, 0.4, 0]),
   bpRpQ: new Uint8Array([90]),
   absMagQ: new Uint8Array([q(0)]),
-  ids: new BigUint64Array([4472832130942575872n]),
 };
 const sources = (gaiaMag: number | null, sys = -1): PickSources => ({
   hyg,
@@ -42,7 +41,9 @@ describe('picking', () => {
     expect(pickStar(sources(null), ray, 0.004)).toEqual({ kind: 'hyg', index: 1 });
     expect(pickStar(sources(6.5), ray, 0.004)).toEqual({
       kind: 'gaia',
-      id: '4472832130942575872',
+      id: '',
+      node: 'r',
+      index: 0,
       pos: [200, expect.closeTo(0.4, 5), 0],
       absMagQ: q(0),
       bpRpQ: 90,

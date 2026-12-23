@@ -7,7 +7,7 @@ A 3D map of the Milky Way that runs in the browser. Real stars stream in as you 
 | | Source |
 |---|---|
 | ~109,000 bright and named stars | HYG v4.1 |
-| 2,000,000 more stars, streamed by region | ESA Gaia DR3 (parallax/error of at least 5, brightest first) |
+| 10,000,000 more stars, streamed by region | ESA Gaia DR4 (parallax/error of at least 5, brightest first) |
 | ~5,100 planets in ~3,800 systems | Open Exoplanet Catalogue, plus the Solar System |
 | 11 black holes, 9 neutron stars, 15 nebulae, 8 star clusters | Published positions, distances, sizes and masses; close-up detail **generated** |
 | 18 asteroids, dwarf planets, comets and interstellar visitors | Real orbits (JPL); real maps of Ceres and Vesta, other surfaces **generated** |
@@ -34,16 +34,16 @@ npm run build && node scripts/size_check.mjs
 
 ## Rebuild the data
 
-Needs numpy, pandas, scipy, pyarrow, fsspec and aiohttp. The scripts read raw catalogues from `raw/`, which is not in the repository:
+Needs numpy, pandas, scipy, pyarrow, requests and astropy-healpix. The scripts read raw catalogues from `raw/`, which is not in the repository:
 
 - `raw/src/hyg_v41.csv` from <https://raw.githubusercontent.com/astronexus/HYG-Database/main/hyg/CURRENT/hygdata_v41.csv>
 - `raw/src/oec.xml.gz` from <https://raw.githubusercontent.com/OpenExoplanetCatalogue/oec_gzip/master/systems.xml.gz>
-- `raw/gaia_raw/`, which `fetch_gaia.py` fills
+- `raw/gaia_dr4/`, which `fetch_gaia.py` fills
 
 Three Python tests need the exoplanet file and are skipped without it. Order matters: `exoplanets` updates flags in the file `hyg` writes.
 
 ```
-python3 pipeline/fetch_gaia.py      # 1 to 2 hours, resumable
+python3 pipeline/fetch_gaia.py      # about 45 GB, resumable
 python3 -m pipeline.hyg
 python3 -m pipeline.gaia_octree     # MAX_STARS sets how many Gaia stars ship
 python3 -m pipeline.exoplanets

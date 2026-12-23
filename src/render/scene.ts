@@ -10,7 +10,7 @@ import { starName, type StarContext } from '../ui/infoPanel';
 import { OctreeLayer } from './octreeLayer';
 import { absMagFromQ, type DecodedStars } from '../data/decode';
 import { GalaxyGlow } from './galaxyGlow';
-import { AdaptiveQuality } from './quality';
+import { AdaptiveQuality, starCeiling } from './quality';
 import { StarField } from './starField';
 import { SectorLayer } from './sectorLayer';
 import { SystemView, systemModelFor } from './systemView';
@@ -58,7 +58,7 @@ export class App {
   onFrame: ((camera: PerspectiveCamera, width: number, height: number) => void) | null = null;
   /** System / planet view (created on first use); while it is active the galaxy is not drawn. */
   local: SystemView | null = null;
-  private readonly quality = new AdaptiveQuality();
+  private readonly quality = new AdaptiveQuality(starCeiling());
   private hygCount = 0;
   private field: StarField | null = null;
   /** nebulae, clusters and the marks of black holes and the like */
@@ -195,10 +195,10 @@ export class App {
   }
 
   /** Loaded Gaia star with this source_id as a search result, or null. */
-  findGaia(id: bigint): Result | null {
-    const hit = this.gaia.findById(id);
-    if (!hit) return null;
-    const node = this.gaia.getNode(hit.nodeId)!;
+  async findGaia(id: bigint): Promise<Result | null> {
+    const hit = await this.gaia.findById(id);
+    const node = hit && this.gaia.getNode(hit.nodeId);
+    if (!hit || !node) return null;
     const i = hit.index;
     const ref: StarRef = {
       kind: 'gaia',

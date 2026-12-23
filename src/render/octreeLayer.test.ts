@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BufferGeometry, Float32BufferAttribute, Points, Ray, ShaderMaterial, Vector3, type PerspectiveCamera } from 'three';
+import { gaiaDirection } from '../core/healpix';
 import { selectNodes, type OctreeManifest, type OctreeNode } from '../data/octree';
 
 const created: { geometry: BufferGeometry; material: ShaderMaterial; geoDispose: ReturnType<typeof vi.fn>; matDispose: ReturnType<typeof vi.fn> }[] = [];
@@ -55,22 +56,23 @@ interface Pending {
 let pending: Pending[] = [];
 let clock = 0;
 let manifest: OctreeManifest;
-let nodeBuffer: () => ArrayBuffer = () => new ArrayBuffer(24);
+let nodeBuffer: () => ArrayBuffer = () => new ArrayBuffer(10);
 
-/** 24-byte octree records: pos, absolute magnitude (q = (M + 10) * 10), Gaia id. */
-function records(stars: { p: [number, number, number]; M: number; id: bigint }[]): ArrayBuffer {
-  const buf = new ArrayBuffer(stars.length * 24);
-  const dv = new DataView(buf);
+type Star = { p: [number, number, number]; M: number; id: bigint };
+
+/** Octree records of 10 bytes, of stars in the cube round `c` of half-size `h`: see decodeNode. */
+function records(stars: Star[], c = [0, 0, 0], h = 1000): ArrayBuffer {
+  const dv = new DataView(new ArrayBuffer(stars.length * 10));
   stars.forEach((s, i) => {
-    const o = i * 24;
-    s.p.forEach((v, k) => dv.setFloat32(o + k * 4, v, true));
-    dv.setUint8(o + 12, 100);
-    dv.setUint8(o + 13, Math.round((s.M + 10) * 10));
-    dv.setUint32(o + 16, Number(s.id & 0xffffffffn), true);
-    dv.setUint32(o + 20, Number(s.id >> 32n), true);
+    const [x, y, z] = s.p.map((v, k) => BigInt(Math.floor(((v - c[k] + h) / (2 * h)) * 2 ** 21)));
+    dv.setBigUint64(i * 10, x | (y << 21n) | (z << 42n), true);
+    dv.setUint8(i * 10 + 8, 100);
+    dv.setUint8(i * 10 + 9, Math.round((s.M + 10) * 10));
   });
-  return buf;
+  return dv.buffer;
 }
+const join = (...parts: ArrayBuffer[]): ArrayBuffer => new Uint8Array(parts.flatMap((p) => [...new Uint8Array(p)])).buffer;
+let idBuffer: ArrayBuffer = new ArrayBuffer(0);
 
 const cam = (x: number, y: number, z: number) => ({ position: { x, y, z }, fov: 60 }) as unknown as PerspectiveCamera;
 const tick = async () => {
@@ -94,7 +96,7 @@ async function makeLayer() {
 }
 
 beforeEach(() => {
-  nodeBuffer = () => new ArrayBuffer(24);
+  nodeBuffer = () => new ArrayBuffer(10);
   pending = [];
   clock = 0;
   created.length = 0;
@@ -108,7 +110,7 @@ beforeEach(() => {
       return new Promise((resolve) => {
         pending.push({
           url,
-          resolve: () => resolve({ ok: true, json: async () => btoa(String.fromCharCode(...new Uint8Array(nodeBuffer()))) }),
+          resolve: () => resolve({ ok: true, json: async () => btoa(String.fromCharCode(...new Uint8Array(/\/i_/.test(url) ? idBuffer : nodeBuffer()))) }),
         });
       });
     }),
@@ -206,7 +208,7 @@ describe('OctreeLayer packs', () => {
     half: 1000,
     nodes: {
       r: { c: [0, 0, 0], h: 1000, n: 1, k: ['r7'], p: 0, o: 0 },
-      r7: { c: [500, 500, 500], h: 500, n: 2, k: [], p: 0, o: 24 },
+      r7: { c: [500, 500, 500], h: 500, n: 2, k: [], p: 0, o: 10 },
     },
   });
   const two = [
@@ -218,13 +220,17 @@ describe('OctreeLayer packs', () => {
   it('downloads a shared pack once and gives each node its own records', async () => {
     const layer = await makeLayer();
     layer.manifest = twoNodes();
-    nodeBuffer = () => records(two);
+    nodeBuffer = () => join(records(two.slice(0, 1)), records(two.slice(1), [500, 500, 500], 500));
+    idBuffer = new BigUint64Array(two.map((s) => s.id)).buffer;
     layer.update(cam(10, 10, 10));
-    expect(pending.map((p) => p.url)).toEqual(['data/octree/p_0.bin.json']);
+    expect(pending.map((p) => p.url)).toEqual(['data/gaia/p_0.bin.json']);
     await flushAll();
     expect(layer.loadedNodeCount).toBe(2);
     expect(layer.loadedStarCount).toBe(3);
-    expect(layer.findById(3n)).toEqual({ nodeId: 'r7', index: 1 });
+    const id = layer.idOf('r7', 1);
+    expect(pending.map((p) => p.url)).toEqual(['data/gaia/i_0.bin.json']);
+    await flushAll();
+    expect(await id).toBe(3n);
   });
 
   it('rejects a truncated pack instead of half-loading a node', async () => {
@@ -270,12 +276,17 @@ describe('OctreeLayer picking', () => {
   });
 
   it('finds a loaded star by Gaia id', async () => {
+    const id = 4472832130942575872n;
     const layer = await loadRoot([
-      { p: [1, 2, 3], M: 0, id: 4472832130942575872n },
-      { p: [4, 5, 6], M: 0, id: 7n },
+      { p: [1, 2, 3], M: 0, id: 7n },
+      { p: gaiaDirection(id).map((v) => v * 300) as Star['p'], M: 0, id },
     ]);
-    expect(layer.findById(4472832130942575872n)).toEqual({ nodeId: 'r', index: 0 });
-    expect(layer.findById(123n)).toBeNull();
+    idBuffer = new BigUint64Array([7n, id]).buffer;
+    const found = layer.findById(id);
+    await flushAll();
+    expect(await found).toEqual({ nodeId: 'r', index: 1 });
+    expect(await layer.findById(id + 1n)).toBeNull(); // the same place in the sky, another star
+    expect(await layer.findById(123n)).toBeNull(); // nothing there: no download needed
   });
 });
 

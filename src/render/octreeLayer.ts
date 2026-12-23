@@ -1,19 +1,27 @@
-import { Group, type PerspectiveCamera, type Points, type Ray, type ShaderMaterial } from 'three';
+import { Group, type PerspectiveCamera, type Points, Ray, Vector3, type ShaderMaterial } from 'three';
 import { fetchBinary } from '../data/binary';
-import { absMagFromQ, decodeStars, type DecodedStars } from '../data/decode';
+import { absMagFromQ, decodeNode, NODE_STAR_BYTES, type DecodedStars } from '../data/decode';
 import { selectNodes, type OctreeManifest } from '../data/octree';
 import { createStarPoints, FALLBACK_ABS_MAG, STREAM_MAG_LIMIT } from './starMaterial';
 import { ConePick } from './pickCone';
-import { QUALITY_LEVELS } from './quality';
+import { gaiaDirection } from '../core/healpix';
+import { START } from './quality';
 
-const RECORD_BYTES = 24;
-const BASE = 'data/octree/';
+const BASE = 'data/gaia/';
 const UPDATE_MS = 250;
 const MAX_CONCURRENT = 6;
 const LRU_FACTOR = 1.5;
 const RETRY_MS = 5000;
 /** circumscribed-sphere radius / cube half-size (sqrt 3, plus 1% slack for float32 positions on the faces) */
 const CUBE_TO_SPHERE = Math.sqrt(3) * 1.01;
+
+/** Slack for a Gaia id's direction (rad): the pixel is 50 arcseconds wide, and stars move. */
+const ID_CONE = 0.0006;
+
+function anyInCone(pos: Float32Array, cone: ConePick): boolean {
+  for (let i = 0; i < pos.length; i += 3) if (cone.offer(pos[i], pos[i + 1], pos[i + 2], 0, Infinity)) return true;
+  return false;
+}
 
 interface Loaded {
   stars: DecodedStars;
@@ -33,7 +41,7 @@ export class OctreeLayer {
   readonly group = new Group();
   manifest: OctreeManifest | null = null;
   /** Most stars to select at once. */
-  maxStars = QUALITY_LEVELS[0].maxStars;
+  maxStars = START.maxStars;
   /** Called whenever the set of loaded nodes changes. */
   onChange: (() => void) | null = null;
 
@@ -41,6 +49,7 @@ export class OctreeLayer {
   private readonly inflight = new Map<string, AbortController>();
   /** Pack files (each holds several nodes), kept once downloaded so nodes can reload without the network. */
   private readonly packs = new Map<number, Promise<ArrayBuffer>>();
+  private readonly idPacks = new Map<number, Promise<ArrayBuffer>>();
   private readonly failedAt = new Map<string, number>();
   private wanted: string[] = [];
   private wantedSet = new Set<string>();
@@ -128,13 +137,13 @@ export class OctreeLayer {
     const ac = new AbortController();
     this.inflight.set(id, ac);
     try {
-      const { p, o, n } = this.manifest!.nodes[id];
+      const { p, o, n, c, h } = this.manifest!.nodes[id];
       const pack = await this.fetchPack(p);
       // dropped while downloading: never half-load
       if (ac.signal.aborted || this.inflight.get(id) !== ac || this.disposed) return;
-      if (pack.byteLength < o + n * RECORD_BYTES) throw new Error(`pack ${p} is truncated`);
+      if (pack.byteLength < o + n * NODE_STAR_BYTES) throw new Error(`pack ${p} is truncated`);
       this.inflight.delete(id);
-      this.addNode(id, decodeStars(pack.slice(o, o + n * RECORD_BYTES), RECORD_BYTES));
+      this.addNode(id, decodeNode(pack, o, n, c, h));
     } catch (err) {
       if (this.inflight.get(id) === ac) this.inflight.delete(id);
       if (ac.signal.aborted) return;
@@ -163,6 +172,7 @@ export class OctreeLayer {
     const points = createStarPoints(stars, {
       pixelRatio: this.pixelRatio,
       magLimit: STREAM_MAG_LIMIT,
+      radius: node.h * CUBE_TO_SPHERE,
       origin: node.c, // float64 subtraction: the GPU sees node-local coordinates only
     });
     (points.material as ShaderMaterial).uniforms.uFade.value = this.fade;
@@ -217,14 +227,33 @@ export class OctreeLayer {
     return best;
   }
 
-  /** Loaded star with this Gaia source_id, or null (only loaded nodes are searched). */
-  findById(id: bigint): { nodeId: string; index: number } | null {
-    for (const [nodeId, { stars }] of this.loaded) {
-      const ids = stars.ids;
-      if (!ids) continue;
-      for (let i = 0; i < ids.length; i++) if (ids[i] === id) return { nodeId, index: i };
+  /** Gaia source_ids of a node's stars. They are only needed for a star someone points at, so they are in files of
+   *  their own: 8 bytes for the 10 of the star itself. */
+  private async idsOf(nodeId: string): Promise<BigUint64Array> {
+    const { p, o, n } = this.manifest!.nodes[nodeId];
+    let pack = this.idPacks.get(p);
+    if (!pack) {
+      pack = fetchBinary(`${BASE}i_${p}.bin`);
+      pack.catch(() => this.idPacks.delete(p));
+      this.idPacks.set(p, pack);
     }
-    return null;
+    return new BigUint64Array(await pack, (o / NODE_STAR_BYTES) * 8, n);
+  }
+
+  async idOf(nodeId: string, index: number): Promise<bigint> {
+    return (await this.idsOf(nodeId))[index];
+  }
+
+  /** Loaded star with this Gaia source_id, or null (only loaded nodes are searched). */
+  async findById(id: bigint): Promise<{ nodeId: string; index: number } | null> {
+    // the id says where in the sky the star is, so only the nodes with a star just there need looking into
+    const cone = new ConePick(new Ray(new Vector3(), new Vector3(...gaiaDirection(id)).normalize()), ID_CONE);
+    const near = [...this.loaded].filter(([nodeId, { stars }]) => {
+      const { c, h } = this.manifest!.nodes[nodeId];
+      return cone.mayHit(c[0], c[1], c[2], h * CUBE_TO_SPHERE) && anyInCone(stars.pos, cone);
+    });
+    const found = await Promise.all(near.map(async ([nodeId]) => ({ nodeId, index: (await this.idsOf(nodeId)).indexOf(id) })));
+    return found.find((f) => f.index >= 0) ?? null;
   }
 
   disposeAll(): void {

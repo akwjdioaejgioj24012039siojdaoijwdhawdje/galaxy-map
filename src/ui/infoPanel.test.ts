@@ -65,7 +65,7 @@ describe('describeStar', () => {
 
   it('marks the estimated temperature with est. and class gen', () => {
     const info = describeStar({ kind: 'gaia', id: '123', pos: [100, 0, 0], absMagQ: 150, bpRpQ: Math.round(((0.82 + 0.5) / 4.5) * 255) }, ctx);
-    expect(info.title).toBe('Gaia DR3 123');
+    expect(info.title).toBe('Gaia DR4 123');
     const t = value(info, 'Temperature est.')!;
     expect(t.gen).toBe(true);
     expect(Math.abs(parseInt(t.value) - 5772)).toBeLessThan(300);

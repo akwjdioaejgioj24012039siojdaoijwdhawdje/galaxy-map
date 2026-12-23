@@ -104,7 +104,7 @@ export function starName(ref: StarRef, ctx: StarContext): string {
     case 'system':
       return ctx.systems?.[ref.index]?.name ?? `System ${ref.index}`;
     case 'gaia':
-      return `Gaia DR3 ${ref.id}`;
+      return ref.id ? `Gaia DR4 ${ref.id}` : 'Gaia star';
     case 'gen':
       return ref.star.id;
     case 'object':

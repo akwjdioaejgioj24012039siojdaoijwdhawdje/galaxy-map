@@ -1,57 +1,42 @@
 import { describe, expect, it } from 'vitest';
-import { decodeStars, bpRpFromQ, absMagFromQ } from './decode';
+import { decodeHyg, decodeNode, bpRpFromQ, absMagFromQ } from './decode';
 
-function makeBuf(stride: 16 | 24): ArrayBuffer {
-  const buf = new ArrayBuffer(stride * 2);
-  const dv = new DataView(buf);
-  // star 0
-  dv.setFloat32(0, 1.5, true);
-  dv.setFloat32(4, -2.25, true);
-  dv.setFloat32(8, 3, true);
-  dv.setUint8(12, 51);
-  dv.setUint8(13, 148);
-  // star 1
-  const o = stride;
-  dv.setFloat32(o, 100, true);
-  dv.setFloat32(o + 4, 0, true);
-  dv.setFloat32(o + 8, -8178, true);
-  dv.setUint8(o + 12, 255);
-  dv.setUint8(o + 13, 255);
-  if (stride === 16) {
-    dv.setUint16(14, 0b01, true);
-    dv.setUint16(o + 14, 0b11, true);
-  } else {
-    dv.setUint32(16, 0xdeadbeef, true);
-    dv.setUint32(20, 0x12345678, true);
-    dv.setUint32(o + 16, 7, true);
-    dv.setUint32(o + 20, 0, true);
-  }
-  return buf;
+const STEP = 1000 / 2 ** 20; // in a cube of half-size 1000
+
+function nodeBuf(stars: [bigint, bigint, bigint, number, number][]): ArrayBuffer {
+  const dv = new DataView(new ArrayBuffer(stars.length * 10));
+  stars.forEach(([x, y, z, bq, aq], i) => {
+    dv.setBigUint64(i * 10, x | (y << 21n) | (z << 42n), true);
+    dv.setUint8(i * 10 + 8, bq);
+    dv.setUint8(i * 10 + 9, aq);
+  });
+  return dv.buffer;
 }
 
-describe('decodeStars', () => {
-  it('decodes a 2-star 16-byte buffer', () => {
-    const s = decodeStars(makeBuf(16), 16);
-    expect(Array.from(s.pos)).toEqual([1.5, -2.25, 3, 100, 0, -8178]);
-    expect(Array.from(s.bpRpQ)).toEqual([51, 255]);
-    expect(Array.from(s.absMagQ)).toEqual([148, 255]);
-    expect(Array.from(s.flags!)).toEqual([1, 3]);
-    expect(s.ids).toBeUndefined();
+describe('decodeHyg', () => {
+  it('decodes a star', () => {
+    const buf = new ArrayBuffer(16);
+    const dv = new DataView(buf);
+    [1.5, -2.25, -8178].forEach((v, i) => dv.setFloat32(i * 4, v, true));
+    dv.setUint8(12, 51);
+    dv.setUint8(13, 255);
+    dv.setUint16(14, 3, true);
+    const s = decodeHyg(buf);
+    expect([...s.pos, ...s.bpRpQ, ...s.absMagQ, ...s.flags]).toEqual([1.5, -2.25, -8178, 51, 255, 3]);
   });
-
-  it('decodes a 2-star 24-byte buffer with 64-bit ids', () => {
-    const s = decodeStars(makeBuf(24), 24);
-    expect(Array.from(s.pos)).toEqual([1.5, -2.25, 3, 100, 0, -8178]);
-    expect(Array.from(s.bpRpQ)).toEqual([51, 255]);
-    expect(Array.from(s.absMagQ)).toEqual([148, 255]);
-    expect(s.flags).toBeUndefined();
-    expect(s.ids![0]).toBe((0x12345678n << 32n) | 0xdeadbeefn);
-    expect(s.ids![1]).toBe(7n);
-  });
-
   it('handles an empty buffer and rejects a ragged one', () => {
-    expect(decodeStars(new ArrayBuffer(0), 16).pos.length).toBe(0);
-    expect(() => decodeStars(new ArrayBuffer(20), 16)).toThrow();
+    expect(decodeHyg(new ArrayBuffer(0)).pos.length).toBe(0);
+    expect(() => decodeHyg(new ArrayBuffer(20))).toThrow();
+  });
+});
+
+describe('decodeNode', () => {
+  const max = 2n ** 21n - 1n;
+  it('reads three 21-bit positions, colour and brightness from the middle of a pack', () => {
+    const s = decodeNode(nodeBuf([[9n, 9n, 9n, 9, 9], [0n, max, 1234567n, 51, 255], [max, 0n, 1n, 255, 0]]), 10, 2, [5000, 0, -3000], 1000);
+    const want = [4000 + STEP / 2, 1000 - STEP / 2, -4000 + 1234567.5 * STEP, 6000 - STEP / 2, -1000 + STEP / 2, -4000 + 1.5 * STEP];
+    want.forEach((v, i) => expect(s.pos[i]).toBeCloseTo(v, 2));
+    expect([...s.bpRpQ, ...s.absMagQ]).toEqual([51, 255, 255, 0]);
   });
 });
 

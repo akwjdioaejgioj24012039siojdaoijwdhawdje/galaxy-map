@@ -115,7 +115,7 @@ const panel = new InfoPanel(document.getElementById('info') as HTMLElement, {
 
 /** Name beside a marker: Gaia stars only have a 19-digit number, so just its end is shown. */
 const markerName = (ref: StarRef): string =>
-  ref.kind === 'gaia' ? `Gaia star …${ref.id.slice(-4)}` : starName(ref, app.starContext);
+  ref.kind === 'gaia' ? (ref.id ? `Gaia star …${ref.id.slice(-4)}` : 'Gaia star') : starName(ref, app.starContext);
 
 /** star under the pointer, so that its marker is only reset when it changes */
 let hoverKey = '';
@@ -137,6 +137,12 @@ function select(ref: StarRef): void {
   selected = ref;
   panel.show(ref, describeStar(ref, app.starContext));
   showSelection();
+  if (ref.kind === 'gaia' && !ref.id && ref.node !== undefined) {
+    app.gaia.idOf(ref.node, ref.index!).then((id) => {
+      ref.id = id.toString();
+      if (selected === ref) select(ref);
+    }).catch((err) => console.error('could not look up the star’s number', err));
+  }
 }
 
 function flyTo(ref: StarRef): Promise<void> {

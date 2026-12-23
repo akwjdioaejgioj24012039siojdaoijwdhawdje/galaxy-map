@@ -39,7 +39,7 @@ function starPart(ref: StarRef, name: string, systems: readonly SystemRecord[] |
       return s ? `sys-${hashString(s.name).toString(36)}-${slug(s.name)}` : null;
     }
     case 'gaia':
-      return ['gaia', ref.id, ...ref.pos.map((v) => int(Math.round(v * 1000))), ref.absMagQ, ref.bpRpQ].join('-');
+      return ['gaia', ref.id || '0', ...ref.pos.map((v) => int(Math.round(v * 1000))), ref.absMagQ, ref.bpRpQ].join('-');
     case 'gen': {
       const m = /^GEN-(-?\d+)\.(-?\d+)\.(-?\d+)-(\d+)$/.exec(ref.star.id);
       return m && `gen-${m.slice(1).map((v) => int(Number(v))).join('-')}`;
@@ -73,7 +73,7 @@ function starFrom(s: string, systems: readonly SystemRecord[]): StarRef | null {
     const [x, y, z, absMagQ, bpRpQ] = rest.slice(1).map(unint);
     const byte = (v: number): boolean => v >= 0 && v <= 255;
     if (![x, y, z].every(Number.isFinite) || !byte(absMagQ) || !byte(bpRpQ)) return null;
-    return { kind: 'gaia', id: rest[0], pos: [x / 1000, y / 1000, z / 1000], absMagQ, bpRpQ };
+    return { kind: 'gaia', id: rest[0] === '0' ? '' : rest[0], pos: [x / 1000, y / 1000, z / 1000], absMagQ, bpRpQ };
   }
   if (kind === 'gen' && rest.length === 4) {
     const [ix, iy, iz, k] = rest.map(unint);

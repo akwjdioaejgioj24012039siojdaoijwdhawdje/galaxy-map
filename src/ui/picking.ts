@@ -60,7 +60,9 @@ export function pickStar(src: PickSources, ray: Ray, maxAngle: number): StarRef 
     const i = g.index;
     best = {
       kind: 'gaia',
-      id: node.ids ? node.ids[i].toString() : '?',
+      id: '', // looked up when it is selected
+      node: g.nodeId,
+      index: i,
       pos: [node.pos[i * 3], node.pos[i * 3 + 1], node.pos[i * 3 + 2]],
       absMagQ: node.absMagQ[i],
       bpRpQ: node.bpRpQ[i],

@@ -1,4 +1,4 @@
-"""Gaia octree tiles: brightest MAX_STARS Gaia stars (minus HYG crossmatches) -> packs p_<k>.bin + manifest.json."""
+"""Gaia octree tiles: brightest MAX_STARS Gaia stars (minus HYG crossmatches) -> packs p_<k>.bin (stars), i_<k>.bin (their source ids) + manifest.json."""
 import glob
 import json
 import os
@@ -14,14 +14,15 @@ from scipy.spatial import cKDTree
 from pipeline.coords import equatorial_to_scene
 from pipeline.hyg import SRC as HYG_SRC, load_hyg, quantise_absmag, quantise_bp_rp
 
-RAW_DIR = 'raw/gaia_raw'
+RAW_DIR = 'raw/gaia_dr4'
 OUT_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                       'public', 'data', 'octree')
-MAX_STARS = 2_000_000
+                       'public', 'data', 'gaia')
+MAX_STARS = 10_000_000
 MATCH_ARCSEC = 2.0
 MATCH_DMAG = 1.5
 MATCH_PC = 0.05  # 3D duplicate radius (catches high-proper-motion stars that escape the sky match)
-BYTES_PER_STAR = 24
+STAR = np.dtype([('xyz', '<u8'), ('bq', 'u1'), ('aq', 'u1')])  # 10 bytes; src/data/decode.ts reads it
+STEPS = 1 << 21  # per side of a node's cube
 
 
 def _unit(ra_deg, dec_deg):
@@ -75,44 +76,34 @@ class HygMatcher:
 
 
 def select_stars(files, matcher, max_stars=MAX_STARS) -> dict:
-    """Stream files; keep the max_stars brightest (lowest gmag) non-HYG stars. Memory bounded."""
+    """Keep the max_stars brightest (lowest gmag) stars that are not in HYG. Memory bounded: merges now and then."""
     fields = ('source_id', 'ra', 'dec', 'parallax', 'gmag', 'bp_rp')
-    kept = {f: np.empty(0) for f in fields}
-    kept['gmag'] = np.empty(0, dtype=np.float32)
+    parts, waiting, limit = [], 0, np.inf
 
-    def trim(d, limit):
-        if len(d['gmag']) <= limit:
-            return d
-        g = np.where(np.isnan(d['gmag']), np.inf, d['gmag'])
-        sel = np.argpartition(g, limit - 1)[:limit]
-        return {f: v[sel] for f, v in d.items()}
+    def merge():
+        d = {f: np.concatenate([p[f] for p in parts]) for f in fields}
+        _, first = np.unique(d['source_id'], return_index=True)  # partitions can repeat rows
+        first.sort()
+        if len(first) > max_stars:
+            first = first[np.argpartition(d['gmag'][first], max_stars - 1)[:max_stars]]
+        return {f: v[first] for f, v in d.items()}
 
     for path in files:
         with np.load(path) as z:
             d = {f: z[f] for f in fields}
-        ok = (~np.isnan(d['gmag']) & (d['parallax'] > 0) & np.isfinite(d['ra']) & np.isfinite(d['dec'])
+        ok = ((d['gmag'] < limit) & (d['parallax'] > 0) & np.isfinite(d['ra']) & np.isfinite(d['dec'])
               & np.isfinite(d['parallax']))
-        if ok.any() and len(kept['gmag']) >= max_stars:
-            ok &= d['gmag'] < np.nanmax(kept['gmag'])  # cheap pre-filter once full
         d = {f: v[ok] for f, v in d.items()}
-        _, first = np.unique(d['source_id'], return_index=True)  # raw partitions repeat rows
-        if len(first) < len(d['source_id']):
-            d = {f: v[np.sort(first)] for f, v in d.items()}
         pos = equatorial_to_scene(d['ra'], d['dec'], 1000.0 / d['parallax'].astype(np.float64))
-        fin = np.isfinite(pos).all(axis=1)
-        d, pos = {f: v[fin] for f, v in d.items()}, pos[fin]
-        drop = matcher.is_match(d['ra'], d['dec'], d['gmag'], pos=pos)
-        d = {f: v[~drop] for f, v in d.items()}
-        if len(kept['gmag']) == 0:
-            kept = d
-        else:
-            kept = {f: np.concatenate([kept[f], d[f]]) for f in fields}
-            _, first = np.unique(kept['source_id'], return_index=True)  # duplicates across files
-            if len(first) < len(kept['source_id']):
-                kept = {f: v[np.sort(first)] for f, v in kept.items()}
-        if len(kept['gmag']) > max_stars:
-            kept = trim(kept, max_stars)
-    return trim(kept, max_stars)
+        ok = np.isfinite(pos).all(axis=1)
+        ok[ok] = ~matcher.is_match(d['ra'][ok], d['dec'][ok], d['gmag'][ok], pos=pos[ok])
+        parts.append({f: v[ok] for f, v in d.items()})
+        waiting += int(ok.sum())
+        if waiting > max_stars // 2 + 1_000_000:
+            parts, waiting = [merge()], 0
+            if len(parts[0]['gmag']) == max_stars:
+                limit = parts[0]['gmag'].max()  # nothing fainter can get in any more
+    return merge()
 
 
 @dataclass
@@ -124,7 +115,7 @@ class Node:
     children: list = field(default_factory=list)
 
 
-def build_octree(pos: np.ndarray, absg: np.ndarray, node_cap: int = 16384, max_depth: int = 10, stats: dict = None) -> list:
+def build_octree(pos: np.ndarray, absg: np.ndarray, node_cap: int = 20000, max_depth: int = 10, stats: dict = None) -> list:
     pos = np.asarray(pos, dtype=np.float32)
     absg = np.asarray(absg, dtype=np.float32)
     if len(pos) == 0:
@@ -167,41 +158,49 @@ def build_octree(pos: np.ndarray, absg: np.ndarray, node_cap: int = 16384, max_d
 PACK_BYTES = 2_000_000
 
 
+def pack_xyz(pos, center, half) -> np.ndarray:
+    """Positions in a cube as three 21-bit numbers in a u64, x lowest."""
+    q = np.floor((pos.astype(np.float64) - np.asarray(center) + half) / (2 * half) * STEPS)
+    q = np.clip(q, 0, STEPS - 1).astype(np.uint64)
+    return q[:, 0] | (q[:, 1] << np.uint64(21)) | (q[:, 2] << np.uint64(42))
+
+
 def write_tiles(nodes, pos, bq, aq, source_id, half, out_dir=OUT_DIR, pack_bytes=PACK_BYTES) -> dict:
     """Write node records into packs p_<k>.bin of about pack_bytes, coarse levels first and neighbours together.
 
+    Source ids go to i_<k>.bin, in the same order, because the page needs them only for a star someone selects.
     Packs keep the file count low for static hosting. The manifest gives each node its pack (p) and byte offset (o).
     """
     os.makedirs(out_dir, exist_ok=True)
-    for pattern in ('n_*.bin', 'p_*.bin'):
+    for pattern in ('p_*.bin', 'i_*.bin'):
         for f in glob.glob(os.path.join(out_dir, pattern)):
             os.remove(f)
     sid = np.asarray(source_id, dtype=np.int64).view(np.uint64)
     manifest = {'half': half, 'nodes': {}}
-    packs = [bytearray()]
+    packs, ids = [bytearray()], [bytearray()]
     for n in sorted(nodes, key=lambda n: (len(n.id), n.id)):
         i = n.idx
-        rec = np.zeros(len(i), dtype=[('xyz', '<f4', 3), ('bq', 'u1'), ('aq', 'u1'), ('pad', '<u2'),
-                                       ('lo', '<u4'), ('hi', '<u4')])
-        rec['xyz'], rec['bq'], rec['aq'] = pos[i], bq[i], aq[i]
-        rec['lo'] = (sid[i] & np.uint64(0xFFFFFFFF)).astype('<u4')
-        rec['hi'] = (sid[i] >> np.uint64(32)).astype('<u4')
+        rec = np.zeros(len(i), dtype=STAR)
+        rec['xyz'], rec['bq'], rec['aq'] = pack_xyz(pos[i], n.center, n.half), bq[i], aq[i]
         data = rec.tobytes()
         if packs[-1] and len(packs[-1]) + len(data) > pack_bytes:
             packs.append(bytearray())
+            ids.append(bytearray())
         manifest['nodes'][n.id] = {'c': list(n.center), 'h': n.half, 'n': len(i), 'k': n.children,
                                    'p': len(packs) - 1, 'o': len(packs[-1])}
         packs[-1] += data
-    for k, data in enumerate(packs):
-        with open(os.path.join(out_dir, f'p_{k}.bin'), 'wb') as f:
-            f.write(data)
+        ids[-1] += sid[i].astype('<u8').tobytes()
+    for kind, files in (('p', packs), ('i', ids)):
+        for k, data in enumerate(files):
+            with open(os.path.join(out_dir, f'{kind}_{k}.bin'), 'wb') as f:
+                f.write(data)
     with open(os.path.join(out_dir, 'manifest.json'), 'w') as f:
         json.dump(manifest, f, separators=(',', ':'))
     sizes = [len(d) for d in packs]
     return {'nodes': len(nodes), 'packs': len(packs), 'total_bytes': sum(sizes), 'max_file_bytes': max(sizes)}
 
 
-def build(raw_dir=RAW_DIR, hyg_src=HYG_SRC, out_dir=OUT_DIR, max_stars=MAX_STARS, node_cap=16384) -> dict:
+def build(raw_dir=RAW_DIR, hyg_src=HYG_SRC, out_dir=OUT_DIR, max_stars=MAX_STARS, node_cap=20000) -> dict:
     files = sorted(p for p in glob.glob(os.path.join(raw_dir, '*.npz')) if not p.endswith('.tmp.npz'))
     h = load_hyg(hyg_src)
     matcher = HygMatcher(h['ra_deg'], h['dec_deg'], h['mag'], hyg_pos=h['pos'])

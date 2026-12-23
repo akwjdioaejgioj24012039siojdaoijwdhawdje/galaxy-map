@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 // Usage: node scripts/size_check.mjs [dir]   (default: dist/)
 // Prints the file count and total size of the build; exits 1 if any file is over 30 MB or the total is
-// over 100 MB (our own cap), and notes how many publish calls of <= 256 files it needs.
+// over 300 MB (our own cap), and notes how many publish calls of <= 256 files it needs.
 import { readdirSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const MB = 1024 * 1024;
 const MAX_FILE = 30 * MB;
-const MAX_TOTAL = 100 * MB;
+const MAX_TOTAL = 300 * MB;
 const FILES_PER_CALL = 256;
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -44,7 +44,7 @@ for (const f of big) {
   ok = false;
 }
 if (total > MAX_TOTAL) {
-  console.error(`FAIL: total ${mb(total)} > 70 MB`);
+  console.error(`FAIL: total ${mb(total)} > 300 MB`);
   ok = false;
 }
 console.log(ok ? 'size check OK' : 'size check FAILED');

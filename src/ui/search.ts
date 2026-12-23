@@ -10,8 +10,8 @@ export type StarRef =
   | { kind: 'hyg'; index: number }
   /** a systems.json entry not linked to an HYG star (its own marker) */
   | { kind: 'system'; index: number }
-  /** snapshot of a Gaia record (the node may be evicted later) */
-  | { kind: 'gaia'; id: string; pos: [number, number, number]; absMagQ: number; bpRpQ: number }
+  /** snapshot of a Gaia record (the node may be evicted later); `id` is '' until it has been looked up */
+  | { kind: 'gaia'; id: string; node?: string; index?: number; pos: [number, number, number]; absMagQ: number; bpRpQ: number }
   | { kind: 'gen'; star: GenStar }
   /** a black hole, nebula, cluster... (src/data/objects.ts) */
   | { kind: 'object'; id: string };
@@ -22,7 +22,7 @@ export function refKey(r: StarRef): string {
     case 'system':
       return `${r.kind}:${r.index}`;
     case 'gaia':
-      return `gaia:${r.id}`;
+      return `gaia:${r.pos.map((v) => v.toFixed(2)).join()}`;
     case 'gen':
       return `gen:${r.star.id}`;
     case 'object':
@@ -299,10 +299,10 @@ export const suggestions = (): Result[] =>
 
 const U64_MAX = (1n << 64n) - 1n;
 
-/** "Gaia DR3 <id>" (any case/spacing, "DR3" optional) or a bare number of >= 10 digits -> the id; else null. */
+/** "Gaia DR4 <id>" (any case/spacing, "DR4" optional) or a bare number of >= 10 digits -> the id; else null. */
 export function parseGaiaQuery(q: string): bigint | null {
   const s = q.trim().toLowerCase().replace(/\s+/g, ' ');
-  const m = /^gaia ?(?:dr3)? ?(\d{1,20})$/.exec(s) ?? /^(\d{10,20})$/.exec(s);
+  const m = /^gaia ?(?:dr[34])? ?(\d{1,20})$/.exec(s) ?? /^(\d{10,20})$/.exec(s);
   if (!m) return null;
   const id = BigInt(m[1]);
   return id <= U64_MAX ? id : null;
@@ -312,7 +312,7 @@ export interface SearchBoxOptions {
   /** current index, or null while it is being built */
   index(): SearchIndex | null;
   /** loaded Gaia star with this id, as a result, or null */
-  findGaia(id: bigint): Result | null;
+  findGaia(id: bigint): Promise<Result | null>;
   onChoose(r: Result): void;
 }
 
@@ -321,6 +321,8 @@ export class SearchBox {
   private readonly list: HTMLUListElement;
   private results: Result[] = [];
   private active = -1;
+  /** the Gaia number being looked up; result undefined while waiting */
+  private gaia: { id: bigint | null; result: Result | null | undefined } = { id: null, result: undefined };
 
   constructor(
     private readonly input: HTMLInputElement,
@@ -364,8 +366,14 @@ export class SearchBox {
     let results: Result[] = [];
     const gaiaId = parseGaiaQuery(q);
     if (gaiaId !== null) {
-      const g = this.opts.findGaia(gaiaId);
-      if (g) results.push(g);
+      if (gaiaId !== this.gaia.id) {
+        const mine = (this.gaia = { id: gaiaId, result: undefined as Result | null | undefined });
+        this.opts.findGaia(gaiaId).catch(() => null).then((r) => {
+          mine.result = r;
+          if (this.gaia === mine && document.activeElement === this.input) this.update();
+        });
+      }
+      if (this.gaia.result) results.push(this.gaia.result);
     } else if (!q.trim()) {
       results = suggestions();
     } else if (index) {
@@ -373,7 +381,8 @@ export class SearchBox {
     }
     this.results = results;
     this.active = results.length && q.trim() ? 0 : -1;
-    this.render(q, index !== null || gaiaId !== null, gaiaId !== null);
+    this.render(q, gaiaId !== null ? this.gaia.result !== undefined : index !== null, gaiaId !== null);
+    if (gaiaId === null) this.gaia = { id: null, result: undefined };
     this.input.dataset.searchMs = (performance.now() - t0).toFixed(2);
   }
 
@@ -395,7 +404,7 @@ export class SearchBox {
     if (!items.length && normalizeQuery(q)) {
       const li = document.createElement('li');
       li.className = 'empty';
-      li.textContent = !ready ? 'Indexing names…' : gaia ? 'No loaded Gaia star with that id' : 'No matches';
+      li.textContent = !ready ? (gaia ? 'Looking it up…' : 'Indexing names…') : gaia ? 'No loaded Gaia star with that id' : 'No matches';
       items.push(li);
     }
     this.list.replaceChildren(...items);

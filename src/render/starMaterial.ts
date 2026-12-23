@@ -4,9 +4,11 @@ import {
   BufferGeometry,
   Points,
   ShaderMaterial,
+  Sphere,
+  Vector3,
 } from 'three';
 import { bpRpToRGB } from '../core/starColor';
-import { absMagFromQ, bpRpFromQ } from '../data/decode';
+import { bpRpFromQ, Q_UNKNOWN } from '../data/decode';
 
 export interface StarData {
   pos: Float32Array;
@@ -23,6 +25,8 @@ export interface StarPointsOptions {
   /** Subtract this (float64) origin from positions and place the Points there, so the GPU only
    *  sees small local coordinates. Needed for far-away data (Gaia reaches ~19 kpc). */
   origin?: [number, number, number];
+  /** all stars are within this distance of the origin: lets those off screen be skipped */
+  radius?: number;
 }
 
 /** Default magLimit (HYG layer). Picking uses the same limit: fainter stars only form the dim haze. */
@@ -49,8 +53,8 @@ export const FALLBACK_ABS_MAG = 5;
 const vertexShader = /* glsl */ `
 #include <common>
 #include <logdepthbuf_pars_vertex>
-attribute float absMag;
-attribute vec3 color;
+/* colour, and the absolute magnitude as (M + 10) / 25.5 */
+attribute vec4 look;
 uniform float uMagLimit;
 uniform float uMinAlpha;
 uniform float uPixelRatio;
@@ -61,11 +65,11 @@ void main() {
   vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
   float d = max(length(mvPosition.xyz), 1e-9);
   // apparent magnitude: m = M + 5 log10(d / 10 pc)
-  float m = absMag + 5.0 * (log2(d) * 0.30103 - 1.0);
+  float m = look.a * 25.5 - 10.0 + 5.0 * (log2(d) * 0.30103 - 1.0);
   float b = uMagLimit - m;
   gl_PointSize = clamp(1.2 + b * 1.5, 1.0, 12.0) * uPixelRatio;
   vAlpha = clamp(0.35 + b * 0.22, uMinAlpha, 1.0) * uFade;
-  vColor = color;
+  vColor = look.rgb;
   gl_Position = projectionMatrix * mvPosition;
   #include <logdepthbuf_vertex>
 }
@@ -90,14 +94,13 @@ void main() {
 
 export function createStarPoints(data: StarData, opts: StarPointsOptions = {}): Points {
   const n = data.bpRpQ.length;
-  const color = new Float32Array(n * 3);
-  const absMag = new Float32Array(n);
+  const look = new Uint8Array(n * 4);
   for (let i = 0; i < n; i++) {
     const [r, g, b] = bpRpToRGB(bpRpFromQ(data.bpRpQ[i]));
-    color[i * 3] = r;
-    color[i * 3 + 1] = g;
-    color[i * 3 + 2] = b;
-    absMag[i] = absMagFromQ(data.absMagQ[i]) ?? FALLBACK_ABS_MAG;
+    look[i * 4] = Math.round(r * 255);
+    look[i * 4 + 1] = Math.round(g * 255);
+    look[i * 4 + 2] = Math.round(b * 255);
+    look[i * 4 + 3] = data.absMagQ[i] === Q_UNKNOWN ? (FALLBACK_ABS_MAG + 10) * 10 : data.absMagQ[i];
   }
   const geom = new BufferGeometry();
   let pos = data.pos;
@@ -111,9 +114,11 @@ export function createStarPoints(data: StarData, opts: StarPointsOptions = {}): 
     }
   }
   geom.setAttribute('position', new BufferAttribute(pos, 3));
-  geom.setAttribute('color', new BufferAttribute(color, 3));
-  geom.setAttribute('absMag', new BufferAttribute(absMag, 1));
-  geom.computeBoundingSphere();
+  geom.setAttribute('look', new BufferAttribute(look, 4, true));
+  if (opts.radius) geom.boundingSphere = new Sphere(new Vector3(), opts.radius);
+  else geom.computeBoundingSphere();
+  // the graphics card has its own copy after the first draw: with millions of stars, a second one here is too much
+  for (const a of Object.values(geom.attributes) as BufferAttribute[]) a.onUpload(() => (a.array = new Float32Array(0)));
 
   const material = new ShaderMaterial({
     vertexShader,
@@ -130,7 +135,7 @@ export function createStarPoints(data: StarData, opts: StarPointsOptions = {}): 
     depthWrite: false,
   });
   const points = new Points(geom, material);
-  points.frustumCulled = false;
+  points.frustumCulled = opts.radius !== undefined;
   if (opts.origin) points.position.set(...opts.origin);
   return points;
 }

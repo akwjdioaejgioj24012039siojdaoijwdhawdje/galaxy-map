@@ -1,6 +1,7 @@
 import pytest
 import numpy as np
-from pipeline.gaia_octree import HygMatcher, build_octree, select_stars
+from pipeline.gaia_octree import STAR, HygMatcher, build_octree, select_stars
+from pipeline.coords import equatorial_to_scene
 
 
 def _synthetic(n=100_000, seed=1):
@@ -105,11 +106,16 @@ def test_end_to_end_build(tmp_path):
         assert set(v) == {'c', 'h', 'n', 'k', 'p', 'o'}
     ids = []
     for nid, v in man['nodes'].items():
-        raw_bytes = (out / f"p_{v['p']}.bin").read_bytes()[v['o']:v['o'] + 24 * v['n']]
-        assert len(raw_bytes) == 24 * v['n']
-        rec = np.frombuffer(raw_bytes, dtype=[('xyz', '<f4', 3), ('bq', 'u1'), ('aq', 'u1'), ('pad', '<u2'),
-                                               ('lo', '<u4'), ('hi', '<u4')])
-        ids += [(int(h) << 32) | int(l) for l, h in zip(rec['lo'], rec['hi'])]
+        raw_bytes = (out / f"p_{v['p']}.bin").read_bytes()[v['o']:v['o'] + 10 * v['n']]
+        assert len(raw_bytes) == 10 * v['n']
+        rec = np.frombuffer(raw_bytes, dtype=STAR)
+        mine = np.frombuffer((out / f"i_{v['p']}.bin").read_bytes(), '<u8')[v['o'] // 10:v['o'] // 10 + v['n']]
+        ids += mine.tolist()
+        q = np.column_stack([(rec['xyz'] >> np.uint64(s)) & np.uint64((1 << 21) - 1) for s in (0, 21, 42)])
+        got = np.array(v['c']) - v['h'] + (q + 0.5) * 2 * v['h'] / (1 << 21)
+        i = mine.astype(np.int64) - sid[0]
+        want = equatorial_to_scene(data['ra'][i], data['dec'][i], 1000 / data['parallax'][i].astype(float))
+        assert np.abs(got - want).max() < 2 * v['h'] / (1 << 21)
     assert sorted(ids) == sorted(sid.tolist())
 
 
