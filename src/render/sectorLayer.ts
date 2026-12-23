@@ -9,7 +9,8 @@ import {
   type Ray,
   type ShaderMaterial,
 } from 'three';
-import { generateSector, SECTOR_SIZE, selectSectors, type GenStar, type SectorIndex } from '../gen/sectors';
+import { driftOf, MOST_DRIFT, storeSpeed, years } from '../core/time';
+import { generateSector, genVelocity, SECTOR_SIZE, selectSectors, type GenStar, type SectorIndex } from '../gen/sectors';
 import { createStarPoints, STREAM_MAG_LIMIT } from './starMaterial';
 import { ConePick } from './pickCone';
 
@@ -42,6 +43,7 @@ interface Chunk {
   signature: string;
   points: Points | null;
   stars: GenStar[];
+  vel: Float32Array;
 }
 
 export class SectorLayer {
@@ -166,7 +168,8 @@ export class SectorLayer {
       if (!chunk || chunk.signature !== signature) {
         if (chunk) this.disposeChunk(chunk);
         const stars = keys.flatMap((k) => this.cache.get(k)!);
-        chunk = { c: chunkCenter(c), signature, stars, points: stars.length ? this.makePoints(stars, c) : null };
+        const vel = Float32Array.from(stars.flatMap((s) => genVelocity(s).map(storeSpeed)));
+        chunk = { c: chunkCenter(c), signature, stars, vel, points: stars.length ? this.makePoints(stars, vel, c) : null };
         if (chunk.points) this.group.add(chunk.points);
         this.chunks.set(ck, chunk);
       }
@@ -178,7 +181,7 @@ export class SectorLayer {
     }
   }
 
-  private makePoints(stars: GenStar[], c: SectorIndex): Points {
+  private makePoints(stars: GenStar[], vel: Float32Array, c: SectorIndex): Points {
     const origin = chunkCenter(c);
     const n = stars.length;
     const pos = new Float32Array(n * 3);
@@ -193,7 +196,7 @@ export class SectorLayer {
       bpRpQ[i] = quantize(((s.bpRp + 0.5) / 4.5) * 255);
       absMagQ[i] = quantizeAbsMag(s.absMag);
     }
-    const points = createStarPoints({ pos, bpRpQ, absMagQ }, { pixelRatio: this.pixelRatio, magLimit: STREAM_MAG_LIMIT });
+    const points = createStarPoints({ pos, bpRpQ, absMagQ, vel }, { pixelRatio: this.pixelRatio, magLimit: STREAM_MAG_LIMIT });
     points.position.set(...origin);
     return points;
   }
@@ -209,13 +212,14 @@ export class SectorLayer {
    *  `maxAngle` around the ray that looks brightest, then is nearest the ray; or null. */
   pick(ray: Ray, maxAngle = 0.004): GenPick | null {
     const cone = new ConePick(ray, maxAngle);
-    const r = CHUNK_RADIUS;
+    const r = CHUNK_RADIUS + (years() ? MOST_DRIFT : 0);
     let best: GenStar | null = null;
-    for (const { c, stars } of this.chunks.values()) {
+    for (const { c, stars, vel } of this.chunks.values()) {
       if (!cone.mayHit(c[0], c[1], c[2], r)) continue;
-      for (const s of stars) {
+      for (let i = 0; i < stars.length; i++) {
+        const s = stars[i];
         // the magnitude the shader draws (quantized like the GPU attribute)
-        if (cone.offer(s.pos[0], s.pos[1], s.pos[2], quantizeAbsMag(s.absMag) / 10 - 10, STREAM_MAG_LIMIT)) best = s;
+        if (cone.offer(s.pos[0] + driftOf(vel, i * 3), s.pos[1] + driftOf(vel, i * 3 + 1), s.pos[2] + driftOf(vel, i * 3 + 2), quantizeAbsMag(s.absMag) / 10 - 10, STREAM_MAG_LIMIT)) best = s;
       }
     }
     return best ? { star: best, mag: cone.bestMag } : null;

@@ -18,6 +18,8 @@ export interface SystemRecord {
   alt: string[];
   /** scene position, pc */
   pos: [number, number, number];
+  /** velocity, km/s, where Gaia has measured it */
+  v?: [number, number, number];
   /** linked HYG star index, or null when the host is only in this file (drawn as its own marker) */
   hyg: number | null;
   star: { spect: string | null; teff: number | null; mass: number | null; radius: number | null };

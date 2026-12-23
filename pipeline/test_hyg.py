@@ -3,7 +3,7 @@ import numpy as np
 import pytest
 from pipeline.hyg import display_name, build, load_hyg
 
-HEADER = ('id,hip,hd,hr,gl,bf,proper,ra,dec,dist,mag,absmag,spect,ci,bayer,flam,con')
+HEADER = ('id,hip,hd,hr,gl,bf,proper,ra,dec,dist,mag,absmag,spect,ci,bayer,flam,con,pmra,pmdec,rv,comp_primary')
 COLS = HEADER.split(',')
 
 
@@ -37,10 +37,10 @@ def test_flamsteed_gliese_hd_hip_hyg():
 def test_build(tmp_path):
     rows = [
         row(id=0, proper='Sol', ra=0, dec=0, dist=0, mag=-26.7, absmag=4.85, spect='G2V', ci=0.656),
-        row(id=1, hd=1234, ra=6.75, dec=-16.7, dist=2.64, mag=-1.4, absmag=1.4, spect='A1V', ci=0),
+        row(id=1, hd=1234, ra=6.75, dec=-16.7, dist=2.64, mag=-1.4, absmag=1.4, spect='A1V', ci=0, rv=30, comp_primary=4),
         row(id=2, ra=1, dec=1, dist=10, mag=9, absmag=''),       # nameless, unknown ci/absmag
         row(id=3, ra=1, dec=1, dist=100000, mag=9),               # unknown distance: dropped
-        row(id=4, proper='Sirius', bayer='Alp', con='CMa', ra=6.75, dec=-16.7, dist=2.64, mag=-1.4, absmag=1.4, ci=0),
+        row(id=4, proper='Sirius', bayer='Alp', con='CMa', ra=6.75, dec=-16.7, dist=2.64, mag=-1.4, absmag=1.4, ci=0, pmra=-546, pmdec=-1223, rv=-9.4),
     ]
     src = tmp_path / 'h.csv'
     src.write_text(HEADER + '\n' + '\n'.join(csv_line(r) for r in rows) + '\n')
@@ -56,6 +56,8 @@ def test_build(tmp_path):
     assert q[0, 12] != 255
     flags = np.frombuffer(raw, dtype='<u2').reshape(4, 8)[:, 7]
     assert list(flags & 1) == [1, 0, 0, 1]
+    vel = np.fromfile(out / 'hyg_motion.bin', '<i2').reshape(4, 3)
+    assert (vel[0] == 0).all() and (vel[1] == vel[3]).all() and vel[3].any()  # the Sun, and a pair
     meta = json.loads((out / 'hyg_meta.json').read_text())
     assert meta['count'] == 4
     names = {m[0]: m for m in meta['names']}

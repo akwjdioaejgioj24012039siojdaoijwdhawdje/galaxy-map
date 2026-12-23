@@ -58,6 +58,11 @@ export class LabelLayer {
     this.cands = cands;
   }
 
+  /** Named stars have moved. */
+  move(place: (index: number, out: Vector3) => Vector3): void {
+    for (const c of this.cands) ({ x: c.x, y: c.y, z: c.z } = place(c.index, this.v));
+  }
+
   update(camera: PerspectiveCamera, width: number, height: number): void {
     const cam = camera.position;
     // rank a few extra so labels behind the camera / off-screen don't eat the budget

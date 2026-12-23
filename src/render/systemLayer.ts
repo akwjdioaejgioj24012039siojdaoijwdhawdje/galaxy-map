@@ -1,5 +1,6 @@
 import { AdditiveBlending, BufferAttribute, BufferGeometry, Points, ShaderMaterial, type Ray } from 'three';
 import type { SystemRecord } from '../data/systems';
+import { driftOf, storeSpeed } from '../core/time';
 import { ConePick } from './pickCone';
 
 /** Exoplanet hosts that are not HYG stars: faint ring markers, shown within VISIBLE_PC of the camera
@@ -79,6 +80,16 @@ export class SystemLayer {
     this.points = new Points(geom, this.material);
     this.points.frustumCulled = false;
     this.points.renderOrder = 5;
+  }
+
+  /** Put the markers where their stars are at the chosen time. */
+  moveTo(systems: readonly SystemRecord[]): void {
+    this.ids.forEach((si, k) => {
+      const { pos, v } = systems[si];
+      const vel = v && Float32Array.from(v, storeSpeed);
+      for (let c = 0; c < 3; c++) this.pos[k * 3 + c] = pos[c] + driftOf(vel, c);
+    });
+    this.points.geometry.attributes.position.needsUpdate = true;
   }
 
   get count(): number {

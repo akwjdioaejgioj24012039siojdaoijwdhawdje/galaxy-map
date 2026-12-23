@@ -1,10 +1,11 @@
 import { Group, type PerspectiveCamera, type Points, Ray, Vector3, type ShaderMaterial } from 'three';
 import { fetchBinary } from '../data/binary';
-import { absMagFromQ, decodeNode, NODE_STAR_BYTES, type DecodedStars } from '../data/decode';
+import { absMagFromQ, decodeNode, NODE_MOTION_BYTES, NODE_STAR_BYTES, type DecodedStars } from '../data/decode';
 import { selectNodes, type OctreeManifest } from '../data/octree';
-import { createStarPoints, starMaterial, FALLBACK_ABS_MAG, STREAM_MAG_LIMIT } from './starMaterial';
+import { driftOf, MOST_DRIFT, years } from '../core/time';
+import { createStarPoints, setMotion, starMaterial, FALLBACK_ABS_MAG, STREAM_MAG_LIMIT } from './starMaterial';
 import { ConePick } from './pickCone';
-import { gaiaDirection } from '../core/healpix';
+import { gaiaDirection, unpackIds } from '../core/healpix';
 import { START } from './quality';
 
 const BASE = 'data/gaia/';
@@ -50,6 +51,11 @@ export class OctreeLayer {
   /** Pack files (each holds several nodes), kept once downloaded so nodes can reload without the network. */
   private readonly packs = new Map<number, Promise<ArrayBuffer>>();
   private readonly idPacks = new Map<number, Promise<ArrayBuffer>>();
+  private readonly motionPacks = new Map<number, Promise<ArrayBuffer>>();
+  /** velocities that are here already */
+  private readonly motion = new Map<number, ArrayBuffer>();
+  /** set once somebody moves time */
+  private moving = false;
   private readonly failedAt = new Map<string, number>();
   private wanted: string[] = [];
   private wantedSet = new Set<string>();
@@ -185,7 +191,38 @@ export class OctreeLayer {
     });
     this.group.add(points);
     this.loaded.set(id, { stars, points, n: stars.bpRpQ.length });
+    if (this.moving) this.addMotion(id).catch((err) => console.error(`star movements of ${id} failed to load`, err));
     this.onChange?.();
+  }
+
+  /** Load how the stars move, for those shown now and later. */
+  async setMoving(): Promise<void> {
+    this.moving = true;
+    await Promise.all([...this.loaded.keys()].map((id) => this.addMotion(id)));
+  }
+
+  private async addMotion(id: string): Promise<void> {
+    const node = this.manifest!.nodes[id];
+    let pack = this.motionPacks.get(node.p);
+    if (!pack) {
+      pack = fetchBinary(`${BASE}v_${node.p}.bin`);
+      pack.then((b) => this.motion.set(node.p, b), () => this.motionPacks.delete(node.p));
+      this.motionPacks.set(node.p, pack);
+    }
+    await pack;
+    const l = this.loaded.get(id);
+    if (!l || l.stars.vel) return;
+    l.stars.vel = this.motionOf(id);
+    setMotion(l.points.geometry, l.stars.vel!);
+    // stars leave the cube
+    l.points.geometry.boundingSphere?.set(new Vector3(), (node.h + MOST_DRIFT) * CUBE_TO_SPHERE);
+  }
+
+  /** Velocities of a node's stars, once they have been loaded. */
+  motionOf(id: string): Int8Array | undefined {
+    const node = this.manifest?.nodes[id];
+    const pack = node && this.motion.get(node.p);
+    return pack && new Int8Array(pack, (node.o / NODE_STAR_BYTES) * NODE_MOTION_BYTES, node.n * NODE_MOTION_BYTES);
   }
 
   /** Keep at most 1.5x the wanted count, dropping least-recently-wanted nodes first. */
@@ -223,11 +260,11 @@ export class OctreeLayer {
     for (const [nodeId, { stars, points }] of this.loaded) {
       if (!points.visible) continue;
       const node = this.manifest?.nodes[nodeId];
-      if (node && !cone.mayHit(node.c[0], node.c[1], node.c[2], node.h * CUBE_TO_SPHERE)) continue;
-      const { pos, absMagQ } = stars;
+      if (node && !cone.mayHit(node.c[0], node.c[1], node.c[2], (node.h + (years() ? MOST_DRIFT : 0)) * CUBE_TO_SPHERE)) continue;
+      const { pos, absMagQ, vel } = stars;
       for (let i = 0, n = absMagQ.length; i < n; i++) {
         const M = absMagFromQ(absMagQ[i]) ?? FALLBACK_ABS_MAG;
-        if (cone.offer(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2], M, STREAM_MAG_LIMIT)) best = { nodeId, index: i, mag: 0 };
+        if (cone.offer(pos[i * 3] + driftOf(vel, i * 3), pos[i * 3 + 1] + driftOf(vel, i * 3 + 1), pos[i * 3 + 2] + driftOf(vel, i * 3 + 2), M, STREAM_MAG_LIMIT)) best = { nodeId, index: i, mag: 0 };
       }
     }
     if (best) best.mag = cone.bestMag;
@@ -235,20 +272,25 @@ export class OctreeLayer {
   }
 
   /** Gaia source_ids of a node's stars. They are only needed for a star someone points at, so they are in files of
-   *  their own: 8 bytes for the 10 of the star itself. */
-  private async idsOf(nodeId: string): Promise<BigUint64Array> {
-    const { p, o, n } = this.manifest!.nodes[nodeId];
+   *  their own. */
+  private async idsOf(nodeId: string, only?: number): Promise<bigint[]> {
+    const { p, o, n, c, h } = this.manifest!.nodes[nodeId];
     let pack = this.idPacks.get(p);
     if (!pack) {
-      pack = fetchBinary(`${BASE}i_${p}.bin`);
+      pack = fetchBinary(`${BASE}n_${p}.bin`);
       pack.catch(() => this.idPacks.delete(p));
       this.idPacks.set(p, pack);
     }
-    return new BigUint64Array(await pack, (o / NODE_STAR_BYTES) * 8, n);
+    // an id is worked out from its star's position, so that has to be here too
+    const [ids, stars] = await Promise.all([pack, this.fetchPack(p)]);
+    const from = only ?? 0;
+    const at = o / NODE_STAR_BYTES + from;
+    const count = only === undefined ? n : 1;
+    return unpackIds(ids, at, decodeNode(stars, at * NODE_STAR_BYTES, count, c, h).pos);
   }
 
   async idOf(nodeId: string, index: number): Promise<bigint> {
-    return (await this.idsOf(nodeId))[index];
+    return (await this.idsOf(nodeId, index))[0];
   }
 
   /** Loaded star with this Gaia source_id, or null (only loaded nodes are searched). */
@@ -268,6 +310,7 @@ export class OctreeLayer {
     for (const ac of this.inflight.values()) ac.abort();
     this.inflight.clear();
     this.packs.clear();
+    this.motion.clear();
     for (const id of [...this.loaded.keys()]) this.dispose(id);
     this.material.dispose();
   }

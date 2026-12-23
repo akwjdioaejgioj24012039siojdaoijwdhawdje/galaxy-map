@@ -77,6 +77,11 @@ export class StarMarker {
     }
   }
 
+  /** The star itself has moved. */
+  move(pos: Vector3 | null): void {
+    if (pos && this.target) this.target.copy(pos);
+  }
+
   update(camera: PerspectiveCamera, width: number, height: number): void {
     if (!this.target) return;
     const tanY = Math.tan((camera.fov * Math.PI) / 360);

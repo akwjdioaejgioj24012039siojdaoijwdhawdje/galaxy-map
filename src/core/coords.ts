@@ -19,3 +19,8 @@ export function equatorialToScene(
   const g = M.map((r) => (r[0] * e[0] + r[1] * e[1] + r[2] * e[2]) * distPc);
   return [g[0] + 0, g[2] + 0, -g[1] + 0];
 }
+
+/** The same direction and length in equatorial axes (x to RA 0, z to the north pole). */
+export function sceneToEquatorial(x: number, y: number, z: number): [number, number, number] {
+  return [0, 1, 2].map((k) => M[0][k] * x - M[1][k] * z + M[2][k] * y) as [number, number, number];
+}

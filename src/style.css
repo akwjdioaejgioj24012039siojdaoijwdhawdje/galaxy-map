@@ -218,7 +218,8 @@ body[data-view='surface'] .planet-panel:not(.surface-panel) { display: none; }
   #legend { left: 14px; bottom: 12px; }
   #intro { bottom: 60px; width: calc(100vw - 24px); }
   .phone-only { display: inline-block; }
-  #tools { bottom: auto; top: 66px; right: 12px; }
+  #tools { bottom: auto; top: 66px; right: 12px; left: 12px; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+  #tools button { padding: 7px 11px; font-size: 13.5px; }
   #share-link { bottom: auto; top: 110px; right: 12px; }
   body:has(#search:focus) #tools { display: none; }
   body:is([data-view='system'], [data-view='planet'], [data-view='object'], [data-view='surface']) #tools, body[data-menus='off'] #tools { top: 12px; }
@@ -233,4 +234,24 @@ body[data-view='surface'] .planet-panel:not(.surface-panel) { display: none; }
 @media (prefers-reduced-motion: reduce) {
   .marker.selected.landed i { animation: none; }
   .sys-ui, .planet-panel, .sys-labels { animation: none; }
+}
+
+/* the time slider */
+#time { left: 50%; bottom: 66px; z-index: 3; transform: translateX(-50%); width: min(620px, calc(100vw - 40px)); padding: 16px 20px; border-radius: 14px; background: var(--slip); }
+.time-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding-right: 30px; }
+#time h2 { font-size: 23px; line-height: 1.2; font-weight: 650; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
+#time .lead { margin-top: 2px; font-size: 14px; font-variant-numeric: tabular-nums; }
+#time .actions { margin: 0; flex: none; }
+#time .close { position: absolute; top: 14px; right: 10px; }
+#time input { display: block; width: 100%; margin: 14px 0 4px; accent-color: var(--text); }
+.time-ends { display: flex; justify-content: space-between; color: var(--quiet); font-size: 13px; }
+.time-look { align-items: center; margin-top: 12px; font-size: 14px; color: var(--quiet); }
+.time-look button { color: var(--text); }
+body[data-time] #note { bottom: 250px; }
+body[data-time] #intro, body:is([data-view='system'], [data-view='planet'], [data-view='object'], [data-view='surface']) :is(#time, #time-open) { display: none; }
+@media (max-width: 720px) {
+  #time { bottom: 10px; width: calc(100vw - 20px); padding: 14px 16px; }
+  .time-head { flex-direction: column; gap: 10px; }
+  body[data-time] #note { bottom: 330px; }
+  body[data-time] :is(#info, #legend) { display: none; }
 }

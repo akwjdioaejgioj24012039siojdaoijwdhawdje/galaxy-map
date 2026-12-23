@@ -1,8 +1,12 @@
+import type { Velocities } from '../core/time';
+
 export interface DecodedStars {
   pos: Float32Array;
   bpRpQ: Uint8Array;
   absMagQ: Uint8Array;
   flags?: Uint16Array;
+  /** how they move, once that has been loaded */
+  vel?: Velocities;
 }
 
 export const Q_UNKNOWN = 255;
@@ -10,6 +14,8 @@ export const Q_UNKNOWN = 255;
 const HYG_BYTES = 16;
 /** Bytes of one star in the octree packs. */
 export const NODE_STAR_BYTES = 10;
+/** Bytes of its velocity, in packs of their own: i8 X, Y, Z (see core/time.ts). */
+export const NODE_MOTION_BYTES = 3;
 
 /** The bright-star catalogue, little-endian: f32 X, Y, Z | u8 bp_rp_q | u8 absmag_q | u16 flags. */
 export function decodeHyg(buf: ArrayBuffer): DecodedStars & { flags: Uint16Array } {

@@ -133,6 +133,14 @@ export class Controls {
     this.apply();
   }
 
+  /** Move the view along with something. */
+  shift(by: Vector3): void {
+    this.focus.add(by);
+    this.flight?.from.add(by);
+    this.flight?.to.add(by);
+    this.apply();
+  }
+
   /** `dir`: direction to be looking in on arrival (default: as now). */
   flyTo(target: Vector3, distance: number, ms = 2500, dir?: Vector3): Promise<void> {
     this.cancelFlight();

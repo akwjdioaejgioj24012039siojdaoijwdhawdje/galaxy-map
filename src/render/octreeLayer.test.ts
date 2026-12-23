@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BufferGeometry, Float32BufferAttribute, Points, Ray, ShaderMaterial, Vector3, type PerspectiveCamera } from 'three';
 import { gaiaDirection } from '../core/healpix';
+import { MOST_DRIFT, setYears } from '../core/time';
 import { selectNodes, type OctreeManifest, type OctreeNode } from '../data/octree';
 
 const created: { geometry: BufferGeometry; material: ShaderMaterial; geoDispose: ReturnType<typeof vi.fn> }[] = [];
@@ -71,6 +72,11 @@ function records(stars: Star[], c = [0, 0, 0], h = 1000): ArrayBuffer {
 }
 const join = (...parts: ArrayBuffer[]): ArrayBuffer => new Uint8Array(parts.flatMap((p) => [...new Uint8Array(p)])).buffer;
 let idBuffer: ArrayBuffer = new ArrayBuffer(0);
+/** A pack of ids (see unpackIds), each with its pixel spelled out. */
+function idPack(ids: bigint[]): ArrayBuffer {
+  const odd = ids.flatMap((id, i) => [i, Number(id >> 35n)]);
+  return new Uint32Array([ids.length, ...odd, ...ids.map((id) => (15 * 2 ** 28) + Number((id >> 7n) & 0xfffffffn))]).buffer;
+}
 
 const cam = (x: number, y: number, z: number) => ({ position: { x, y, z }, fov: 60 }) as unknown as PerspectiveCamera;
 const tick = async () => {
@@ -108,7 +114,7 @@ beforeEach(() => {
       return new Promise((resolve) => {
         pending.push({
           url,
-          resolve: () => resolve({ ok: true, json: async () => btoa(String.fromCharCode(...new Uint8Array(/\/i_/.test(url) ? idBuffer : nodeBuffer()))) }),
+          resolve: () => resolve({ ok: true, json: async () => btoa(String.fromCharCode(...new Uint8Array(/\/n_/.test(url) ? idBuffer : nodeBuffer()))) }),
         });
       });
     }),
@@ -218,16 +224,16 @@ describe('OctreeLayer packs', () => {
     const layer = await makeLayer();
     layer.manifest = twoNodes();
     nodeBuffer = () => join(records(two.slice(0, 1)), records(two.slice(1), [500, 500, 500], 500));
-    idBuffer = new BigUint64Array(two.map((s) => s.id)).buffer;
+    idBuffer = idPack(two.map((s) => s.id * 128n));
     layer.update(cam(10, 10, 10));
     expect(pending.map((p) => p.url)).toEqual(['data/gaia/p_0.bin.json']);
     await flushAll();
     expect(layer.loadedNodeCount).toBe(2);
     expect(layer.shownStarCount).toBe(3);
     const id = layer.idOf('r7', 1);
-    expect(pending.map((p) => p.url)).toEqual(['data/gaia/i_0.bin.json']);
+    expect(pending.map((p) => p.url)).toEqual(['data/gaia/n_0.bin.json']);
     await flushAll();
-    expect(await id).toBe(3n);
+    expect(await id).toBe(3n * 128n);
   });
 
   it('rejects a truncated pack instead of half-loading a node', async () => {
@@ -272,17 +278,34 @@ describe('OctreeLayer picking', () => {
     expect(layer.pick(ray, 0.004)).toBeNull();
   });
 
+  it('picks stars where they are at the chosen time', async () => {
+    const layer = await loadRoot([{ p: [100, 0, 0], M: 0, id: 1n }]);
+    nodeBuffer = () => new Int8Array([0, 127, 0]).buffer; // up, as fast as can be
+    const moving = layer.setMoving();
+    await flushAll();
+    await moving;
+    expect(layer.pick(ray, 0.004)).not.toBeNull();
+    setYears(100_000);
+    try {
+      expect(layer.pick(ray, 0.004)).toBeNull();
+      const up = new Ray(new Vector3(0, 0, 0), new Vector3(100, MOST_DRIFT, 0).normalize());
+      expect(layer.pick(up, 0.004)?.index).toBe(0);
+    } finally {
+      setYears(0);
+    }
+  });
+
   it('finds a loaded star by Gaia id', async () => {
     const id = 4472832130942575872n;
     const layer = await loadRoot([
       { p: [1, 2, 3], M: 0, id: 7n },
       { p: gaiaDirection(id).map((v) => v * 300) as Star['p'], M: 0, id },
     ]);
-    idBuffer = new BigUint64Array([7n, id]).buffer;
+    idBuffer = idPack([7n * 128n, id]);
     const found = layer.findById(id);
     await flushAll();
     expect(await found).toEqual({ nodeId: 'r', index: 1 });
-    expect(await layer.findById(id + 1n)).toBeNull(); // the same place in the sky, another star
+    expect(await layer.findById(id + 128n)).toBeNull(); // the same place in the sky, another star
     expect(await layer.findById(123n)).toBeNull(); // nothing there: no download needed
   });
 });

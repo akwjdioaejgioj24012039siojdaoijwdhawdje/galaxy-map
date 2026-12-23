@@ -2,6 +2,31 @@ import pytest
 import numpy as np
 from pipeline.gaia_octree import STAR, HygMatcher, build_octree, select_stars
 from pipeline.coords import equatorial_to_scene
+from pipeline.healpix import _gather, pack_ids, pixel_xyf
+from pipeline.motion import TOP_SPEED, pack_velocity, velocity
+
+
+def save(path, **cols):
+    """A file of stars with the file of their movements beside it."""
+    n = len(cols['source_id'])
+    np.savez(path, **cols)
+    np.savez(f'{str(path)[:-4]}.motion.npz', pmra=np.full(n, 10, 'f4'), pmdec=np.zeros(n, 'f4'), rv=np.full(n, np.nan, 'f4'))
+
+
+def ids_in(pack: bytes, pos) -> list:
+    """What unpackIds() in src/core/healpix.ts does."""
+    v = np.frombuffer(pack, '<u4')
+    n = int(v[0])
+    odd = dict(v[1:1 + 2 * n].reshape(-1, 2).tolist())
+    x, y, face = pixel_xyf(pos)
+    out = []
+    for i, w in enumerate(v[1 + 2 * n:].tolist()):
+        code, pix = w >> 28, odd.get(i)
+        if code < 15:
+            a, b = int(x[i]) + code // 3 - 1, int(y[i]) + code % 3 - 1
+            pix = (int(face[i]) << 24) + sum((((a >> k) & 1) + 2 * ((b >> k) & 1)) << (2 * k) for k in range(12))
+        out.append((pix << 35) | ((w & 0xfffffff) << 7))
+    return out
 
 
 def _synthetic(n=100_000, seed=1):
@@ -58,7 +83,7 @@ def test_select_stars_streaming_brightest(tmp_path):
     for i in range(3):
         n = 500
         p = tmp_path / f'f{i}.npz'
-        np.savez(p, source_id=np.arange(n, dtype=np.int64) + i * n, ra=rng.uniform(0, 360, n),
+        save(p, source_id=np.arange(n, dtype=np.int64) + i * n, ra=rng.uniform(0, 360, n),
                  dec=rng.uniform(-80, 80, n), parallax=rng.uniform(1, 5, n).astype(np.float32),
                  gmag=rng.uniform(5, 18, n).astype(np.float32), bp_rp=rng.normal(1, .5, n).astype(np.float32))
         files.append(str(p))
@@ -88,12 +113,12 @@ def test_end_to_end_build(tmp_path):
     raw.mkdir()
     rng = np.random.default_rng(5)
     n = 50
-    sid = (np.arange(n, dtype=np.int64) + 2**40 + 123456789)
+    sid = (np.arange(n, dtype=np.int64) + 2**33 + 1234567) << 7
     data = dict(source_id=sid, ra=rng.uniform(0, 360, n), dec=rng.uniform(-60, 60, n),
                 parallax=rng.uniform(1, 5, n).astype(np.float32),
                 gmag=rng.uniform(8, 15, n).astype(np.float32), bp_rp=rng.normal(1, .5, n).astype(np.float32))
-    np.savez(raw / 'a.npz', **data)
-    np.savez(raw / 'b.tmp.npz', **{**data, 'source_id': sid + 10**6})  # must be ignored
+    save(raw / 'a.npz', **data)
+    save(raw / 'b.tmp.npz', **{**data, 'source_id': sid + 10**6 * 128})  # must be ignored
     hyg = tmp_path / 'hyg.csv'
     hyg.write_text('id,hip,hd,hr,gl,bf,proper,ra,dec,dist,pmra,pmdec,rv,mag,absmag,spect,ci,x,y,z,vx,vy,vz,'
                    'rarad,decrad,pmrarad,pmdecrad,bayer,flam,con,comp,comp_primary,base,lum,var,var_min,var_max\n')
@@ -104,16 +129,18 @@ def test_end_to_end_build(tmp_path):
     assert 'half' in man and man['nodes']
     for nid, v in man['nodes'].items():
         assert set(v) == {'c', 'h', 'n', 'k', 'p', 'o'}
-    ids = []
+    ids, places = [], []
     for nid, v in man['nodes'].items():
         raw_bytes = (out / f"p_{v['p']}.bin").read_bytes()[v['o']:v['o'] + 10 * v['n']]
         assert len(raw_bytes) == 10 * v['n']
         rec = np.frombuffer(raw_bytes, dtype=STAR)
-        mine = np.frombuffer((out / f"i_{v['p']}.bin").read_bytes(), '<u8')[v['o'] // 10:v['o'] // 10 + v['n']]
-        ids += mine.tolist()
         q = np.column_stack([(rec['xyz'] >> np.uint64(s)) & np.uint64((1 << 21) - 1) for s in (0, 21, 42)])
         got = np.array(v['c']) - v['h'] + (q + 0.5) * 2 * v['h'] / (1 << 21)
-        i = mine.astype(np.int64) - sid[0]
+        places.append(got)
+        assert len((out / f"v_{v['p']}.bin").read_bytes()) == 3 * n
+        mine = np.array(ids_in((out / f"n_{v['p']}.bin").read_bytes(), np.zeros((n, 3))))[v['o'] // 10:v['o'] // 10 + v['n']]
+        ids += mine.tolist()
+        i = (mine - sid[0]) >> 7
         want = equatorial_to_scene(data['ra'][i], data['dec'][i], 1000 / data['parallax'][i].astype(float))
         assert np.abs(got - want).max() < 2 * v['h'] / (1 << 21)
     assert sorted(ids) == sorted(sid.tolist())
@@ -143,7 +170,7 @@ def test_select_stars_dedups_source_ids_within_and_across_files(tmp_path):
         sid = np.concatenate([sid, sid[:5]])  # in-file duplicates
         m = len(sid)
         p = tmp_path / f'd{i}.npz'
-        np.savez(p, source_id=sid, ra=np.tile(np.linspace(1, 300, n), 2)[:m] * 0 + np.concatenate(
+        save(p, source_id=sid, ra=np.tile(np.linspace(1, 300, n), 2)[:m] * 0 + np.concatenate(
             [np.linspace(1, 300, n), np.linspace(1, 300, n)[:5]]),
                  dec=np.zeros(m), parallax=np.full(m, 2.0, dtype=np.float32),
                  gmag=np.concatenate([np.linspace(5, 15, n), np.linspace(5, 15, n)[:5]]).astype(np.float32),
@@ -159,8 +186,36 @@ def test_non_finite_positions_rejected(tmp_path):
     with pytest.raises(ValueError):
         build_octree(pos, np.array([1.0, 2.0], dtype=np.float32))
     p = tmp_path / 'n.npz'
-    np.savez(p, source_id=np.arange(3, dtype=np.int64), ra=np.array([10.0, np.nan, 20.0]),
+    save(p, source_id=np.arange(3, dtype=np.int64), ra=np.array([10.0, np.nan, 20.0]),
              dec=np.array([0.0, 0.0, np.inf]), parallax=np.array([1.0, 1.0, 1.0], dtype=np.float32),
              gmag=np.array([5, 6, 7], dtype=np.float32), bp_rp=np.ones(3, dtype=np.float32))
     s = select_stars([str(p)], HygMatcher(np.array([200.0]), np.array([80.0]), np.array([5.0])), max_stars=10)
     assert list(s['source_id']) == [0]
+
+
+def test_ids_from_positions():
+    rng = np.random.default_rng(11)
+    pos = rng.normal(size=(5000, 3)) * 100
+    x, y, face = pixel_xyf(pos)
+    assert x.min() >= 0 and x.max() < 4096 and y.min() >= 0 and y.max() < 4096 and set(face) == set(range(12))
+    spread = np.zeros(len(pos), dtype=np.int64)
+    for k in range(12):
+        spread |= (((x >> k) & 1) | (((y >> k) & 1) << 1)) << (2 * k)
+    assert (_gather(spread) == x).all()
+    ids = (((face << 24) + spread) << 35) | (rng.integers(0, 1 << 28, len(pos)) << 7)
+    ids[7] = 5 << 35  # a star whose number says it is somewhere else
+    pack = pack_ids(ids, pos)
+    assert np.frombuffer(pack, '<u4')[0] == 1
+    assert ids_in(pack, pos) == ids.tolist()
+
+
+def test_velocity():
+    # Barnard's Star: 10.4 arcsec a year at 1.83 pc, coming closer at 110 km/s
+    v = velocity([269.45], [4.69], [1.83], [-801.6], [10362.4], [-110.5])[0]
+    out = equatorial_to_scene(269.45, 4.69, 1.0)
+    assert np.isclose(v @ out, -110.5) and np.isclose(np.linalg.norm(v - (v @ out) * out), 90.2, atol=0.3)
+    # not measured: it drifts like the stars around us, so the Sun's own speed shows
+    w = velocity([0.0], [0.0], [10.0], [0.0], [0.0], [np.nan])[0]
+    assert 0 < np.linalg.norm(w) < 20
+    q = pack_velocity(np.array([0.0, -30.0, 9999.0])).astype(float) / 127
+    assert np.allclose(np.sign(q) * q * q * TOP_SPEED, [0, -30, TOP_SPEED], atol=2.5)

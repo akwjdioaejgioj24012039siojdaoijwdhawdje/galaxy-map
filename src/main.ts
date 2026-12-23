@@ -21,6 +21,10 @@ import { LogPanel } from './ui/logPanel';
 import { Logbook, placeId, type Visit } from './data/logbook';
 import { saveFile, syncLog } from './data/host';
 import { PhotoMode } from './ui/photo';
+import { TimePanel } from './ui/timePanel';
+import { SHAPES } from './render/constellations';
+import { starAt } from './core/time';
+import { LY_PER_PC } from './core/starPhysics';
 import { legendCounts, showIntroHint, startFpsCounter } from './ui/hud';
 
 const app = new App({
@@ -257,10 +261,13 @@ menuButton.addEventListener('click', () => {
 });
 window.addEventListener('keydown', (e) => {
   const key = e.key.toLowerCase();
-  if (!'hml'.includes(key) || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (!'hmlt'.includes(key) || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.target instanceof HTMLInputElement && e.target.type !== 'range') return;
   if (key === 'h') toggleMenus();
   else if (key === 'l') logPanel.toggle();
+  else if (key === 't') {
+    if (!app.local?.isOpen) timePanel.toggle();
+  }
   else sound.toggle();
 });
 
@@ -431,6 +438,43 @@ shareButton.addEventListener('click', async () => {
   }
 });
 
+// --- moving through time ------------------------------------------------------------------------
+/** HYG stars that could come close to the Sun within the slider's range */
+let passers: number[] | null = null;
+function nearestStar(): string {
+  const { hyg } = app;
+  if (!hyg) return '';
+  const v = new Vector3();
+  passers ??= Array.from(hyg.absMagQ.keys()).filter((i) => i > 0 && v.fromArray(hyg.pos, i * 3).length() < 60);
+  let best = -1;
+  let least = Infinity;
+  for (const i of passers) {
+    const d = starAt(hyg.pos, hyg.vel, i, v).lengthSq();
+    if (d < least) [best, least] = [i, d];
+  }
+  return `Closest star: ${called(starName({ kind: 'hyg', index: best }, app.starContext))}, about ${(Math.sqrt(least) * LY_PER_PC).toFixed(1)} light-years`;
+}
+const timePanel = new TimePanel(document.getElementById('time') as HTMLElement, document.getElementById('time-open') as HTMLButtonElement, SHAPES.map((s) => s.name), {
+  load: () => app.loadMotion(),
+  setTime(y) {
+    app.setTime(y, selected);
+    const at = selected && app.refPosition(selected);
+    if (at) app.controls.target?.copy(at);
+    selectedMarker.move(at);
+    hoverMarker.set(null);
+    hoverKey = '';
+  },
+  nearest: nearestStar,
+  lookAt(shape) {
+    const dir = app.constellations!.direction(shape);
+    if (calm.matches) app.controls.setView(new Vector3(), HOME_DISTANCE, dir);
+    else void app.controls.flyTo(new Vector3(), HOME_DISTANCE, app.camera.position.length() < 1 ? 1400 : 2600, dir);
+  },
+  changed(open) {
+    if (app.constellations) app.constellations.shown = open;
+  },
+});
+
 // --- photo mode --------------------------------------------------------------------------------
 const photo = new PhotoMode({
   place: () => {
@@ -449,7 +493,7 @@ document.getElementById('photo')!.addEventListener('click', (e) => {
 window.addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey || (e.target instanceof HTMLInputElement && e.target.type !== 'range')) return;
   if (e.code === 'KeyP' && !e.repeat) photo.toggle();
-  if (photo.on && (e.code === 'KeyH' || e.code === 'KeyL')) e.stopImmediatePropagation(); // no panels in the picture
+  if (photo.on && (e.code === 'KeyH' || e.code === 'KeyL' || e.code === 'KeyT')) e.stopImmediatePropagation(); // no panels in the picture
   if (e.code === 'Escape' && photo.on) {
     e.stopImmediatePropagation();
     photo.toggle(false);

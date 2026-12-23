@@ -1,8 +1,8 @@
 import { CubeCamera, PerspectiveCamera, Quaternion, Scene, Vector3, WebGLCubeRenderTarget, WebGLRenderer, type CubeTexture, type Points, type ShaderMaterial } from 'three';
 import { Controls } from './controls';
-import { createStarPoints, FALLBACK_ABS_MAG, realStarFade } from './starMaterial';
+import { createStarPoints, FALLBACK_ABS_MAG, realStarFade, setMotion } from './starMaterial';
 import { LabelLayer, type LabelCandidate } from './labels';
-import { HYG_FLAG_PROPER_NAME, loadHygNames, loadHygStars, type HygNameEntry } from '../data/hyg';
+import { HYG_FLAG_PROPER_NAME, loadHygMotion, loadHygNames, loadHygStars, type HygNameEntry } from '../data/hyg';
 import { loadSystems, type SystemRecord } from '../data/systems';
 import { SystemLayer } from './systemLayer';
 import { buildIndex, searchEntries, type Result, type SearchIndex, type StarRef } from '../ui/search';
@@ -13,6 +13,9 @@ import { GalaxyGlow } from './galaxyGlow';
 import { Post } from './post';
 import { AdaptiveQuality, starCeiling } from './quality';
 import { StarField } from './starField';
+import { driftOf, setYears, starAt, storeSpeed } from '../core/time';
+import { genVelocity } from '../gen/sectors';
+import { Constellations } from './constellations';
 import { Warp } from './warp';
 import { SectorLayer } from './sectorLayer';
 import { SystemView, systemModelFor } from './systemView';
@@ -211,6 +214,8 @@ export class App {
     const ref: StarRef = {
       kind: 'gaia',
       id: id.toString(),
+      node: hit.nodeId,
+      index: i,
       pos: [node.pos[i * 3], node.pos[i * 3 + 1], node.pos[i * 3 + 2]],
       absMagQ: node.absMagQ[i],
       bpRpQ: node.bpRpQ[i],
@@ -226,12 +231,20 @@ export class App {
         return this.hyg && ref.index < this.hyg.absMagQ.length ? this.starPosition(ref.index, out) : out.set(NaN, NaN, NaN);
       case 'system': {
         const s = this.systems?.[ref.index];
-        return s ? out.set(...s.pos) : out.set(NaN, NaN, NaN);
+        return s ? starAt(s.pos, s.v && Float32Array.from(s.v, storeSpeed), 0, out) : out.set(NaN, NaN, NaN);
       }
       case 'gaia':
-        return out.set(...ref.pos);
+        out.set(...ref.pos);
+        if (ref.node !== undefined && ref.index !== undefined) {
+          const vel = this.gaia.motionOf(ref.node);
+          const k = ref.index * 3;
+          out.x += driftOf(vel, k);
+          out.y += driftOf(vel, k + 1);
+          out.z += driftOf(vel, k + 2);
+        }
+        return out;
       case 'gen':
-        return out.set(...ref.star.pos);
+        return starAt(ref.star.pos, Float32Array.from(genVelocity(ref.star), storeSpeed), 0, out);
       case 'object': {
         const o = objectById(ref.id);
         return o ? out.set(...o.pos) : out.set(NaN, NaN, NaN);
@@ -278,10 +291,40 @@ export class App {
     }
   }
 
-  /** Scene position of HYG star `index`. */
+  /** Scene position of HYG star `index` at the chosen time. */
   starPosition(index: number, out = new Vector3()): Vector3 {
-    const p = this.hyg!.pos;
-    return out.set(p[index * 3], p[index * 3 + 1], p[index * 3 + 2]);
+    return starAt(this.hyg!.pos, this.hyg!.vel, index, out);
+  }
+
+  private motion: Promise<void> | null = null;
+  /** outlines of a few constellations, while time is being moved */
+  constellations: Constellations | null = null;
+
+  /** Load how the stars move. */
+  loadMotion(): Promise<void> {
+    this.motion ??= (async () => {
+      await this.loadNames();
+      const vel = await loadHygMotion();
+      this.hyg!.vel = vel;
+      setMotion(this.hygPoints!.geometry, vel);
+      this.constellations = new Constellations(this.hygNames!, this.hyg!);
+      this.scene.add(this.constellations.group);
+      await this.gaia.setMoving();
+    })();
+    this.motion.catch(() => (this.motion = null));
+    return this.motion;
+  }
+
+  /** Move every star to where it is `y` years from now. The camera goes along with `stay` when it is close to that star. */
+  setTime(y: number, stay: StarRef | null = null): void {
+    const before = stay && this.refPosition(stay);
+    setYears(y);
+    if (this.systems) this.systemLayer?.moveTo(this.systems);
+    this.labels.move((i, out) => this.starPosition(i, out));
+    this.constellations?.moveStars();
+    if (!stay || !before) return;
+    const step = this.refPosition(stay).sub(before);
+    if (this.camera.position.distanceTo(before) < 3 && Number.isFinite(step.x)) this.controls.shift(step);
   }
 
   private walking = false;
@@ -368,6 +411,7 @@ export class App {
     this.glow?.update(this.camera, this.height);
     this.field?.update(this.camera, this.realFade);
     this.objects?.update(this.camera, this.height);
+    this.constellations?.update(this.camera.position);
     this.post.view('galaxy', () => {
       this.glow?.render(this.renderer, this.camera);
       this.renderer.render(this.scene, this.camera);
@@ -394,6 +438,7 @@ export class App {
     this.updateRealFade(at);
     const rings = this.systemLayer?.points;
     if (rings) rings.visible = false;
+    this.constellations?.update(null);
     this.warp.lines.visible = false;
     // the glow is drawn at the size of a face, or its points would come out too big and too bright
     this.glow?.setSize(size, size, 1);

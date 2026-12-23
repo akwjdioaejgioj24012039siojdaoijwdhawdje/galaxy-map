@@ -14,6 +14,11 @@ export async function loadHygStars(signal?: AbortSignal): Promise<DecodedStars> 
   return decodeHyg(await fetchBinary('data/hyg_stars.bin', signal));
 }
 
+/** Velocities of the same stars (see core/time.ts). */
+export async function loadHygMotion(): Promise<Int16Array> {
+  return new Int16Array(await fetchBinary('data/hyg_motion.bin'));
+}
+
 /** Loads hyg_meta.json (large, load after first render). Returns index -> names. */
 export async function loadHygNames(signal?: AbortSignal): Promise<Map<number, HygNameEntry>> {
   const res = await fetch('data/hyg_meta.json', { signal });

@@ -38,15 +38,17 @@ Needs numpy, pandas, scipy, pyarrow, requests and astropy-healpix. The scripts r
 
 - `raw/src/hyg_v41.csv` from <https://raw.githubusercontent.com/astronexus/HYG-Database/main/hyg/CURRENT/hygdata_v41.csv>
 - `raw/src/oec.xml.gz` from <https://raw.githubusercontent.com/OpenExoplanetCatalogue/oec_gzip/master/systems.xml.gz>
-- `raw/gaia_dr4/`, which `fetch_gaia.py` fills
+- `raw/gaia_dr4/`, which `fetch_gaia.py` fills, and `raw/gaia_dr4_motion/`, which `fetch_motion.py` fills
 
 Three Python tests need the exoplanet file and are skipped without it. Order matters: `exoplanets` updates flags in the file `hyg` writes.
 
 ```
 python3 pipeline/fetch_gaia.py      # about 45 GB, resumable
+python3 -m pipeline.fetch_motion    # how those stars move
 python3 -m pipeline.hyg
 python3 -m pipeline.gaia_octree     # MAX_STARS sets how many Gaia stars ship
 python3 -m pipeline.exoplanets
+python3 -m pipeline.motion          # adds movements to the planet systems
 python3 pipeline/solar_maps.py SRC_DIR USGS_DIR   # planet and moon maps; sources in the script
 ```
 
@@ -56,6 +58,7 @@ answered `.bin` requests with HTTP 415 when checked.
 ## Known limits
 
 - Gaia measured 1.8 billion sources; this build ships the brightest 10 million with trustworthy distances.
+- Under "Time", stars move in straight lines at the speed measured today. Black holes, nebulae and clusters stay put.
 - HYG stars with no known distance are left out, including about 100 visible to the naked eye.
 - Proxima Centauri's planets are listed under the Alpha Centauri system.
 - You can land on rocky planets, moons and asteroids, but the shape of the ground is invented, also where a real map gives its colour.

@@ -5,6 +5,7 @@ import type { SectorLayer } from '../render/sectorLayer';
 import type { ObjectLayer } from '../render/objectLayer';
 import type { SystemLayer } from '../render/systemLayer';
 import { ConePick } from '../render/pickCone';
+import { driftOf } from '../core/time';
 import { DEFAULT_MAG_LIMIT, FALLBACK_ABS_MAG } from '../render/starMaterial';
 import type { StarRef } from './search';
 
@@ -28,11 +29,11 @@ export interface PickSources {
 /** HYG star in the cone that is drawn visibly (apparent mag <= the HYG magLimit), brightest first. */
 export function pickHyg(stars: DecodedStars, ray: Ray, maxAngle: number): { index: number; mag: number } | null {
   const cone = new ConePick(ray, maxAngle);
-  const { pos, absMagQ } = stars;
+  const { pos, absMagQ, vel } = stars;
   let best = -1;
   for (let i = 0, n = absMagQ.length; i < n; i++) {
     const M = absMagFromQ(absMagQ[i]) ?? FALLBACK_ABS_MAG;
-    if (cone.offer(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2], M, DEFAULT_MAG_LIMIT)) best = i;
+    if (cone.offer(pos[i * 3] + driftOf(vel, i * 3), pos[i * 3 + 1] + driftOf(vel, i * 3 + 1), pos[i * 3 + 2] + driftOf(vel, i * 3 + 2), M, DEFAULT_MAG_LIMIT)) best = i;
   }
   return best >= 0 ? { index: best, mag: cone.bestMag } : null;
 }

@@ -1,4 +1,4 @@
-"""HYG named-star layer: reads hyg_v41.csv, writes hyg_stars.bin + hyg_meta.json."""
+"""HYG named-star layer: reads hyg_v41.csv, writes hyg_stars.bin, hyg_motion.bin (velocities) and hyg_meta.json."""
 import json
 import os
 import re
@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 
 from pipeline.coords import equatorial_to_scene
+from pipeline.motion import pack_velocity, velocity
 
 SRC = 'raw/src/hyg_v41.csv'
 OUT_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'public', 'data')
@@ -79,7 +80,7 @@ def _read(path: str) -> pd.DataFrame:
     df = pd.read_csv(path, dtype={'bayer': str, 'flam': str, 'con': str, 'gl': str,
                                   'proper': str, 'hd': str, 'hip': str, 'spect': str,
                                   'bf': str, 'hr': str})
-    for c in ('ra', 'dec', 'dist', 'mag', 'absmag', 'ci'):
+    for c in ('ra', 'dec', 'dist', 'mag', 'absmag', 'ci', 'pmra', 'pmdec', 'rv'):
         df[c] = pd.to_numeric(df[c], errors='coerce')
     ok = df['dist'].notna() & (df['dist'] < UNKNOWN_DIST) & df['ra'].notna() & df['dec'].notna()
     return df[ok].reset_index(drop=True)
@@ -147,6 +148,18 @@ def build(src: str = SRC, out_dir: str = OUT_DIR) -> int:
     os.makedirs(out_dir, exist_ok=True)
     with open(os.path.join(out_dir, 'hyg_stars.bin'), 'wb') as f:
         f.write(rec.tobytes())
+    # HYG writes 0 when the speed toward or away from us isn't known
+    rv = df['rv'].where(df['rv'] != 0).to_numpy(np.float64, copy=True)
+    rv[df['proper'] == 'Proxima Centauri'] = -22.2  # HYG has -16; Kervella et al. 2017
+    vel = velocity(df['ra'].to_numpy() * 15.0, df['dec'].to_numpy(), df['dist'].to_numpy(), df['pmra'], df['pmdec'], rv)
+    # both stars of a pair go the same way: their own orbit, or a poor measurement of the fainter one, would part them
+    row = pd.Series(np.arange(n), index=df['id'])
+    first = row.reindex(df['comp_primary']).to_numpy()
+    pair = np.isfinite(first)
+    vel[pair] = vel[first[pair].astype(int)]
+    vel[0] = 0  # the Sun is where we measure from
+    with open(os.path.join(out_dir, 'hyg_motion.bin'), 'wb') as f:
+        f.write(pack_velocity(vel, '<i2').tobytes())
     with open(os.path.join(out_dir, 'hyg_meta.json'), 'w') as f:
         json.dump({'count': n, 'names': names}, f, separators=(',', ':'))
     return n

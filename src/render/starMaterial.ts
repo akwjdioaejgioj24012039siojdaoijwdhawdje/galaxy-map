@@ -9,11 +9,13 @@ import {
 } from 'three';
 import { bpRpToRGB } from '../core/starColor';
 import { bpRpFromQ, Q_UNKNOWN } from '../data/decode';
+import { DRIFT, DRIFT_GLSL, type Velocities } from '../core/time';
 
 export interface StarData {
   pos: Float32Array;
   bpRpQ: Uint8Array;
   absMagQ: Uint8Array;
+  vel?: Velocities;
 }
 
 export interface StarPointsOptions {
@@ -56,14 +58,14 @@ const vertexShader = /* glsl */ `
 #include <common>
 /* colour, and the absolute magnitude as (M + 10) / 25.5 */
 attribute vec4 look;
-uniform float uMagLimit;
+${DRIFT_GLSL}uniform float uMagLimit;
 uniform float uMinAlpha;
 uniform float uPixelRatio;
 uniform float uFade;
 varying vec3 vColor;
 varying float vAlpha;
 void main() {
-  vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+  vec4 mvPosition = modelViewMatrix * vec4(drifted(position), 1.0);
   float d = max(length(mvPosition.xyz), 1e-9);
   // apparent magnitude: m = M + 5 log10(d / 10 pc)
   float m = look.a * 25.5 - 10.0 + 5.0 * (log2(d) * 0.30103 - 1.0);
@@ -113,15 +115,21 @@ export function createStarPoints(data: StarData, opts: StarPointsOptions = {}): 
   }
   geom.setAttribute('position', new BufferAttribute(pos, 3));
   geom.setAttribute('look', new BufferAttribute(look, 4, true));
+  if (data.vel) setMotion(geom, data.vel);
   if (opts.radius) geom.boundingSphere = new Sphere(new Vector3(), opts.radius);
   else geom.computeBoundingSphere();
   // the graphics card has its own copy after the first draw: with millions of stars, a second one here is too much
-  for (const a of Object.values(geom.attributes) as BufferAttribute[]) a.onUpload(() => (a.array = new Float32Array(0)));
+  for (const a of [geom.attributes.position, geom.attributes.look] as BufferAttribute[]) a.onUpload(() => (a.array = new Float32Array(0)));
 
   const points = new Points(geom, opts.material ?? starMaterial(opts));
   points.frustumCulled = opts.radius !== undefined;
   if (opts.origin) points.position.set(...opts.origin);
   return points;
+}
+
+/** Gives stars their velocities; without them they stay where they are. */
+export function setMotion(geom: BufferGeometry, vel: Velocities): void {
+  geom.setAttribute('vel', new BufferAttribute(vel, 3, !(vel instanceof Float32Array)));
 }
 
 /** Nothing in the galaxy view hides stars, so they skip the depth test: that lets the graphics card draw them faster. */
@@ -135,6 +143,7 @@ export function starMaterial(opts: StarPointsOptions = {}): ShaderMaterial {
       uPixelRatio: { value: opts.pixelRatio ?? 1 },
       // layer opacity (far-view fade of the real-star layers, see realStarFade)
       uFade: { value: 1 },
+      uDrift: DRIFT,
     },
     blending: AdditiveBlending,
     transparent: true,

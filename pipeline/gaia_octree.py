@@ -1,4 +1,5 @@
-"""Gaia octree tiles: brightest MAX_STARS Gaia stars (minus HYG crossmatches) -> packs p_<k>.bin (stars), i_<k>.bin (their source ids) + manifest.json."""
+"""Gaia octree tiles: brightest MAX_STARS Gaia stars (minus HYG crossmatches) -> manifest.json and packs of them:
+p_<k>.bin (stars), v_<k>.bin (how they move), n_<k>.bin (their source ids)."""
 import glob
 import json
 import os
@@ -12,6 +13,8 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from pipeline.coords import equatorial_to_scene
+from pipeline.healpix import pack_ids
+from pipeline.motion import motion_file, pack_velocity, velocity
 from pipeline.hyg import SRC as HYG_SRC, load_hyg, quantise_absmag, quantise_bp_rp
 
 RAW_DIR = 'raw/gaia_dr4'
@@ -77,7 +80,9 @@ class HygMatcher:
 
 def select_stars(files, matcher, max_stars=MAX_STARS) -> dict:
     """Keep the max_stars brightest (lowest gmag) stars that are not in HYG. Memory bounded: merges now and then."""
-    fields = ('source_id', 'ra', 'dec', 'parallax', 'gmag', 'bp_rp')
+    moving = ('pmra', 'pmdec', 'rv')
+    catalogue = ('source_id', 'ra', 'dec', 'parallax', 'gmag', 'bp_rp')
+    fields = catalogue + moving
     parts, waiting, limit = [], 0, np.inf
 
     def merge():
@@ -90,7 +95,9 @@ def select_stars(files, matcher, max_stars=MAX_STARS) -> dict:
 
     for path in files:
         with np.load(path) as z:
-            d = {f: z[f] for f in fields}
+            d = {f: z[f] for f in catalogue}
+        with np.load(motion_file(path)) as z:
+            d.update({f: z[f] for f in moving})
         ok = ((d['gmag'] < limit) & (d['parallax'] > 0) & np.isfinite(d['ra']) & np.isfinite(d['dec'])
               & np.isfinite(d['parallax']))
         d = {f: v[ok] for f, v in d.items()}
@@ -165,19 +172,27 @@ def pack_xyz(pos, center, half) -> np.ndarray:
     return q[:, 0] | (q[:, 1] << np.uint64(21)) | (q[:, 2] << np.uint64(42))
 
 
-def write_tiles(nodes, pos, bq, aq, source_id, half, out_dir=OUT_DIR, pack_bytes=PACK_BYTES) -> dict:
+def unpack_xyz(xyz, center, half) -> np.ndarray:
+    """What decodeNode() in src/data/decode.ts makes of them."""
+    step = 2 * half / STEPS
+    q = np.stack([(xyz >> np.uint64(21 * k)) & np.uint64(STEPS - 1) for k in range(3)], axis=-1).astype(np.float64)
+    return (np.asarray(center) - half + step / 2 + q * step).astype(np.float32).astype(np.float64)
+
+
+def write_tiles(nodes, pos, bq, aq, source_id, vel, half, out_dir=OUT_DIR, pack_bytes=PACK_BYTES) -> dict:
     """Write node records into packs p_<k>.bin of about pack_bytes, coarse levels first and neighbours together.
 
-    Source ids go to i_<k>.bin, in the same order, because the page needs them only for a star someone selects.
+    Velocities (v_<k>.bin) and source ids (n_<k>.bin) are in the same order in files of their own, because the page needs
+    them only when someone moves time, or for a star someone selects.
     Packs keep the file count low for static hosting. The manifest gives each node its pack (p) and byte offset (o).
     """
     os.makedirs(out_dir, exist_ok=True)
-    for pattern in ('p_*.bin', 'i_*.bin'):
+    for pattern in ('p_*.bin', 'v_*.bin', 'n_*.bin'):
         for f in glob.glob(os.path.join(out_dir, pattern)):
             os.remove(f)
     sid = np.asarray(source_id, dtype=np.int64).view(np.uint64)
     manifest = {'half': half, 'nodes': {}}
-    packs, ids = [bytearray()], [bytearray()]
+    packs, moves, order = [bytearray()], [bytearray()], [[]]
     for n in sorted(nodes, key=lambda n: (len(n.id), n.id)):
         i = n.idx
         rec = np.zeros(len(i), dtype=STAR)
@@ -185,12 +200,16 @@ def write_tiles(nodes, pos, bq, aq, source_id, half, out_dir=OUT_DIR, pack_bytes
         data = rec.tobytes()
         if packs[-1] and len(packs[-1]) + len(data) > pack_bytes:
             packs.append(bytearray())
-            ids.append(bytearray())
+            moves.append(bytearray())
+            order.append([])
         manifest['nodes'][n.id] = {'c': list(n.center), 'h': n.half, 'n': len(i), 'k': n.children,
                                    'p': len(packs) - 1, 'o': len(packs[-1])}
         packs[-1] += data
-        ids[-1] += sid[i].astype('<u8').tobytes()
-    for kind, files in (('p', packs), ('i', ids)):
+        moves[-1] += pack_velocity(vel[i]).tobytes()
+        # the page works ids out from the positions it has, which are rounded
+        order[-1].append((sid[i], unpack_xyz(rec['xyz'], n.center, n.half)))
+    ids = [pack_ids(*(np.concatenate(x) for x in zip(*o))) for o in order]
+    for kind, files in (('p', packs), ('v', moves), ('n', ids)):
         for k, data in enumerate(files):
             with open(os.path.join(out_dir, f'{kind}_{k}.bin'), 'wb') as f:
                 f.write(data)
@@ -201,7 +220,7 @@ def write_tiles(nodes, pos, bq, aq, source_id, half, out_dir=OUT_DIR, pack_bytes
 
 
 def build(raw_dir=RAW_DIR, hyg_src=HYG_SRC, out_dir=OUT_DIR, max_stars=MAX_STARS, node_cap=20000) -> dict:
-    files = sorted(p for p in glob.glob(os.path.join(raw_dir, '*.npz')) if not p.endswith('.tmp.npz'))
+    files = sorted(p for p in glob.glob(os.path.join(raw_dir, '*.npz')) if not p.endswith(('.tmp.npz', '.motion.npz')))
     h = load_hyg(hyg_src)
     matcher = HygMatcher(h['ra_deg'], h['dec_deg'], h['mag'], hyg_pos=h['pos'])
     s = select_stars(files, matcher, max_stars)
@@ -212,7 +231,8 @@ def build(raw_dir=RAW_DIR, hyg_src=HYG_SRC, out_dir=OUT_DIR, max_stars=MAX_STARS
     ostats = {}
     nodes = build_octree(pos, absg, node_cap=node_cap, stats=ostats)
     half = float(max(1000.0, np.ceil(np.abs(pos).max() / 1000.0) * 1000.0)) if len(pos) else 1000.0
-    stats = write_tiles(nodes, pos, quantise_bp_rp(s['bp_rp']), quantise_absmag(absg), s['source_id'], half, out_dir)
+    stats = write_tiles(nodes, pos, quantise_bp_rp(s['bp_rp']), quantise_absmag(absg), s['source_id'],
+                        velocity(s['ra'], s['dec'], dist, s['pmra'], s['pmdec'], s['rv']), half, out_dir)
     stats.update(stars=int(len(pos)), files=len(files), dropped=ostats['dropped'])
     return stats
 

@@ -1,5 +1,5 @@
 import { densityComponents, stellarDensity, type Vec3 } from './galaxyModel';
-import { hash3, mulberry32, poisson } from './rng';
+import { gaussian, hash3, hashString, mulberry32, poisson } from './rng';
 
 /** Deterministic generated stars in 50 pc cubic sectors (scene frame, sector (ix,iy,iz) spans
  *  [ix*50, (ix+1)*50) on each axis). Only the brighter ~0.2% of all stars is generated (masses
@@ -39,6 +39,12 @@ export interface GenStar {
   absMag: number;
   bpRp: number;
   spect: string;
+}
+
+/** How an invented star moves (km/s): much like the real ones around the Sun. */
+export function genVelocity(star: GenStar): [number, number, number] {
+  const rand = mulberry32(hashString(star.id) ^ 0x5eed);
+  return [35 * gaussian(rand) - 10, 18 * gaussian(rand) - 7, 24 * gaussian(rand) + 15];
 }
 
 export function sectorCenter(ix: number, iy: number, iz: number): [number, number, number] {
