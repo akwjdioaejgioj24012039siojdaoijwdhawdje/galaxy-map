@@ -6,7 +6,10 @@ import {
   CustomBlending,
   Group,
   HalfFloatType,
+  Matrix3,
+  Matrix4,
   Mesh,
+  NoBlending,
   OneMinusSrcAlphaFactor,
   PlaneGeometry,
   Points,
@@ -18,10 +21,12 @@ import {
   WebGLRenderTarget,
   ZeroFactor,
   type PerspectiveCamera,
+  type Texture,
   type WebGLRenderer,
 } from 'three';
 import { GALACTIC_CENTER_SCENE } from '../core/coords';
-import { armInfo, BAR_ANGLE_DEG, galactocentricToScene } from '../gen/galaxyModel';
+import { noiseVolume } from './noiseTexture';
+import { ARM_PITCH_DEG, armInfo, BAR_ANGLE_DEG, galactocentricToScene } from '../gen/galaxyModel';
 import { gaussian, hash3, mulberry32 } from '../gen/rng';
 
 /** Far view of the whole Milky Way: ~280k static glow points sampled from the galaxyModel density
@@ -406,11 +411,12 @@ void main() {
 
 const compositeFragment = /* glsl */ `
 uniform sampler2D tGlow;
+uniform sampler2D tThrough;
 uniform float uExposure;
 uniform float uCeiling;
 varying vec2 vUv;
 void main() {
-  vec3 c = max(texture2D(tGlow, vUv).rgb, 0.0) * uExposure / uCeiling;
+  vec3 c = max(texture2D(tGlow, vUv).rgb, 0.0) * texture2D(tThrough, vUv).rgb * 1.25 * uExposure / uCeiling;
   float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
   // luminance tone map keeps hue; a little per-channel mapping lets the very core whiten
   vec3 byLum = c * ((1.0 - exp(-l)) / max(l, 1e-6));
@@ -419,10 +425,67 @@ void main() {
 }
 `;
 
+/** Turns round the centre for each factor e in radius, as the arms do. */
+const WIND = (1 / Math.tan((ARM_PITCH_DEG * Math.PI) / 180)).toFixed(4);
+/** Clouds of dust in front of the glow, and brighter and darker patches in it, laid over the soft points. Each pixel
+ *  looks along its own line through the disc, so the dark lanes are in place and shift as you fly past them. */
+const lanesVertex = /* glsl */ `
+uniform mat4 uUnproject;
+uniform mat3 uTurn;
+varying vec3 vDir;
+void main() {
+  // worked out by hand: with a far plane this far away the last row of the matrix is all rounding
+  vDir = uTurn * vec3(position.x * uUnproject[0][0] + uUnproject[3][0], position.y * uUnproject[1][1] + uUnproject[3][1], -1.0);
+  gl_Position = vec4(position.xy, 0.0, 1.0);
+}
+`;
+const lanesFragment = /* glsl */ `
+precision highp sampler3D;
+uniform sampler3D uNoise;
+uniform vec3 uCam;    // camera from the galactic centre, pc
+uniform float uFar;   // 1 from well outside the disc
+varying vec3 vDir;
+const float HALF = 420.0; // of the slab the dust is in, pc
+void main() {
+  vec3 d = normalize(vDir);
+  float dy = abs(d.y) < 1e-5 ? 1e-5 : d.y;
+  float a = (-HALF - uCam.y) / dy, b = (HALF - uCam.y) / dy;
+  float from = max(min(a, b), 120.0), to = min(max(a, b), from + 6500.0);
+  if (to <= from) { gl_FragColor = vec4(0.8); return; }
+  const int N = 13;
+  float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+  float tau = 0.0, patchy = 0.0, seen = 0.0;
+  for (int i = 0; i < N; i++) {
+    // closer together near you
+    float u0 = float(i) / float(N), u = (float(i) + 0.44 + 0.12 * jitter) / float(N), u1 = float(i + 1) / float(N);
+    vec3 p = uCam + d * (from + (to - from) * u * u);
+    float R = length(p.xz);
+    float disc = smoothstep(1200.0, 3600.0, R) * (1.0 - smoothstep(11000.0, 15500.0, R));
+    // wound up like the arms, so that clouds are drawn out along them
+    float wind = log(max(R, 300.0) / 8178.0) * ${WIND};
+    float c = cos(wind), s = sin(wind);
+    vec3 r = vec3(c * p.x - s * p.z, p.y, s * p.x + c * p.z);
+    vec4 w = texture(uNoise, r / vec3(17000.0, 5200.0, 17000.0) + 0.31);
+    vec4 n = texture(uNoise, r / vec3(7300.0, 1500.0, 7300.0) + (w.rba - 0.5) * 0.16);
+    vec4 f = texture(uNoise, p / vec3(1250.0, 520.0, 1250.0) + w.bra * 0.4);
+    float fine = f.g;
+    float layer = (p.y + (w.a - 0.5) * 190.0 + (n.b - 0.5) * 120.0 + (f.b - 0.5) * 230.0) / (40.0 + 130.0 * f.r);
+    float cloud = smoothstep(0.56, 0.84, 0.5 * n.g + 0.2 * w.g + 0.4 * fine) * exp(-layer * layer);
+    tau += cloud * disc * (to - from) * (u1 * u1 - u0 * u0);
+    patchy += (0.75 * n.b + 0.45 * fine) * disc;
+    seen += disc;
+  }
+  float t = 1.0 - exp(-tau * mix(0.0017, 0.0062, uFar));
+  float glow = seen > 0.01 ? mix(1.0, 0.62 + 0.72 * patchy / seen, min(1.0, seen)) : 1.0;
+  // dust takes more blue than red
+  gl_FragColor = vec4(0.8 * glow * (1.0 - t * mix(vec3(0.74, 0.84, 0.9), vec3(0.5, 0.6, 0.68), uFar)), 1.0);
+}
+`;
+
 /** Glow render target size relative to the drawing buffer. */
 const GLOW_RES = 0.5;
 /** and never more rows than this: it is only a soft haze, and the pixels of a sharp screen would all have to be filled */
-const GLOW_MAX_H = 540;
+const GLOW_MAX_H = 640;
 /** Glow points closer than ~this to the camera fade out (pc). */
 const NEAR_FADE = 1500;
 const NEAR_FADE_DUST = 3500;
@@ -447,11 +510,15 @@ export class GalaxyGlow {
   /** Resolves once the glow points exist (sampled in slices off the critical path). */
   readonly ready: Promise<void>;
   private readonly glowScene = new Scene();
+  private readonly lanesScene = new Scene();
+  /** how much of the light from far away gets through the dust, for each part of the view */
+  private readonly through = new WebGLRenderTarget(1, 1, { depthBuffer: false });
   private readonly target = new WebGLRenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false });
   private readonly composite: Mesh<PlaneGeometry, ShaderMaterial>;
   private glow: Points | null = null;
   private dust: Points | null = null;
   private readonly bulge: Sprite;
+  private readonly lanes: Mesh<PlaneGeometry, ShaderMaterial>;
   private pixelRatio = 1;
   /** false while the composite exposure is ~0: the glow pass is skipped entirely */
   private drawn = true;
@@ -466,12 +533,25 @@ export class GalaxyGlow {
     this.bulge.scale.setScalar(BULGE_SPRITE_SIZE);
     // draw order: glow, bulge sprite, then dust darkens both; real/generated stars draw after
     this.bulge.renderOrder = -2;
+    this.lanes = new Mesh(
+      new PlaneGeometry(2, 2),
+      new ShaderMaterial({
+        vertexShader: lanesVertex,
+        fragmentShader: lanesFragment,
+        uniforms: { uNoise: { value: noiseVolume() }, uCam: { value: new Vector3() }, uFar: { value: 0 }, uUnproject: { value: new Matrix4() }, uTurn: { value: new Matrix3() } },
+        blending: NoBlending,
+        depthTest: false,
+        depthWrite: false,
+      }),
+    );
+    this.lanes.frustumCulled = false;
+    this.lanesScene.add(this.lanes);
     this.composite = new Mesh(
       new PlaneGeometry(2, 2),
       new ShaderMaterial({
         vertexShader: compositeVertex,
         fragmentShader: compositeFragment,
-        uniforms: { tGlow: { value: this.target.texture }, uExposure: { value: EXPOSURE }, uCeiling: { value: CEILING } },
+        uniforms: { tGlow: { value: this.target.texture }, tThrough: { value: this.through.texture }, uExposure: { value: EXPOSURE }, uCeiling: { value: CEILING } },
         blending: AdditiveBlending,
         transparent: true,
         depthTest: false,
@@ -492,6 +572,11 @@ export class GalaxyGlow {
     });
   }
 
+  /** Share of the light from far away that gets through the dust, over the screen. */
+  get lightThrough(): Texture {
+    return this.through.texture;
+  }
+
   get pointCount(): number {
     return (this.glow?.geometry.getAttribute('position').count ?? 0) + (this.dust?.geometry.getAttribute('position').count ?? 0);
   }
@@ -500,25 +585,26 @@ export class GalaxyGlow {
   setSize(width: number, height: number, pixelRatio: number): void {
     this.pixelRatio = Math.min(pixelRatio * GLOW_RES, GLOW_MAX_H / Math.max(1, height));
     this.seen = '';
-    this.target.setSize(Math.max(1, Math.round(width * this.pixelRatio)), Math.max(1, Math.round(height * this.pixelRatio)));
+    for (const t of [this.target, this.through]) t.setSize(Math.max(1, Math.round(width * this.pixelRatio)), Math.max(1, Math.round(height * this.pixelRatio)));
   }
 
   /** Render the glow into its target; call before rendering the main scene. */
   render(renderer: WebGLRenderer, camera: PerspectiveCamera): void {
-    if (!this.group.visible || !this.drawn) return;
+    if (!this.drawn) return;
     // the same view again: the picture of last time still holds
-    const view = `${camera.position.toArray()} ${camera.quaternion.toArray()} ${camera.fov} ${camera.aspect}`;
+    const view = `${camera.position.toArray()} ${camera.quaternion.toArray()} ${camera.fov} ${camera.aspect} ${this.group.visible}`;
     if (view === this.seen) return;
     this.seen = view;
     const prev = renderer.getRenderTarget();
     renderer.setRenderTarget(this.target);
     renderer.clear(true, false, false);
     renderer.render(this.glowScene, camera);
+    renderer.setRenderTarget(this.through);
+    renderer.render(this.lanesScene, camera);
     renderer.setRenderTarget(prev);
   }
 
   update(camera: PerspectiveCamera, screenH: number): void {
-    if (!this.glow || !this.dust) return;
     const cam = camera.position;
     const local = 1 - smooth(6000, 15000, cam.length());
     const dGC = cam.distanceTo(GC);
@@ -528,9 +614,15 @@ export class GalaxyGlow {
     this.composite.material.uniforms.uCeiling.value = CEILING - (CEILING - INSIDE_CEILING) * inside;
     this.drawn = glowDrawn(exposure);
     this.composite.visible = this.drawn;
-    (this.dust.material as ShaderMaterial).uniforms.uGain.value = 1 - (1 - INSIDE_DUST) * inside;
+    if (this.dust) (this.dust.material as ShaderMaterial).uniforms.uGain.value = 1 - (1 - INSIDE_DUST) * inside;
+    const lanes = this.lanes.material.uniforms;
+    (lanes.uCam.value as Vector3).subVectors(cam, GC);
+    lanes.uFar.value = smooth(500, 5000, Math.abs(cam.y - GC.y));
+    (lanes.uUnproject.value as Matrix4).copy(camera.projectionMatrixInverse);
+    (lanes.uTurn.value as Matrix3).setFromMatrix4(new Matrix4().makeRotationFromQuaternion(camera.quaternion));
     const scale = screenH / (2 * Math.tan((camera.fov * Math.PI) / 360));
     for (const p of [this.glow, this.dust]) {
+      if (!p) continue;
       const u = (p.material as ShaderMaterial).uniforms;
       u.uScale.value = scale;
       u.uPixelRatio.value = this.pixelRatio;

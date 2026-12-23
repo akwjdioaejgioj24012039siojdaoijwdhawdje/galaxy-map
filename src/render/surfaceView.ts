@@ -1007,10 +1007,11 @@ export class SurfaceView {
     const log = this.liquid?.visible;
     if (this.liquid) this.liquid.visible = false;
     this.scene.overrideMaterial = this.depthMaterial;
+    const into = r.getRenderTarget();
     r.setRenderTarget(this.shadow);
     r.clear();
     r.render(this.scene, c);
-    r.setRenderTarget(null);
+    r.setRenderTarget(into);
     this.scene.overrideMaterial = null;
     if (this.liquid) this.liquid.visible = !!log;
   }

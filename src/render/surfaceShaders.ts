@@ -147,9 +147,12 @@ float sunlight(vec3 p, float dist) {
   vec3 c = s.xyz * 0.5 + 0.5;
   if (c.x < 0.0 || c.x > 1.0 || c.y < 0.0 || c.y > 1.0 || c.z > 1.0) return 1.0;
   float sum = 0.0;
-  for (int i = -1; i <= 1; i++)
-  for (int j = -1; j <= 1; j++)
-    sum += step(c.z - 0.0009, texture2D(uShadow, c.xy + vec2(float(i), float(j)) / 2048.0).r);
+  // a spiral of looks, turned a little from pixel to pixel: soft edges without steps
+  float turn = 6.2832 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+  for (int i = 0; i < 9; i++) {
+    float r = sqrt((float(i) + 0.5) / 9.0) * 2.3, a = turn + float(i) * 2.39996;
+    sum += step(c.z - 0.0011, texture2D(uShadow, c.xy + vec2(cos(a), sin(a)) * r / 2048.0).r);
+  }
   return mix(sum / 9.0, 1.0, smoothstep(65.0, 85.0, dist));
 }
 `;
@@ -215,6 +218,13 @@ uniform float uDunes;
 uniform vec2 uDuneDir;
 varying vec3 vP;
 varying vec3 vN;
+// tilts n as if the surface stood out by h metres
+vec3 bump(vec3 n, vec3 p, float h) {
+  vec3 px = dFdx(p), py = dFdy(p);
+  vec3 a = cross(py, n), b = cross(n, px);
+  float det = dot(px, a);
+  return normalize(abs(det) * n - sign(det) * (dFdx(h) * a + dFdy(h) * b));
+}
 float grain(vec2 p, float z) { return texture(uNoise, vec3(p, z), -1.4).r; } // sharper than the default: the ground is seen edge-on
 void main() {
   vec3 p = vP;
@@ -255,12 +265,20 @@ void main() {
   col = mix(col, uHigh, smoothstep(0.52, 0.85, 0.6 * k + 0.4 * a2 * f2 + 0.2 * big));
   // bare rock shows on slopes, with layers
   float rock = smoothstep(0.1, 0.32, steep + 0.12 * (mid - 0.5));
-  float layer = grain(vec2(p.y / 38.0, 0.3 + wide * 0.35), 0.9);
-  col = mix(col, mix(uLow * 0.82, uPeak, layer * 0.75) * (0.82 + 0.3 * a1), rock * (1.0 - soft));
+  // beds of rock, tilted and broken up, with gullies running down them; sampled in the round, so that cliffs don't smear
+  float f0 = exp(-dist / 2600.0);
+  vec3 tilted = vec3(p.x, p.y + 0.09 * p.x + 60.0 * (wide - 0.5), p.z);
+  float layer = 0.62 * texture(uNoise, tilted / vec3(1300.0, 74.0, 1300.0)).r + 0.38 * texture(uNoise, tilted / vec3(420.0, 17.0, 420.0) + 0.37).b;
+  float gully = texture(uNoise, p / vec3(120.0, 520.0, 120.0) + 0.11).g;
+  float rough = texture(uNoise, p / 31.0).r;
+  vec3 stone = mix(uLow * 0.74, uPeak * 0.95, smoothstep(0.3, 0.72, layer)) * (0.66 + 0.42 * gully + 0.3 * (rough - 0.5) * (f0 + 0.3));
+  float bare = rock * (1.0 - soft);
+  col = mix(col, stone, bare);
+  n = bump(n, p, bare * ((gully * 11.0 + layer * 7.0) * f0 + rough * 2.4 * exp(-dist / 500.0)) + (1.0 - bare) * wide * 9.0 * f0 * (1.0 - 0.7 * soft));
   if (uLife > 0.0) {
     float sit = p.y - uSea;
     float green = uLife * (1.0 - smoothstep(0.16, 0.34, steep + 0.1 * (a1 - 0.5))) * smoothstep(2.2, 5.5, sit + 3.0 * mid) * (1.0 - smoothstep(uSnow * 0.55, uSnow * 0.85, p.y + 90.0 * wide));
-    vec3 grass = mix(uGreen, vec3(dot(uGreen, vec3(0.33))), 0.22) * (0.6 + 0.55 * wide + 0.4 * mix(0.5, a2, f2));
+    vec3 grass = mix(uGreen, vec3(dot(uGreen, vec3(0.33))), 0.22) * (0.6 + 0.5 * wide + 0.4 * mix(0.5, a2, f2)) * (0.78 + 0.44 * rough);
     grass = mix(grass, uGreen * vec3(1.45, 1.1, 0.75), smoothstep(0.5, 0.8, mid) * 0.5);
     col = mix(col, grass, green);
   }

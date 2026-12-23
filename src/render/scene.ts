@@ -10,6 +10,7 @@ import { starName, type StarContext } from '../ui/infoPanel';
 import { OctreeLayer } from './octreeLayer';
 import { absMagFromQ, type DecodedStars } from '../data/decode';
 import { GalaxyGlow } from './galaxyGlow';
+import { Post } from './post';
 import { AdaptiveQuality, starCeiling } from './quality';
 import { StarField } from './starField';
 import { Warp } from './warp';
@@ -64,6 +65,7 @@ export class App {
   private readonly quality = new AdaptiveQuality(starCeiling());
   private hygCount = 0;
   private field: StarField | null = null;
+  private readonly post: Post;
   private readonly warp = new Warp();
   /** nebulae, clusters and the marks of black holes and the like */
   objects: ObjectLayer | null = null;
@@ -82,6 +84,7 @@ export class App {
   constructor(private readonly el: AppElements) {
     this.renderer = new WebGLRenderer({ canvas: el.canvas, antialias: false, powerPreference: 'high-performance', logarithmicDepthBuffer: true });
     this.renderer.setClearColor(0x000000, 1);
+    this.post = new Post(this.renderer);
     // near/far span 0.0001 pc .. 200 kpc comfortably; log depth keeps precision across the range
     this.camera = new PerspectiveCamera(FOV, 1, 1e-7, 1e7);
     this.controls = new Controls(this.camera, el.canvas);
@@ -107,7 +110,7 @@ export class App {
     this.glow = new GalaxyGlow();
     this.glow.setSize(this.width, this.height, this.renderer.getPixelRatio());
     this.scene.add(this.glow.group);
-    this.field = new StarField(this.renderer.getPixelRatio());
+    this.field = new StarField(this.renderer.getPixelRatio(), this.glow.lightThrough);
     this.field.setDensity(this.quality.current.density);
     this.scene.add(this.field.group);
     this.objects = new ObjectLayer(this.renderer.getPixelRatio());
@@ -245,7 +248,9 @@ export class App {
     if (object && !hasCloseUp(object)) return;
     // HYG stars learn their planets from systems.json
     await this.loadSystems().catch((err) => console.error('systems.json failed to load', err));
-    this.local ??= new SystemView({ renderer: this.renderer, canvas: this.el.canvas, galaxyControls: this.controls, drawGalaxy: this.drawGalaxy, skyFrom: this.skyFrom, loadSky: this.loadSky });
+    // the sky there is a picture of the galaxy: wait until all of it is there
+    await this.glow?.ready;
+    this.local ??= new SystemView({ renderer: this.renderer, canvas: this.el.canvas, galaxyControls: this.controls, drawGalaxy: this.drawGalaxy, post: this.post, skyFrom: this.skyFrom, loadSky: this.loadSky });
     if (!this.local.isOpen) this.openRef = ref;
     if (object) return this.local.openObject(object);
     this.refPosition(ref, this.local.site);
@@ -363,8 +368,10 @@ export class App {
     this.glow?.update(this.camera, this.height);
     this.field?.update(this.camera, this.realFade);
     this.objects?.update(this.camera, this.height);
-    this.glow?.render(this.renderer, this.camera);
-    this.renderer.render(this.scene, this.camera);
+    this.post.view('galaxy', () => {
+      this.glow?.render(this.renderer, this.camera);
+      this.renderer.render(this.scene, this.camera);
+    });
   };
 
   /** Ask for the stars around a place, ahead of skyFrom(). */
@@ -423,6 +430,8 @@ export class App {
     this.width = window.innerWidth;
     this.height = window.innerHeight;
     const pr = this.shotRatio || Math.min(window.devicePixelRatio, this.speed.current.maxPixelRatio);
+    this.post.level = this.shotRatio ? 2 : this.speed.current.finish;
+    if (!this.post.level) this.post.dispose();
     this.renderer.setPixelRatio(pr);
     this.renderer.setSize(this.width, this.height, false);
     this.camera.aspect = this.width / this.height;

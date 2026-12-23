@@ -1,4 +1,4 @@
-import { AdditiveBlending, BufferAttribute, BufferGeometry, Group, Points, ShaderMaterial, Vector2, Vector3, type PerspectiveCamera } from 'three';
+import { AdditiveBlending, BufferAttribute, BufferGeometry, Group, Points, ShaderMaterial, Vector2, Vector3, type PerspectiveCamera, type Texture } from 'three';
 import { GALACTIC_CENTER_SCENE } from '../core/coords';
 import { ARM_PITCH_DEG, ARM_REF_R } from '../gen/galaxyModel';
 import { mulberry32 } from '../gen/rng';
@@ -52,6 +52,7 @@ uniform float uFade;
 uniform float uWhole; // 1: covers the galaxy and does not move with the camera
 uniform float uThin;   // share of the stars kept, for the level that covers the galaxy
 uniform float uReal;   // opacity of the real-star layers
+uniform sampler2D uThrough; // dust in front of what is far away
 uniform float uPixelRatio;
 varying vec3 vColor;
 varying float vAlpha;
@@ -93,7 +94,12 @@ void main() {
   vColor = blue > 0.5 ? vec3(0.68, 0.8, 1.0) : mix(vec3(1.0, 0.7, 0.45), vec3(1.0, 0.95, 0.86), rnd.y / 0.8);
   gl_PointSize = (1.1 + 1.3 * rnd.z * rnd.z * rnd.z * rnd.z) * uPixelRatio;
   vec4 mv = vec4(mat3(viewMatrix) * r3, 1.0);
-  gl_Position = vAlpha > 0.004 ? projectionMatrix * mv : vec4(0.0, 0.0, 2.0, 1.0);
+  gl_Position = projectionMatrix * mv;
+  if (mv.z < 0.0 && vAlpha > 0.004) {
+    float dust = texture2D(uThrough, gl_Position.xy / gl_Position.w * 0.5 + 0.5).g * 1.25;
+    vAlpha *= mix(1.0, min(1.0, dust), smoothstep(900.0, 3500.0, d));
+  }
+  if (vAlpha <= 0.004) gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
 }
 `;
 
@@ -113,7 +119,7 @@ export class StarField {
   readonly group = new Group();
   private readonly levels: { period: number; material: ShaderMaterial; points: Points }[] = [];
 
-  constructor(pixelRatio = 1) {
+  constructor(pixelRatio = 1, through: Texture | null = null) {
     LEVELS.forEach(({ period, n, whole }, k) => {
       const rand = mulberry32(0x57a2 + k);
       const pos = new Float32Array(n * 3);
@@ -140,6 +146,7 @@ export class StarField {
           uWhole: { value: whole ? 1 : 0 },
           uThin: { value: 1 },
           uReal: { value: 1 },
+          uThrough: { value: through },
           uPixelRatio: { value: pixelRatio },
         },
         blending: AdditiveBlending,

@@ -7,16 +7,18 @@ export interface QualityLevel {
   density: number;
   /** 0..1: how much grass and how many plants grow on the ground */
   growth: number;
+  /** 2 all finishing touches, 1 no smooth edges, 0 none (post.ts) */
+  finish: number;
 }
 
 /** From the finest picture down. About half a million real stars at once already fill the sky; the other millions load
  *  as you fly to them. On a sharp screen the number of pixels costs more than the stars do. */
 export const QUALITY_LEVELS: readonly QualityLevel[] = [
-  { maxPixelRatio: 2, maxStars: 400_000, density: 1, growth: 1 },
-  { maxPixelRatio: 1.5, maxStars: 400_000, density: 0.8, growth: 0.7 },
-  { maxPixelRatio: 1.25, maxStars: 300_000, density: 0.6, growth: 0.45 },
-  { maxPixelRatio: 1, maxStars: 220_000, density: 0.45, growth: 0.3 },
-  { maxPixelRatio: 0.75, maxStars: 150_000, density: 0.3, growth: 0.12 },
+  { maxPixelRatio: 2, maxStars: 400_000, density: 1, growth: 1, finish: 2 },
+  { maxPixelRatio: 1.5, maxStars: 400_000, density: 0.8, growth: 0.7, finish: 2 },
+  { maxPixelRatio: 1.25, maxStars: 300_000, density: 0.6, growth: 0.45, finish: 1 },
+  { maxPixelRatio: 1, maxStars: 220_000, density: 0.45, growth: 0.3, finish: 0 },
+  { maxPixelRatio: 0.75, maxStars: 150_000, density: 0.3, growth: 0.12, finish: 0 },
 ];
 const START_LEVEL = 1;
 export const START = QUALITY_LEVELS[START_LEVEL];

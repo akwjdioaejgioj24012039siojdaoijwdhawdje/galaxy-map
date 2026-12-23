@@ -20,6 +20,7 @@ import { classifyPlanet, PLANET_CLASS_LABELS, planetSeed, radiusFromMass, solarT
 import { estimateTeff, spectralClassFromTeff } from '../core/starPhysics';
 import { MOONS, moonOrbits, moonsOf, type MoonOrbit } from '../data/moons';
 import { bpRpFromQ } from '../data/decode';
+import type { Post } from './post';
 import type { SkyObject } from '../data/objects';
 import { hasTail, periodDays, SMALL_BODIES, smallBodyAt, smallBodyPath, type SmallBody, type SmallKind } from '../data/smallBodies';
 import type { SystemPlanet, SystemRecord } from '../data/systems';
@@ -259,6 +260,7 @@ export interface LocalViewHost {
   galaxyControls: Controls;
   /** draw the galaxy once, for the still it melts away from */
   drawGalaxy(): void;
+  post: Post;
   /** ask for the stars around a place (pc), then a picture of the sky from there */
   loadSky(at: Vector3): void;
   skyFrom(at: Vector3): CubeTexture;
@@ -712,6 +714,10 @@ export class SystemView {
   }
 
   private draw(dt: number): void {
+    this.host.post.view(this.mode === 'surface' ? 'ground' : 'space', () => this.drawView(dt));
+  }
+
+  private drawView(dt: number): void {
     const r = this.host.renderer;
     const size = r.getSize(this.size2);
     this.place(size.x, size.y, dt);
