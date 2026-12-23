@@ -146,11 +146,14 @@ body:is([data-view='object'], [data-view='surface']) :is(#top, #info, #labels, #
 @keyframes appear { from { opacity: 0; } }
 
 /* one button puts every panel away */
-#menus { right: 20px; bottom: 18px; z-index: 3; padding: 8px 14px; border: 0; border-radius: 10px; background: var(--slip); color: var(--quiet); font-size: 14px; }
-#menus:hover, #share:hover { color: var(--text); }
-#share { right: 130px; bottom: 18px; z-index: 3; padding: 8px 14px; border: 0; border-radius: 10px; background: var(--slip); color: var(--quiet); font-size: 14px; }
+#tools { right: 20px; bottom: 18px; z-index: 3; display: flex; gap: 8px; }
+#tools button { padding: 8px 14px; border: 0; border-radius: 10px; background: var(--slip); color: var(--quiet); font-size: 14px; }
+#tools button:hover { color: var(--text); }
 #share-link { right: 20px; bottom: 62px; z-index: 4; width: 300px; padding: 10px 12px; border: 1px solid var(--rule); border-radius: 10px; background: #1b1c1f; color: var(--text); font: inherit; font-size: 14px; }
-body[data-menus='off'] .hud:not(#menus) { display: none; }
+body[data-menus='off'] :is(.hud:not(#tools), #tools button:not(#menus)) { display: none; }
+/* nothing to read during a jump */
+#labels { transition: opacity 0.3s; }
+body[data-jump] #labels { opacity: 0; }
 #info, .planet-panel { max-height: calc(100% - 90px); }
 
 /* on the ground */
@@ -167,11 +170,10 @@ body[data-view='surface'] .planet-panel:not(.surface-panel) { display: none; }
   #legend { left: 14px; bottom: 12px; }
   #intro { bottom: 60px; width: calc(100vw - 24px); }
   .phone-only { display: inline-block; }
-  #menus, #share { bottom: auto; top: 66px; right: 12px; }
-  #share { right: 122px; }
+  #tools { bottom: auto; top: 66px; right: 12px; }
   #share-link { bottom: auto; top: 110px; right: 12px; }
-  body:has(#search:focus) :is(#menus, #share) { display: none; }
-  body:is([data-view='system'], [data-view='planet'], [data-view='object'], [data-view='surface']) :is(#menus, #share), body[data-menus='off'] #menus { top: 12px; }
+  body:has(#search:focus) #tools { display: none; }
+  body:is([data-view='system'], [data-view='planet'], [data-view='object'], [data-view='surface']) #tools, body[data-menus='off'] #tools { top: 12px; }
   .surface-panel { max-height: 30vh; width: auto; }
   .stick { bottom: calc(30vh + 24px); }
   body[data-menus='off'] .stick { display: block !important; bottom: 26px; }

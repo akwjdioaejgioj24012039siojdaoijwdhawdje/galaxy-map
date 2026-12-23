@@ -1,0 +1,351 @@
+import { mulberry32 } from '../gen/rng';
+
+/** What the map is doing right now, as far as sound goes. */
+export interface Scene {
+  /** 0..1: engine load in free flight */
+  drive: number;
+  /** 0..1: jump between stars */
+  warp: number;
+  /** 0..1: air on the ground being stood on (wind) */
+  wind: number;
+  /** the place decides the mood of the music */
+  view: 'galaxy' | 'system' | 'ground' | 'hole';
+}
+
+/** Chords as semitones above A1 (55 Hz): open, slow and never in a hurry. */
+const MOODS: Record<Scene['view'], number[][]> = {
+  galaxy: [[0, 7, 14, 19, 23], [-4, 8, 15, 19, 24], [3, 10, 14, 19, 22], [-2, 10, 14, 17, 24]],
+  system: [[5, 12, 16, 19, 24], [0, 7, 16, 19, 23], [2, 9, 17, 21, 24], [-3, 9, 16, 19, 24]],
+  ground: [[0, 7, 12, 15, 22], [-4, 3, 12, 15, 19], [-2, 5, 12, 17, 20], [-5, 7, 11, 14, 19]],
+  hole: [[0, 1, 7, 13, 18], [-1, 6, 12, 13, 19]],
+};
+const CHORD_S = 15;
+const hz = (semi: number): number => 55 * 2 ** (semi / 12);
+
+function noise(ctx: BaseAudioContext, seconds: number): AudioBuffer {
+  const b = ctx.createBuffer(1, Math.round(ctx.sampleRate * seconds), ctx.sampleRate);
+  const d = b.getChannelData(0);
+  const r = mulberry32(77);
+  for (let i = 0; i < d.length; i++) d[i] = r() * 2 - 1;
+  return b;
+}
+
+/** A large, soft hall. */
+function hall(ctx: BaseAudioContext, seconds = 5): AudioBuffer {
+  const n = Math.round(ctx.sampleRate * seconds);
+  const b = ctx.createBuffer(2, n, ctx.sampleRate);
+  for (let c = 0; c < 2; c++) {
+    const d = b.getChannelData(c);
+    const r = mulberry32(900 + c);
+    let low = 0;
+    for (let i = 0; i < n; i++) {
+      const t = i / n;
+      // the highs die first
+      low += (r() * 2 - 1 - low) * (0.5 - 0.44 * t);
+      d[i] = low * (1 - t) ** 3 * Math.min(1, i / 900);
+    }
+  }
+  return b;
+}
+
+/** Every sound is made here, from oscillators and noise: there are no recordings to download. */
+export class Synth {
+  readonly out: GainNode;
+  private readonly music: GainNode;
+  private readonly wet: ConvolverNode;
+  private readonly noise: AudioBuffer;
+  private readonly engine: { gain: GainNode; tone: BiquadFilterNode; oscs: OscillatorNode[] };
+  private readonly rush: { gain: GainNode; band: BiquadFilterNode; whine: OscillatorNode; whineGain: GainNode };
+  private readonly wind: { gain: GainNode; band: BiquadFilterNode };
+  private nextChord = 0;
+  private chord = 0;
+  private wasWarping = false;
+  private readonly rand = mulberry32((Math.random() * 2 ** 31) | 0);
+
+  constructor(private readonly ctx: BaseAudioContext) {
+    const { currentTime: t } = ctx;
+    const limit = ctx.createDynamicsCompressor();
+    limit.threshold.value = -14;
+    limit.ratio.value = 8;
+    this.out = ctx.createGain();
+    this.out.gain.value = 0;
+    this.out.connect(limit).connect(ctx.destination);
+    this.noise = noise(ctx, 4);
+    this.wet = ctx.createConvolver();
+    this.wet.buffer = hall(ctx);
+    const wetGain = ctx.createGain();
+    wetGain.gain.value = 0.9;
+    this.wet.connect(wetGain).connect(this.out);
+    this.music = ctx.createGain();
+    this.music.gain.value = 0.5;
+    this.music.connect(this.out);
+    this.music.connect(this.wet);
+
+    // engine: three slightly different low notes beating against each other, and some rumble
+    const engineGain = ctx.createGain();
+    engineGain.gain.value = 0;
+    const tone = ctx.createBiquadFilter();
+    tone.type = 'lowpass';
+    tone.frequency.value = 120;
+    tone.Q.value = 2;
+    const oscs = [41, 41.6, 82.7].map((f, i) => {
+      const o = ctx.createOscillator();
+      o.type = 'sawtooth';
+      o.frequency.value = f;
+      const g = ctx.createGain();
+      g.gain.value = i === 2 ? 0.16 : 0.3;
+      o.connect(g).connect(tone);
+      o.start(t);
+      return o;
+    });
+    const rumble = this.loop(0.6);
+    rumble.connect(tone);
+    tone.connect(engineGain).connect(this.out);
+    this.engine = { gain: engineGain, tone, oscs };
+
+    // jump: air rushing past, and a rising whine
+    const rushGain = ctx.createGain();
+    rushGain.gain.value = 0;
+    const band = ctx.createBiquadFilter();
+    band.type = 'bandpass';
+    band.frequency.value = 200;
+    band.Q.value = 0.8;
+    this.loop(1).connect(band);
+    band.connect(rushGain);
+    rushGain.connect(this.out);
+    rushGain.connect(this.wet);
+    const whine = ctx.createOscillator();
+    whine.type = 'triangle';
+    whine.frequency.value = 70;
+    const whineGain = ctx.createGain();
+    whineGain.gain.value = 0;
+    whine.connect(whineGain);
+    whineGain.connect(this.out);
+    whineGain.connect(this.wet);
+    whine.start(t);
+    this.rush = { gain: rushGain, band, whine, whineGain };
+
+    // wind on worlds with air: noise through a narrow band that wanders
+    const windGain = ctx.createGain();
+    windGain.gain.value = 0;
+    const windBand = ctx.createBiquadFilter();
+    windBand.type = 'bandpass';
+    windBand.frequency.value = 340;
+    windBand.Q.value = 1.6;
+    this.loop(0.83).connect(windBand);
+    windBand.connect(windGain).connect(this.out);
+    this.wind = { gain: windGain, band: windBand };
+  }
+
+  private loop(rate: number): AudioBufferSourceNode {
+    const s = this.ctx.createBufferSource();
+    s.buffer = this.noise;
+    s.loop = true;
+    s.playbackRate.value = rate;
+    s.start(this.ctx.currentTime);
+    return s;
+  }
+
+  /** Call often. */
+  update(s: Scene, now = this.ctx.currentTime): void {
+    const { engine: e, rush, wind } = this;
+    const load = Math.max(s.drive, s.warp * 0.9);
+    e.gain.gain.setTargetAtTime(0.32 * load, now, 0.12);
+    e.tone.frequency.setTargetAtTime(90 + 420 * load * load, now, 0.15);
+    e.oscs.forEach((o, i) => o.frequency.setTargetAtTime([41, 41.6, 82.7][i] * (1 + 0.7 * load), now, 0.2));
+    rush.gain.gain.setTargetAtTime(0.42 * s.warp * s.warp, now, 0.08);
+    rush.band.frequency.setTargetAtTime(160 + 1500 * s.warp * s.warp, now, 0.12);
+    rush.whine.frequency.setTargetAtTime(70 * 2 ** (2.2 * s.warp), now, 0.18);
+    rush.whineGain.gain.setTargetAtTime(0.07 * s.warp, now, 0.1);
+    const gust = 0.6 + 0.4 * Math.sin(now * 0.31) * Math.sin(now * 0.113 + 1);
+    wind.gain.gain.setTargetAtTime(0.5 * s.wind * gust, now, 0.7);
+    wind.band.frequency.setTargetAtTime(220 + 330 * gust, now, 0.7);
+    if (s.warp > 0.5) this.wasWarping = true;
+    else if (this.wasWarping && s.warp < 0.25) {
+      this.wasWarping = false;
+      this.boom(now);
+    }
+    while (this.nextChord < now + 1) {
+      this.playChord(MOODS[s.view], Math.max(now, this.nextChord));
+      this.nextChord = Math.max(now, this.nextChord) + CHORD_S;
+    }
+  }
+
+  /** The place changed: let the mood change soon, not a whole chord later. */
+  changeMood(): void {
+    this.nextChord = Math.min(this.nextChord, this.ctx.currentTime + 2.5);
+  }
+
+  private playChord(chords: number[][], at: number): void {
+    const { ctx } = this;
+    const notes = chords[this.chord++ % chords.length];
+    const soft = ctx.createBiquadFilter();
+    soft.type = 'lowpass';
+    soft.frequency.setValueAtTime(260, at);
+    soft.frequency.linearRampToValueAtTime(900, at + CHORD_S * 0.5);
+    soft.frequency.linearRampToValueAtTime(240, at + CHORD_S * 1.4);
+    soft.connect(this.music);
+    notes.forEach((semi, i) => {
+      for (const detune of [-7, 6]) {
+        const o = ctx.createOscillator();
+        o.type = i ? 'sawtooth' : 'triangle';
+        o.frequency.value = hz(semi);
+        o.detune.value = detune + (this.rand() - 0.5) * 5;
+        const g = ctx.createGain();
+        const top = (i ? 0.045 : 0.17) * (0.8 + 0.4 * this.rand());
+        g.gain.setValueAtTime(0, at);
+        g.gain.linearRampToValueAtTime(top, at + 4 + i * 0.8);
+        g.gain.setValueAtTime(top, at + CHORD_S * 0.8);
+        g.gain.linearRampToValueAtTime(0, at + CHORD_S * 1.45);
+        o.connect(g).connect(soft);
+        o.start(at);
+        o.stop(at + CHORD_S * 1.5);
+      }
+    });
+    // a few far-off bells from the same chord
+    for (let i = 0, n = 2 + Math.floor(this.rand() * 4); i < n; i++) {
+      const semi = notes[1 + Math.floor(this.rand() * (notes.length - 1))] + (this.rand() < 0.6 ? 24 : 36);
+      this.bell(hz(semi), at + 2 + this.rand() * (CHORD_S - 3), 0.05 + 0.05 * this.rand());
+    }
+  }
+
+  private bell(f: number, at: number, loud: number): void {
+    const { ctx } = this;
+    for (const [ratio, part, length] of [[1, 1, 3.2], [2.76, 0.22, 1.3], [5.4, 0.07, 0.5]]) {
+      const o = ctx.createOscillator();
+      o.frequency.value = f * ratio;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0, at);
+      g.gain.linearRampToValueAtTime(loud * part, at + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, at + length);
+      o.connect(g).connect(this.wet);
+      o.start(at);
+      o.stop(at + length + 0.05);
+    }
+  }
+
+  /** Dropping out of a jump. */
+  private boom(at: number): void {
+    const { ctx } = this;
+    const o = ctx.createOscillator();
+    o.frequency.setValueAtTime(120, at);
+    o.frequency.exponentialRampToValueAtTime(30, at + 0.9);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, at);
+    g.gain.linearRampToValueAtTime(0.55, at + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, at + 1.6);
+    o.connect(g);
+    g.connect(this.out);
+    g.connect(this.wet);
+    o.start(at);
+    o.stop(at + 1.7);
+  }
+
+  /** Something was selected. */
+  tick(): void {
+    this.bell(hz(36 + [0, 3, 7, 10][Math.floor(this.rand() * 4)]), this.ctx.currentTime, 0.12);
+  }
+
+  footstep(): void {
+    const { ctx } = this;
+    const at = ctx.currentTime;
+    const s = ctx.createBufferSource();
+    s.buffer = this.noise;
+    s.playbackRate.value = 0.5 + 0.2 * this.rand();
+    const f = ctx.createBiquadFilter();
+    f.type = 'lowpass';
+    f.frequency.value = 420 + 260 * this.rand();
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.16, at);
+    g.gain.exponentialRampToValueAtTime(0.0005, at + 0.16);
+    s.connect(f).connect(g).connect(this.out);
+    s.start(at, this.rand() * 3, 0.2);
+  }
+}
+
+const KEY = 'galaxy-map.sound';
+
+/** The sound button, and the switch between the map and the synth. Browsers only allow sound after a click or key. */
+export class Sound {
+  private synth: Synth | null = null;
+  private ctx: AudioContext | null = null;
+  private on = true;
+  private view: Scene['view'] = 'galaxy';
+
+  constructor(private readonly button: HTMLButtonElement, private readonly read: () => Scene) {
+    try {
+      this.on = localStorage.getItem(KEY) !== 'off';
+    } catch { /* storage is not allowed here */ }
+    this.show();
+    button.addEventListener('click', () => {
+      this.toggle();
+      button.blur();
+    });
+    const wake = (): void => {
+      if (!this.on) return;
+      this.start();
+      if (this.ctx?.state === 'running') for (const t of ['pointerup', 'keydown']) window.removeEventListener(t, wake);
+    };
+    for (const t of ['pointerup', 'keydown']) window.addEventListener(t, wake);
+    document.addEventListener('visibilitychange', () => this.settle());
+    setInterval(() => this.update(), 50);
+  }
+
+  get playing(): boolean {
+    return this.on && this.ctx?.state === 'running';
+  }
+
+  toggle(): void {
+    this.on = !this.on;
+    try {
+      localStorage.setItem(KEY, this.on ? 'on' : 'off');
+    } catch { /* storage is not allowed here */ }
+    if (this.on) this.start();
+    this.show();
+    this.settle();
+  }
+
+  select(): void {
+    if (this.playing) this.synth?.tick();
+  }
+
+  step(): void {
+    if (this.playing) this.synth?.footstep();
+  }
+
+  private show(): void {
+    this.button.textContent = this.on ? 'Mute' : 'Sound on';
+  }
+
+  private start(): void {
+    try {
+      this.ctx ??= new AudioContext();
+      this.synth ??= new Synth(this.ctx);
+    } catch (err) {
+      console.error('no sound here', err);
+      return;
+    }
+    this.settle();
+  }
+
+  /** Fade in or out; when muted or in a hidden tab the audio engine is put to sleep. */
+  private settle(): void {
+    const { ctx, synth } = this;
+    if (!ctx || !synth) return;
+    const on = this.on && !document.hidden;
+    if (on) void ctx.resume();
+    synth.out.gain.cancelScheduledValues(ctx.currentTime);
+    synth.out.gain.setTargetAtTime(on ? 0.75 : 0, ctx.currentTime, on ? 0.8 : 0.12);
+    if (!on) setTimeout(() => (!this.on || document.hidden) && void ctx.suspend(), 700);
+  }
+
+  private update(): void {
+    if (!this.playing) return;
+    const s = this.read();
+    if (s.view !== this.view) {
+      this.view = s.view;
+      this.synth!.changeMood();
+    }
+    this.synth!.update(s);
+  }
+}

@@ -26,6 +26,13 @@ export function flightAt(
   return { focus: out, distance: clampDist(Math.exp(l0 + (l1 - l0) * e + rise)) };
 }
 
+/** How strong the jump looks and sounds at progress t (0..1): it builds up, holds, and drops on arrival. */
+export function warpAt(t: number): number {
+  const up = Math.min(1, Math.max(0, (t - 0.12) / 0.3));
+  const down = Math.min(1, Math.max(0, (0.88 - t) / 0.2));
+  return up * up * (3 - 2 * up) * down * down * (3 - 2 * down);
+}
+
 /** Time to turn toward a newly focused star. */
 const TURN_MS = 600;
 
@@ -58,6 +65,8 @@ interface Flight {
   ms: number;
   /** turning to a new direction on the way: yaw and pitch from, and change */
   turn: { yaw: number; pitch: number; dYaw: number; dPitch: number } | null;
+  /** strength of the jump effect (0: an ordinary flight) */
+  warp: number;
   resolve: () => void;
 }
 
@@ -78,6 +87,10 @@ export class Controls {
   /** Set for open space (the galaxy); 0 in the small scenes. Slowest free flight, in units per second. Without it, flight close to a focus is as slow as the focus is
    *  near: only the focus moves on screen and the traveller seems to stand still. */
   minSpeed = 0;
+  /** 0..1 while jumping to another star */
+  warp = 0;
+  /** 0..1: how hard the engine is working in free flight */
+  drive = 0;
   /** true after free flight: dragging looks around from where you are instead of circling the focus */
   private flying = false;
   /** seconds the movement keys have been held */
@@ -139,7 +152,32 @@ export class Controls {
         start: performance.now(),
         ms: Math.max(1, ms),
         turn,
+        warp: 0,
         resolve,
+      };
+    });
+  }
+
+  /** A jump: turns to face `target`, then goes there in a straight line, stopping `distance` short of it. */
+  warpTo(target: Vector3, distance: number): Promise<void> {
+    const off = this.camera.position.clone().sub(target);
+    const far = off.length();
+    if (!(far > distance * 4)) return this.flyTo(target, distance);
+    this.cancelFlight();
+    this.flying = false;
+    this.held = 0;
+    this.turn = { from: this.camera.quaternion.clone(), start: performance.now() };
+    this.focus.copy(target);
+    this.distance = clampDist(far);
+    this.pitch = Math.asin(Math.max(-1, Math.min(1, off.y / far)));
+    this.yaw = Math.atan2(off.x, off.z);
+    this.clampPitch();
+    // from a light year or so up to right across the galaxy
+    const size = Math.min(1, Math.max(0, Math.log10(far / 0.3) / 4.5));
+    return new Promise((resolve) => {
+      this.flight = {
+        from: target.clone(), to: target.clone(), d0: this.distance, d1: clampDist(distance),
+        start: performance.now(), ms: 2600 + 1400 * size, turn: null, warp: 0.55 + 0.45 * size, resolve,
       };
     });
   }
@@ -150,6 +188,7 @@ export class Controls {
       const t = (performance.now() - f.start) / f.ms;
       const s = flightAt(f.from, f.to, f.d0, f.d1, t, this.focus);
       this.distance = s.distance;
+      this.warp = f.warp * warpAt(t);
       if (f.turn) {
         const e = easeInOutCubic(Math.min(1, Math.max(0, t)));
         this.yaw = f.turn.yaw + f.turn.dYaw * e;
@@ -158,6 +197,7 @@ export class Controls {
       }
       if (t >= 1) {
         this.flight = null;
+        this.warp = 0;
         f.resolve();
       }
     } else if (this.keys.size) {
@@ -165,6 +205,8 @@ export class Controls {
     } else {
       this.held = 0;
     }
+    const working = this.held > 0 ? Math.min(1, 0.35 + 0.1 * this.held + (this.keys.has('shift') ? 0.3 : 0)) : 0;
+    this.drive += (working - this.drive) * (1 - Math.exp(-dtSec * 4));
     this.apply();
   }
 
@@ -281,8 +323,16 @@ export class Controls {
   /** Stop any flyTo in progress (its promise resolves) and keep the camera where it is. */
   cancelFlight(): void {
     if (this.flight) {
-      this.flight.resolve();
+      const { warp, resolve } = this.flight;
       this.flight = null;
+      this.warp = 0;
+      if (warp && this.minSpeed > 0) {
+        // stopped on the way: carry on from here, instead of circling a star that is still far off
+        this.distance = Math.min(this.distance, 1);
+        this.pivotOnCamera();
+        this.flying = true;
+      }
+      resolve();
     }
   }
 
@@ -298,7 +348,7 @@ export class Controls {
   private readonly onMove = (e: PointerEvent): void => {
     const p = this.pointers.get(e.pointerId);
     if (!p) return;
-    if (this.pointers.size === 1) {
+    if (this.pointers.size === 1 && !this.flight?.warp) {
       this.yaw -= (e.clientX - p.x) * 0.005;
       this.pitch += (e.clientY - p.y) * 0.005;
       this.clampPitch();

@@ -12,6 +12,7 @@ import { absMagFromQ, type DecodedStars } from '../data/decode';
 import { GalaxyGlow } from './galaxyGlow';
 import { AdaptiveQuality, starCeiling } from './quality';
 import { StarField } from './starField';
+import { Warp } from './warp';
 import { SectorLayer } from './sectorLayer';
 import { SystemView, systemModelFor } from './systemView';
 import type { StarCounts } from '../ui/hud';
@@ -23,6 +24,8 @@ export interface AppElements {
   labels: HTMLElement;
   status: HTMLElement;
 }
+
+const FOV = 60;
 
 /** Owns renderer, scene, camera, controls and the real-star layer. */
 export class App {
@@ -61,6 +64,7 @@ export class App {
   private readonly quality = new AdaptiveQuality(starCeiling());
   private hygCount = 0;
   private field: StarField | null = null;
+  private readonly warp = new Warp();
   /** nebulae, clusters and the marks of black holes and the like */
   objects: ObjectLayer | null = null;
   /** current far-view opacity of the real-star layers */
@@ -79,14 +83,14 @@ export class App {
     this.renderer = new WebGLRenderer({ canvas: el.canvas, antialias: false, logarithmicDepthBuffer: true });
     this.renderer.setClearColor(0x000000, 1);
     // near/far span 0.0001 pc .. 200 kpc comfortably; log depth keeps precision across the range
-    this.camera = new PerspectiveCamera(60, 1, 1e-7, 1e7);
+    this.camera = new PerspectiveCamera(FOV, 1, 1e-7, 1e7);
     this.controls = new Controls(this.camera, el.canvas);
     this.controls.minSpeed = 6; // pc/s: nearby stars visibly slide past
     this.labels = new LabelLayer(el.labels);
     window.addEventListener('resize', this.resize);
     this.resize();
     this.renderer.setAnimationLoop(this.frame);
-    this.scene.add(this.gaia.group);
+    this.scene.add(this.gaia.group, this.warp.lines);
     this.gaia.onChange = () => this.updateStatus();
     this.ready = this.loadStars();
     this.ready.catch((err) => {
@@ -287,6 +291,7 @@ export class App {
       return;
     }
     this.controls.update(dt);
+    this.warp.update(this.camera, FOV, this.controls.warp, dt);
     this.drawGalaxy();
     this.labels.update(this.camera, this.width, this.height);
     if (this.objects) this.objects.shown = this.labels.shownObjects;
@@ -324,6 +329,7 @@ export class App {
     this.updateRealFade(at);
     const rings = this.systemLayer?.points;
     if (rings) rings.visible = false;
+    this.warp.lines.visible = false;
     // the glow is drawn at the size of a face, or its points would come out too big and too bright
     this.glow?.setSize(size, size, 1);
     try {

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PerspectiveCamera, Vector3 } from 'three';
-import { Controls, flightAt, MAX_DISTANCE, MIN_DISTANCE, zoomGain } from './controls';
+import { Controls, flightAt, warpAt, MAX_DISTANCE, MIN_DISTANCE, zoomGain } from './controls';
 
 describe('flightAt', () => {
   const a = new Vector3(0, 0, 0);
@@ -30,6 +30,14 @@ describe('flightAt', () => {
     const s = flightAt(a, a, 1, 1, 0.5);
     expect(s.distance).toBeCloseTo(1);
     expect(s.focus.toArray()).toEqual([0, 0, 0]);
+  });
+});
+
+describe('warpAt', () => {
+  it('is quiet at both ends and full in the middle', () => {
+    expect(warpAt(0)).toBe(0);
+    expect(warpAt(1)).toBe(0);
+    expect(warpAt(0.55)).toBeCloseTo(1);
   });
 });
 
@@ -63,6 +71,47 @@ describe('Controls input', () => {
     win.dispatchEvent(ev('keydown', { key: 'w' }));
     controls.update(0.05);
     expect(controls.focus.length()).toBeGreaterThan(0);
+  });
+
+  it('jumps to a star in a straight line, facing it', () => {
+    const cam = new PerspectiveCamera(60, 1.6);
+    controls.dispose();
+    controls = new Controls(cam, dom as unknown as HTMLElement);
+    controls.minSpeed = 6;
+    controls.setView(new Vector3(), 0.0001, new Vector3(0, 0, 1));
+    const star = new Vector3(300, 40, -200);
+    const t0 = performance.now();
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(t0);
+    void controls.warpTo(star, 0.05);
+    let last = cam.position.distanceTo(star);
+    for (let ms = 100; ms <= 4200; ms += 100) {
+      clock.mockReturnValue(t0 + ms);
+      controls.update(0.1);
+      const d = cam.position.distanceTo(star);
+      expect(d).toBeLessThanOrEqual(last + 1e-6);
+      expect(cam.position.clone().cross(star).length() / star.length()).toBeLessThan(0.01); // never off the line
+      last = d;
+      if (ms === 2000) expect(controls.warp).toBeGreaterThan(0.5);
+    }
+    expect(last).toBeCloseTo(0.05);
+    expect(controls.warp).toBe(0);
+    clock.mockRestore();
+  });
+
+  it('stays where it is when a jump is interrupted', () => {
+    controls.minSpeed = 6;
+    const t0 = performance.now();
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(t0);
+    void controls.warpTo(new Vector3(300, 0, 0), 0.05);
+    clock.mockReturnValue(t0 + 1500);
+    controls.update(0.1);
+    const cam = (controls as unknown as { camera: PerspectiveCamera }).camera;
+    const at = cam.position.clone();
+    controls.cancelFlight();
+    controls.update(0.016);
+    expect(cam.position.distanceTo(at)).toBeLessThan(1e-3);
+    expect(controls.distance).toBeLessThanOrEqual(1);
+    clock.mockRestore();
   });
 
   it('flies at a visible speed next to a star, and faster while the key is held', () => {

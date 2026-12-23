@@ -295,7 +295,7 @@ export class SystemView {
 
   /** where the open system is in the galaxy (pc) */
   readonly site = new Vector3();
-  private readonly surface: SurfaceView;
+  readonly surface: SurfaceView;
 
   readonly camera = new PerspectiveCamera(50, 1, 0.005, 5000);
   private scene = new Scene();
@@ -424,6 +424,11 @@ export class SystemView {
     } finally {
       this.busy = false;
     }
+  }
+
+  /** The kind of place on screen. */
+  get viewing(): LocalMode {
+    return this.mode;
   }
 
   /** What is being looked at, for share links; null while on the way somewhere. */

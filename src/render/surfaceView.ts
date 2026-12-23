@@ -147,6 +147,8 @@ export class SurfaceView {
   private pole = new Vector3();
   private bodies: { object: PlanetObject; dir: Vector3; angle: number; fixed: boolean }[] = [];
   private shadowKey = '';
+  /** a foot came down */
+  onStep: (() => void) | null = null;
   readonly panel: HTMLElement;
   private readonly stick: HTMLElement;
 
@@ -440,6 +442,11 @@ export class SurfaceView {
     this.shadowKey = '';
   }
 
+  /** 0..1: how much air there is to blow about here. */
+  get wind(): number {
+    return this.landing ? Math.min(1, this.u.uDensity.value as number) : 0;
+  }
+
   private setAir(a: Air): void {
     const u = this.u;
     u.uDensity.value = a.density;
@@ -650,7 +657,9 @@ export class SurfaceView {
       const slow = 1 / (1 + Math.max(0, rise - 0.35) * 2.2);
       this.pos.x += this.vel.x * dt * slow;
       this.pos.z += this.vel.z * dt * slow;
+      const before = Math.floor(this.stride / Math.PI);
       this.stride += (ahead * dt * slow) / 1.5;
+      if (Math.floor(this.stride / Math.PI) !== before) this.onStep?.();
     } else {
       this.pos.x += this.vel.x * dt;
       this.pos.z += this.vel.z * dt;

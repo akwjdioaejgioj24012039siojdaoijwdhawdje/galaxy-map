@@ -15,8 +15,11 @@
       <input id="search" type="search" placeholder="Find a star, planet or black hole" aria-label="Find a star, planet or object" autocomplete="off" spellcheck="false" />
       <div id="status" role="status"></div>
     </header>
-    <button id="menus" class="hud" type="button" aria-pressed="false" title="Or press H">Hide menus</button>
-    <button id="share" class="hud" type="button">Copy link</button>
+    <div id="tools" class="hud">
+      <button id="sound" type="button" title="Or press M">Mute</button>
+      <button id="share" type="button">Copy link</button>
+      <button id="menus" type="button" aria-pressed="false" title="Or press H">Hide menus</button>
+    </div>
     <aside id="info" class="hud" aria-label="Selected star" hidden></aside>
     <footer id="legend" class="hud">
       <span id="legend-real">Loading stars…</span>

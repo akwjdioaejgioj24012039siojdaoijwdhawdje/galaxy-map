@@ -15,6 +15,7 @@ import { generateSector } from './gen/sectors';
 import { generatePlanets } from './gen/planets';
 import { classifyPlanet } from './core/planetClass';
 import { looksLikePlace, type Place, placeFromHash, placeToHash } from './ui/shareLink';
+import { Sound } from './ui/sound';
 import { legendCounts, showIntroHint, startFpsCounter } from './ui/hud';
 
 const app = new App({
@@ -96,17 +97,31 @@ const ARRIVAL_PC = 0.05;
 
 // --- selection: info panel, fly-to, highlight -------------------------------------------------
 let selected: StarRef | null = null;
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+const onStep = (): void => sound.step();
+const sound: Sound = new Sound(document.getElementById('sound') as HTMLButtonElement, () => {
+  const { local, controls } = app;
+  const view = local?.active ? local.viewing : 'galaxy';
+  if (local) local.surface.onStep = onStep;
+  return {
+    drive: view === 'galaxy' ? controls.drive : 0,
+    warp: view === 'galaxy' ? controls.warp : 0,
+    wind: view === 'surface' ? local!.surface.wind : 0,
+    view: view === 'surface' ? 'ground' : view === 'object' ? 'hole' : view === 'galaxy' ? 'galaxy' : 'system',
+  };
+});
 const labelRoot = document.getElementById('labels') as HTMLElement;
 const hoverMarker = new StarMarker(labelRoot, 'hovered', false);
 const selectedMarker = new StarMarker(labelRoot, 'selected', true);
 app.onFrame = (camera, w, h) => {
+  document.body.toggleAttribute('data-jump', app.controls.warp > 0.05);
   hoverMarker.update(camera, w, h);
   selectedMarker.update(camera, w, h);
 };
 
 const panel = new InfoPanel(document.getElementById('info') as HTMLElement, {
   onFly: (ref) => void flyTo(ref),
-  onOpenSystem: (ref, planet) => void app.openSystem(ref, { planet }),
+  onOpenSystem: (ref, planet) => void openFrom(ref, planet),
   onClose: () => {
     selected = null;
     showSelection();
@@ -134,6 +149,7 @@ function showSelection(): void {
 
 function select(ref: StarRef): void {
   (document.getElementById('intro') as HTMLElement).hidden = true;
+  if (!selected || refKey(ref) !== refKey(selected)) sound.select();
   selected = ref;
   panel.show(ref, describeStar(ref, app.starContext));
   showSelection();
@@ -149,7 +165,19 @@ function flyTo(ref: StarRef): Promise<void> {
   const p = app.refPosition(ref);
   if (![p.x, p.y, p.z].every(Number.isFinite)) return Promise.resolve();
   const o = ref.kind === 'object' ? objectById(ref.id) : undefined;
-  return app.controls.flyTo(p, o ? arrivalPc(o) : ARRIVAL_PC);
+  const stop = o ? arrivalPc(o) : ARRIVAL_PC;
+  return calm.matches ? app.controls.flyTo(p, stop) : app.controls.warpTo(p, stop);
+}
+
+/** Opens a star's system; from far away there is a jump to the star first. */
+async function openFrom(ref: StarRef, planet?: string): Promise<void> {
+  const at = app.refPosition(ref);
+  const near = (): boolean => app.camera.position.distanceTo(at) < 1;
+  if (!calm.matches && Number.isFinite(at.x) && !near()) {
+    await flyTo(ref);
+    if (!near() || !selected || refKey(selected) !== refKey(ref)) return; // stopped or changed on the way
+  }
+  await app.openSystem(ref, { planet });
 }
 
 // planets of HYG stars come from systems.json: refresh the panel once it is loaded
@@ -190,7 +218,7 @@ const searchBox = new SearchBox(document.getElementById('search') as HTMLInputEl
     const i = r.ref.kind === 'hyg' ? app.hygSystem?.get(r.ref.index) : r.ref.kind === 'system' ? r.ref.index : undefined;
     const isBody = i !== undefined && (app.systems?.[i].planets.some((p) => p.name === r.match) || (i === 0 && (MOONS.some((m) => m.name === r.match) || SMALL_BODIES.some((b) => b.name === r.label))));
     if (isBody) {
-      void app.openSystem(r.ref, { planet: SMALL_BODIES.some((b) => b.name === r.label) ? r.label : r.match });
+      void openFrom(r.ref, SMALL_BODIES.some((b) => b.name === r.label) ? r.label : r.match);
       return;
     }
     void flyTo(r.ref);
@@ -219,9 +247,11 @@ menuButton.addEventListener('click', () => {
   menuButton.blur(); // so that the space bar and Enter don't press it again
 });
 window.addEventListener('keydown', (e) => {
-  if (e.key.toLowerCase() !== 'h' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+  const key = e.key.toLowerCase();
+  if ((key !== 'h' && key !== 'm') || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.target instanceof HTMLInputElement && e.target.type !== 'range') return;
-  toggleMenus();
+  if (key === 'h') toggleMenus();
+  else sound.toggle();
 });
 
 // --- share links: the address always names what you're looking at --------------------------------
