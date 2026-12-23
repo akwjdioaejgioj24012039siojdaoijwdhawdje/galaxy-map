@@ -189,6 +189,19 @@ body[data-jump] #labels { opacity: 0; }
 #info, .planet-panel { max-height: calc(100% - 90px); }
 #log { max-height: calc(100% - 80px); }
 
+/* photo mode */
+body[data-photo] :is(#tools, #labels, .sys-labels, .planet-labels, .stick) { display: none !important; }
+.photo-bar { position: fixed; z-index: 5; left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px 20px;
+  width: max-content; max-width: calc(100vw - 24px); padding: 12px 16px; border-radius: 14px; background: var(--slip); font-size: 14px; }
+.photo-bar[hidden] { display: none; }
+.photo-bar .choice, .photo-bar .actions { margin: 0; }
+.photo-bar label { color: var(--quiet); }
+.photo-zoom, .photo-name { display: flex; align-items: center; gap: 8px; }
+.photo-bar input { accent-color: var(--text); }
+.photo-zoom input { width: 120px; }
+.photo-say:empty { display: none; }
+.photo-frame { position: fixed; pointer-events: none; box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.62); outline: 1px solid rgba(255, 255, 255, 0.55); }
+
 /* on the ground */
 body[data-view='surface'] .planet-panel:not(.surface-panel) { display: none; }
 .surface-panel { width: 290px; }

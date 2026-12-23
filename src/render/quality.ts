@@ -1,33 +1,39 @@
 export interface QualityLevel {
   /** upper bound on the device pixel ratio */
   maxPixelRatio: number;
-  /** Gaia stars streamed at once */
+  /** Gaia stars drawn at once, besides the 109,000 of the bright-star catalogue */
   maxStars: number;
+  /** 0..1: share of the invented background stars that is drawn */
+  density: number;
   /** 0..1: how much grass and how many plants grow on the ground */
   growth: number;
 }
 
-/** From the most stars down. More than 2 million stars hardly change the picture, but cost a lot of drawing time. */
+/** From the finest picture down. About half a million real stars at once already fill the sky; the other millions load
+ *  as you fly to them. On a sharp screen the number of pixels costs more than the stars do. */
 export const QUALITY_LEVELS: readonly QualityLevel[] = [
-  { maxPixelRatio: 2, maxStars: 2_000_000, growth: 1 },
-  { maxPixelRatio: 2, maxStars: 1_200_000, growth: 0.7 },
-  { maxPixelRatio: 2, maxStars: 700_000, growth: 0.4 },
-  { maxPixelRatio: 1, maxStars: 700_000, growth: 0.3 },
-  { maxPixelRatio: 0.75, maxStars: 300_000, growth: 0.12 },
+  { maxPixelRatio: 2, maxStars: 400_000, density: 1, growth: 1 },
+  { maxPixelRatio: 1.5, maxStars: 400_000, density: 0.8, growth: 0.7 },
+  { maxPixelRatio: 1.25, maxStars: 300_000, density: 0.6, growth: 0.45 },
+  { maxPixelRatio: 1, maxStars: 220_000, density: 0.45, growth: 0.3 },
+  { maxPixelRatio: 0.75, maxStars: 150_000, density: 0.3, growth: 0.12 },
 ];
 const START_LEVEL = 1;
 export const START = QUALITY_LEVELS[START_LEVEL];
 
-/** Slower than this for three windows: fewer stars. The extra stars are only worth it at full speed, the usual number
- *  while everything stays smooth, and a coarser picture only when it would stutter. */
-const MIN_FPS = [53, 45, 26, 26, 0];
-/** As fast as this for two windows: more stars. */
-const SMOOTH_FPS = 57;
+/** Slower than this for three windows: one level down. Full speed comes first; the last step, which makes the picture
+ *  blurry, is only for when it would stutter. */
+const MIN_FPS = [56, 56, 56, 40, 0];
+/** As fast as this for five windows: one level up. */
+const SMOOTH_FPS = 58;
 const WINDOW_S = 2;
 /** Longer gaps mean a hidden tab, not slow drawing. */
 const MAX_GAP_S = 2;
 /** Start-up decodes and shader compiles say nothing about steady speed. */
 const WARMUP_S = 5;
+/** Two levels down should give at least this much more speed. If not, the drawing isn't what holds it back (a 50 Hz
+ *  screen, or a laptop saving power), and the finer picture comes back. */
+const MIN_GAIN = 1.04;
 
 /** The best level for this device: phones and tablets have less memory and slower graphics. */
 export function starCeiling(): number {
@@ -35,8 +41,8 @@ export function starCeiling(): number {
   return nav.connection?.saveData || matchMedia('(pointer: coarse)').matches || (nav.deviceMemory ?? 8) < 8 ? START_LEVEL : 0;
 }
 
-/** Finds how many stars this machine can draw smoothly: more while frames stay fast, fewer when they stay slow for
- *  three windows in a row. It never goes back to a level that was too slow, so it can't swing to and fro. */
+/** Finds how fine a picture this machine can draw at full speed: finer while frames stay fast, coarser when they stay
+ *  slow for three windows in a row. It never goes back to a level that was too slow, so it can't swing to and fro. */
 export class AdaptiveQuality {
   level = START_LEVEL;
   private warmup = WARMUP_S;
@@ -44,6 +50,10 @@ export class AdaptiveQuality {
   private frames = 0;
   private slowWindows = 0;
   private fastWindows = 0;
+  /** where the last run of steps down began, and the speed there */
+  private from: { level: number; fps: number } | null = null;
+  /** going down didn't help: stay */
+  private settled = false;
 
   /** `best`: the level it may climb to. */
   constructor(private best = 0) {}
@@ -67,13 +77,20 @@ export class AdaptiveQuality {
     if (this.time < WINDOW_S) return false;
     const fps = this.frames / this.time;
     this.time = this.frames = 0;
-    this.slowWindows = fps < MIN_FPS[this.level] ? this.slowWindows + 1 : 0;
+    this.slowWindows = fps < MIN_FPS[0] ? this.slowWindows + 1 : 0;
     this.fastWindows = fps >= SMOOTH_FPS ? this.fastWindows + 1 : 0;
-    if (this.slowWindows >= 3 && this.level < QUALITY_LEVELS.length - 1) {
-      this.level++;
-      this.best = this.level;
-    } else if (this.fastWindows >= 2 && this.level > this.best) this.level--;
-    else return false;
+    if (this.slowWindows >= 3 && !this.settled) {
+      this.from ??= { level: this.level, fps };
+      if (this.level - this.from.level >= 2 && fps < this.from.fps * MIN_GAIN && fps > 25) {
+        this.level = this.best = this.from.level;
+        this.settled = true;
+      } else if (fps < MIN_FPS[this.level]) this.best = ++this.level;
+      else return false;
+    } else if (this.fastWindows >= 5) {
+      this.from = null;
+      if (this.level <= this.best) return false;
+      this.level--;
+    } else return false;
     this.slowWindows = this.fastWindows = 0;
     this.warmup = WARMUP_S;
     return true;

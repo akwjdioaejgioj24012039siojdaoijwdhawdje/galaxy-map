@@ -81,6 +81,7 @@ export interface SystemModel {
 }
 
 const DAYS_PER_YEAR = 365.25;
+const LENS_FOV = 50;
 
 /** Orbit display radius in local scene units: 2 + 6·log10(1 + 10·a/AU). */
 export function orbitDisplayRadius(aAU: number): number {
@@ -298,7 +299,7 @@ export class SystemView {
   readonly site = new Vector3();
   readonly surface: SurfaceView;
 
-  readonly camera = new PerspectiveCamera(50, 1, 0.005, 5000);
+  readonly camera = new PerspectiveCamera(LENS_FOV, 1, 0.005, 5000);
   private scene = new Scene();
   private root = new Group();
   private sky: Group;
@@ -426,6 +427,13 @@ export class SystemView {
     } finally {
       this.busy = false;
     }
+  }
+
+  /** Zoom for photos. */
+  setLens(k: number): void {
+    this.camera.fov = LENS_FOV / k;
+    this.camera.updateProjectionMatrix();
+    this.surface.setLens(k);
   }
 
   /** The kind of place on screen. */

@@ -3,19 +3,17 @@ import { BufferGeometry, Float32BufferAttribute, Points, Ray, ShaderMaterial, Ve
 import { gaiaDirection } from '../core/healpix';
 import { selectNodes, type OctreeManifest, type OctreeNode } from '../data/octree';
 
-const created: { geometry: BufferGeometry; material: ShaderMaterial; geoDispose: ReturnType<typeof vi.fn>; matDispose: ReturnType<typeof vi.fn> }[] = [];
+const created: { geometry: BufferGeometry; material: ShaderMaterial; geoDispose: ReturnType<typeof vi.fn> }[] = [];
 
 vi.mock('./starMaterial', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./starMaterial')>()),
-  createStarPoints: () => {
+  createStarPoints: (_: unknown, opts: { material: ShaderMaterial }) => {
     const geometry = new BufferGeometry();
     geometry.setAttribute('position', new Float32BufferAttribute([0, 0, 0], 3));
-    const material = new ShaderMaterial({ uniforms: { uPixelRatio: { value: 1 }, uFade: { value: 1 } } });
+    const { material } = opts; // shared by all nodes
     const geoDispose = vi.fn();
-    const matDispose = vi.fn();
     geometry.dispose = geoDispose as unknown as () => void;
-    material.dispose = matDispose as unknown as () => void;
-    created.push({ geometry, material, geoDispose, matDispose });
+    created.push({ geometry, material, geoDispose });
     return new Points(geometry, material);
   },
 }));
@@ -181,7 +179,6 @@ describe('OctreeLayer streaming', () => {
     expect(evicted.length).toBeGreaterThan(0);
     for (const c of evicted) {
       expect(c.geoDispose).toHaveBeenCalled();
-      expect(c.matDispose).toHaveBeenCalled();
     }
     for (const c of created.filter((c) => live.has(c.geometry))) expect(c.geoDispose).not.toHaveBeenCalled();
     expect(layer.group.children.length).toBe(layer.loadedNodeCount);

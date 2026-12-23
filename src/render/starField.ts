@@ -44,7 +44,6 @@ const glsl = (v: number): string => (Number.isInteger(v) ? `${v}.0` : String(v))
 
 const VERT = /* glsl */ `
 #include <common>
-#include <logdepthbuf_pars_vertex>
 attribute vec3 rnd; // chance, colour, brightness
 uniform vec3 uCam;     // camera, scene pc
 uniform vec2 uCamWrap; // camera x, z within one period
@@ -95,13 +94,11 @@ void main() {
   gl_PointSize = (1.1 + 1.3 * rnd.z * rnd.z * rnd.z * rnd.z) * uPixelRatio;
   vec4 mv = vec4(mat3(viewMatrix) * r3, 1.0);
   gl_Position = vAlpha > 0.004 ? projectionMatrix * mv : vec4(0.0, 0.0, 2.0, 1.0);
-  #include <logdepthbuf_vertex>
 }
 `;
 
 const FRAG = /* glsl */ `
 #include <common>
-#include <logdepthbuf_pars_fragment>
 varying vec3 vColor;
 varying float vAlpha;
 void main() {
@@ -109,7 +106,6 @@ void main() {
   float r2 = dot(p, p);
   if (r2 > 1.0) discard;
   gl_FragColor = vec4(vColor, vAlpha * (1.0 - 0.6 * r2));
-  #include <logdepthbuf_fragment>
 }
 `;
 
@@ -148,6 +144,7 @@ export class StarField {
         },
         blending: AdditiveBlending,
         transparent: true,
+        depthTest: false,
         depthWrite: false,
       });
       const points = new Points(geometry, material);
@@ -161,6 +158,11 @@ export class StarField {
     for (const { material } of this.levels) material.uniforms.uPixelRatio.value = pr;
   }
 
+  /** Share of the stars to draw, for slower machines. */
+  setDensity(k: number): void {
+    this.levels.forEach(({ points }, i) => points.geometry.setDrawRange(0, Math.round(LEVELS[i].n * k)));
+  }
+
   /** `realFade`: current opacity of the real-star layers. */
   update(camera: PerspectiveCamera, realFade: number): void {
     const p = camera.position;
@@ -169,7 +171,9 @@ export class StarField {
     for (const { period, material, points } of this.levels) {
       const u = material.uniforms;
       u.uFade.value = levelFade(period, p.y - GALACTIC_CENTER_SCENE[1]);
-      points.visible = u.uFade.value > 0 || u.uWhole.value > 0;
+      // near the Sun the closest level would only hold stars where the real ones are
+      const hidden = realFade === 1 && !u.uWhole.value && p.length() + period / 2 < REAL_INNER * 1.2;
+      points.visible = !hidden && (u.uFade.value > 0 || u.uWhole.value > 0);
       (u.uCam.value as Vector3).copy(p);
       (u.uCamWrap.value as Vector2).set(wrapped(p.x, period), wrapped(p.z, period));
       u.uThin.value = thin;

@@ -55,7 +55,7 @@ answered `.bin` requests with HTTP 415 when checked.
 
 ## Known limits
 
-- Gaia measured 1.8 billion sources; this build ships the brightest 2 million with trustworthy distances.
+- Gaia measured 1.8 billion sources; this build ships the brightest 10 million with trustworthy distances.
 - HYG stars with no known distance are left out, including about 100 visible to the naked eye.
 - Proxima Centauri's planets are listed under the Alpha Centauri system.
 - You can land on rocky planets, moons and asteroids, but the shape of the ground is invented, also where a real map gives its colour.

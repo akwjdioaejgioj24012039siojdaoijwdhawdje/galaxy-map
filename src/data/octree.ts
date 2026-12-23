@@ -47,7 +47,7 @@ export function projectedPx(node: OctreeNode, camPos: [number, number, number], 
 /** Breadth-first node selection by projected size, within a star budget. Root is always included. */
 export function selectNodes(manifest: OctreeManifest, camPos: [number, number, number], opts: SelectOptions): string[] {
   const minPx = opts.minPx ?? 80;
-  const maxStars = opts.maxStars ?? 1_200_000;
+  const maxStars = opts.maxStars ?? 400_000;
   const root = manifest.nodes[ROOT_ID];
   if (!root) return [];
   const out = [ROOT_ID];

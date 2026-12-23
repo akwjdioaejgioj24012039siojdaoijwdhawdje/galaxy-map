@@ -46,12 +46,12 @@ export function legendCounts(c: StarCounts): { real: string; generated: string }
   };
 }
 
-/** On-screen FPS counter driven by its own animation-frame loop. */
-export function startFpsCounter(el: HTMLElement): void {
+/** On-screen FPS counter driven by its own animation-frame loop, with the size of the picture that is drawn. */
+export function startFpsCounter(el: HTMLElement, canvas: HTMLCanvasElement): void {
   const meter = new FpsMeter();
   const loop = (t: number): void => {
     const fps = meter.tick(t);
-    if (fps !== null) el.textContent = `${fps < 10 ? fps.toFixed(1) : Math.round(fps)} fps`;
+    if (fps !== null) el.textContent = `${fps < 10 ? fps.toFixed(1) : Math.round(fps)} fps at ${canvas.width} × ${canvas.height}`;
     requestAnimationFrame(loop);
   };
   requestAnimationFrame(loop);

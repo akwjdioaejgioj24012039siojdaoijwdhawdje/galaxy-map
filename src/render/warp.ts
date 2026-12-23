@@ -7,7 +7,6 @@ const DEPTH = 40;
 
 const vertexShader = /* glsl */ `
 #include <common>
-#include <logdepthbuf_pars_vertex>
 attribute vec4 seed; // angle, radius, place along the tunnel, brightness
 attribute float end; // 0: front of the streak, 1: its tail
 uniform float uAmount;
@@ -23,16 +22,13 @@ void main() {
   float a = uAmount * (0.25 + 0.75 * seed.w) * smoothstep(0.0, 0.25, along) * (1.0 - end);
   vColor = vec4(tint, a);
   gl_Position = projectionMatrix * vec4(p, 1.0);
-  #include <logdepthbuf_vertex>
 }
 `;
 const fragmentShader = /* glsl */ `
 #include <common>
-#include <logdepthbuf_pars_fragment>
 varying vec4 vColor;
 void main() {
   gl_FragColor = vColor;
-  #include <logdepthbuf_fragment>
 }
 `;
 

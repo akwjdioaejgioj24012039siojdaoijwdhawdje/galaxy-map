@@ -80,7 +80,7 @@ export class App {
   private height = 1;
 
   constructor(private readonly el: AppElements) {
-    this.renderer = new WebGLRenderer({ canvas: el.canvas, antialias: false, logarithmicDepthBuffer: true });
+    this.renderer = new WebGLRenderer({ canvas: el.canvas, antialias: false, powerPreference: 'high-performance', logarithmicDepthBuffer: true });
     this.renderer.setClearColor(0x000000, 1);
     // near/far span 0.0001 pc .. 200 kpc comfortably; log depth keeps precision across the range
     this.camera = new PerspectiveCamera(FOV, 1, 1e-7, 1e7);
@@ -108,6 +108,7 @@ export class App {
     this.glow.setSize(this.width, this.height, this.renderer.getPixelRatio());
     this.scene.add(this.glow.group);
     this.field = new StarField(this.renderer.getPixelRatio());
+    this.field.setDensity(this.quality.current.density);
     this.scene.add(this.field.group);
     this.objects = new ObjectLayer(this.renderer.getPixelRatio());
     this.scene.add(this.objects.group);
@@ -300,17 +301,60 @@ export class App {
       this.resize();
     }
     if (walking) this.local!.surface.growth = this.speed.current.growth;
+    this.paint(dt);
+  };
+
+  private paint(dt: number): void {
     if (this.local?.active) {
       this.local.frame(dt);
       return;
     }
     this.controls.update(dt);
-    this.warp.update(this.camera, FOV, this.controls.warp, dt);
+    this.warp.update(this.camera, FOV / this.lens, this.controls.warp, dt);
     this.drawGalaxy();
     this.labels.update(this.camera, this.width, this.height);
     if (this.objects) this.objects.shown = this.labels.shownObjects;
     this.onFrame?.(this.camera, this.width, this.height);
-  };
+  }
+
+  private lens = 1;
+  /** Zoom for photos: 2 brings everything twice as near. */
+  setLens(k: number): void {
+    this.lens = k;
+    this.local?.setLens(k);
+  }
+
+  /** No marks on stars and no world going on by itself, for photos. */
+  setPhoto(on: boolean): void {
+    this.photo = on;
+    if (this.systemLayer) this.systemLayer.points.visible = !on;
+    if (this.local) this.local.surface.still = on;
+  }
+  private photo = false;
+  /** pixels per CSS pixel while a photo is taken */
+  private shotRatio = 0;
+
+  /** The part `crop` (CSS pixels) of what is on screen, as large as this machine can draw it (up to 4K). */
+  async takePhoto(crop: { x: number; y: number; w: number; h: number }): Promise<HTMLCanvasElement> {
+    const r = this.renderer;
+    const most = Math.min(r.capabilities.maxTextureSize, 8192);
+    this.shotRatio = Math.max(r.getPixelRatio(), Math.min(3840 / Math.max(crop.w, crop.h), most / Math.max(this.width, this.height)));
+    const out = document.createElement('canvas');
+    try {
+      this.resize();
+      this.paint(0);
+      const k = this.renderer.domElement.width / this.width;
+      out.width = Math.round(crop.w * k);
+      out.height = Math.round(crop.h * k);
+      // straight away: what is drawn is gone after this task
+      out.getContext('2d')!.drawImage(r.domElement, crop.x * k, crop.y * k, crop.w * k, crop.h * k, 0, 0, out.width, out.height);
+    } finally {
+      this.shotRatio = 0;
+      this.resize();
+      this.paint(0);
+    }
+    return out;
+  }
 
   private readonly drawGalaxy = (): void => {
     this.updateRealFade();
@@ -368,7 +412,7 @@ export class App {
     } finally {
       r.setRenderTarget(null);
       this.glow?.setSize(this.width, this.height, r.getPixelRatio());
-      if (rings) rings.visible = true;
+      if (rings) rings.visible = !this.photo;
     }
     return this.skyTarget.texture;
   };
@@ -378,7 +422,7 @@ export class App {
   private readonly resize = (): void => {
     this.width = window.innerWidth;
     this.height = window.innerHeight;
-    const pr = Math.min(window.devicePixelRatio, this.speed.current.maxPixelRatio);
+    const pr = this.shotRatio || Math.min(window.devicePixelRatio, this.speed.current.maxPixelRatio);
     this.renderer.setPixelRatio(pr);
     this.renderer.setSize(this.width, this.height, false);
     this.camera.aspect = this.width / this.height;
@@ -388,6 +432,7 @@ export class App {
     this.field?.setPixelRatio(pr);
     this.objects?.setPixelRatio(pr);
     this.systemLayer?.setPixelRatio(pr);
+    this.field?.setDensity(this.shotRatio ? 1 : this.quality.current.density);
     this.glow?.setSize(this.width, this.height, pr);
     if (this.hygPoints) (this.hygPoints.material as ShaderMaterial).uniforms.uPixelRatio.value = pr;
   };

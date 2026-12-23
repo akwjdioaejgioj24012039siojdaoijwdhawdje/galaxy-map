@@ -467,7 +467,7 @@ export class SurfaceView {
     this.ship?.dispose();
     this.deck?.mesh.geometry.dispose();
     this.heights = this.plants = this.weather = this.ship = this.deck = this.flight = this.air = null;
-    this.aboard = false;
+    this.aboard = this.frozen = false;
     this.lead = this.shipButton = this.shipLine = null;
     for (const b of this.bodies) b.object.dispose();
     this.bodies = [];
@@ -484,12 +484,19 @@ export class SurfaceView {
     if (!this.tiles || !this.field || !this.landing) return;
     dt = Math.min(dt, 0.1);
     const u = this.u;
-    u.uTime.value = time;
+    if (!this.frozen) u.uTime.value = time;
     const eye = u.uEye.value as Vector3;
     const flight = this.flight!;
     let zoom = 1;
-    if (this.aboard) zoom = this.fly(dt);
-    if (this.aboard) {
+    // for photos everything holds still, and the camera leaves you or the ship and flies where you like
+    const free = this.still;
+    const clock = free ? 0 : dt;
+    if (free) this.hover(dt);
+    else if (this.aboard) zoom = this.fly(dt);
+    if (free) {
+      eye.copy(this.freeEye);
+      this.turn.setFromEuler(new Euler(this.pitch, this.yaw, 0, 'YXZ'));
+    } else if (this.aboard) {
       this.turn.setFromEuler(new Euler(flight.lookPitch, flight.lookYaw, flight.roll * 0.22, 'YXZ'));
       const back = 13 + 5 * Math.min(1, flight.speed / 500);
       eye.set(0, 0, back).applyQuaternion(this.turn).add(new Vector3(flight.x, flight.y + 2.4, flight.z));
@@ -528,7 +535,7 @@ export class SurfaceView {
       if (this.plants?.update(this.pos.x, this.pos.z)) this.shadowKey = '';
     }
     if (this.aboard && up < 150) this.shadowKey = '';
-    this.breathe(dt, eye.y);
+    this.breathe(clock, eye.y);
     u.uWave.value = this.calmWave * (1 + 1.1 * (this.weather?.strength ?? 0));
     const s = this.ship!;
     s.group.position.set(flight.x, flight.y, flight.z);
@@ -537,7 +544,7 @@ export class SurfaceView {
     const H = flight.ceiling;
     const rush = this.aboard ? smooth(0.25, 0.7, flight.speed / (H / 18)) : 0;
     s.update(this.throttle, rush * this.air!.density * smooth(0.16 * H, 0.4 * H, flight.y) * (1 - smooth(0.7 * H, 0.95 * H, flight.y)), this.gear);
-    for (const b of this.bodies) b.object.update(dt, time, 0);
+    for (const b of this.bodies) b.object.update(clock, time, 0);
     const r = this.renderer;
     this.castShadows();
     r.render(this.sky, this.skyCamera);
@@ -624,6 +631,43 @@ export class SurfaceView {
     u.uDensity.value *= 1 - 0.97 * smooth(0.22 * H, 0.95 * H, y);
   }
 
+  private frozen = false;
+  private readonly freeEye = new Vector3();
+  private before = { yaw: 0, pitch: 0 };
+
+  /** Hold the world still and let the camera go free (for photos). */
+  set still(on: boolean) {
+    if (on === this.frozen) return;
+    this.frozen = on;
+    if (on) {
+      this.before = { yaw: this.yaw, pitch: this.pitch };
+      this.freeEye.copy(this.camera.position);
+      const e = new Euler().setFromQuaternion(this.camera.quaternion, 'YXZ');
+      [this.yaw, this.pitch] = [e.y, e.x];
+      this.glide = 0;
+    } else Object.assign(this, this.before);
+  }
+  get still(): boolean {
+    return this.frozen && !!this.landing;
+  }
+
+  setLens(k: number): void {
+    this.fovGoal = FOV / k;
+  }
+
+  /** Move the free camera, up to 400 m from where it started out. */
+  private hover(dt: number): void {
+    const k = this.keys;
+    const on = (...c: string[]): number => (c.some((x) => k.has(x)) ? 1 : 0);
+    const v = new Vector3(on('KeyD', 'ArrowRight') - on('KeyA', 'ArrowLeft') + this.push.x, 0, on('KeyS', 'ArrowDown') - on('KeyW', 'ArrowUp') + this.push.y);
+    v.applyEuler(new Euler(this.pitch, this.yaw, 0, 'YXZ'));
+    v.y += on('Space');
+    const e = this.freeEye.addScaledVector(v, dt * (on('ShiftLeft', 'ShiftRight') ? 40 : 10));
+    const home = this.aboard ? new Vector3(this.flight!.x, this.flight!.y, this.flight!.z) : this.pos;
+    if (e.distanceTo(home) > 400) e.sub(home).setLength(400).add(home);
+    e.y = Math.max(e.y, this.floor(e.x, e.z) + 0.4);
+  }
+
   // --- the ship ----------------------------------------------------------------------------------
 
   /** Height of land or water. */
@@ -697,7 +741,7 @@ export class SurfaceView {
   /** The button and the F key: get in, or land. */
   useShip(): void {
     const f = this.flight;
-    if (!f || this.leaving || this.glide > 0.3) return;
+    if (!f || this.frozen || this.leaving || this.glide > 0.3) return;
     if (!this.aboard) {
       // it comes to you if you walked away from it
       if (Math.hypot(this.pos.x - f.x, this.pos.z - f.z) > 25) this.parkNear(0);
@@ -1059,7 +1103,7 @@ export class SurfaceView {
       this.zoom(before / Math.max(1, now));
     } else {
       const k = (((this.fov * Math.PI) / 180) / this.canvas.clientHeight) * 1.15;
-      if (this.aboard) {
+      if (this.aboard && !this.frozen) {
         const f = this.flight!;
         f.lookYaw += (e.clientX - t.x) * k;
         f.lookPitch = Math.min(1.35, Math.max(-1.35, f.lookPitch + (e.clientY - t.y) * k));

@@ -19,7 +19,8 @@ import { Sound } from './ui/sound';
 import { called, setNames } from './ui/names';
 import { LogPanel } from './ui/logPanel';
 import { Logbook, placeId, type Visit } from './data/logbook';
-import { syncLog } from './data/host';
+import { saveFile, syncLog } from './data/host';
+import { PhotoMode } from './ui/photo';
 import { legendCounts, showIntroHint, startFpsCounter } from './ui/hud';
 
 const app = new App({
@@ -36,7 +37,7 @@ app.onCounts = (c) => {
   legendReal.textContent = t.real;
   legendGen.textContent = t.generated;
 };
-startFpsCounter(document.getElementById('fps') as HTMLElement);
+startFpsCounter(document.getElementById('fps') as HTMLElement, app.renderer.domElement);
 // the error itself is shown in the HUD status line by App
 app.ready.catch(() => {});
 
@@ -429,6 +430,31 @@ shareButton.addEventListener('click', async () => {
     box.select();
   }
 });
+
+// --- photo mode --------------------------------------------------------------------------------
+const photo = new PhotoMode({
+  place: () => {
+    const place = placeNow();
+    return place ? called(describePlace(place).name) : 'Milky Way';
+  },
+  setLens: (k) => app.setLens(k),
+  take: (crop) => app.takePhoto(crop),
+  save: saveFile,
+  changed: (on) => app.setPhoto(on),
+});
+document.getElementById('photo')!.addEventListener('click', (e) => {
+  (e.currentTarget as HTMLElement).blur();
+  photo.toggle();
+});
+window.addEventListener('keydown', (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey || (e.target instanceof HTMLInputElement && e.target.type !== 'range')) return;
+  if (e.code === 'KeyP' && !e.repeat) photo.toggle();
+  if (photo.on && (e.code === 'KeyH' || e.code === 'KeyL')) e.stopImmediatePropagation(); // no panels in the picture
+  if (e.code === 'Escape' && photo.on) {
+    e.stopImmediatePropagation();
+    photo.toggle(false);
+  }
+}, true);
 
 app.renderer.domElement.addEventListener('webglcontextlost', () => {
   const s = document.getElementById('status') as HTMLElement;

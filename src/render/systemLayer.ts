@@ -8,7 +8,6 @@ export const VISIBLE_PC = 200;
 
 const vertexShader = /* glsl */ `
 #include <common>
-#include <logdepthbuf_pars_vertex>
 attribute float aSys;
 uniform float uVisible;
 uniform float uSelected;
@@ -21,20 +20,17 @@ void main() {
   vAlpha = sel ? 1.0 : 0.4 * (1.0 - smoothstep(uVisible * 0.25, uVisible, d));
   gl_PointSize = vAlpha > 0.0 ? 9.0 * uPixelRatio : 0.0;
   gl_Position = projectionMatrix * mv;
-  #include <logdepthbuf_vertex>
 }
 `;
 
 const fragmentShader = /* glsl */ `
 #include <common>
-#include <logdepthbuf_pars_fragment>
 varying float vAlpha;
 void main() {
   float r = length(gl_PointCoord * 2.0 - 1.0);
   float ring = smoothstep(0.6, 0.72, r) * (1.0 - smoothstep(0.86, 1.0, r));
   if (ring <= 0.0) discard;
   gl_FragColor = vec4(0.56, 0.71, 1.0, vAlpha * ring);
-  #include <logdepthbuf_fragment>
 }
 `;
 
@@ -77,6 +73,7 @@ export class SystemLayer {
       uniforms: { uVisible: { value: VISIBLE_PC }, uSelected: { value: -1 }, uPixelRatio: { value: pixelRatio } },
       blending: AdditiveBlending,
       transparent: true,
+      depthTest: false,
       depthWrite: false,
     });
     this.points = new Points(geom, this.material);

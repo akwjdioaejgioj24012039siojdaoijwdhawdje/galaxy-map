@@ -2,7 +2,7 @@ import { Group, type PerspectiveCamera, type Points, Ray, Vector3, type ShaderMa
 import { fetchBinary } from '../data/binary';
 import { absMagFromQ, decodeNode, NODE_STAR_BYTES, type DecodedStars } from '../data/decode';
 import { selectNodes, type OctreeManifest } from '../data/octree';
-import { createStarPoints, FALLBACK_ABS_MAG, STREAM_MAG_LIMIT } from './starMaterial';
+import { createStarPoints, starMaterial, FALLBACK_ABS_MAG, STREAM_MAG_LIMIT } from './starMaterial';
 import { ConePick } from './pickCone';
 import { gaiaDirection } from '../core/healpix';
 import { START } from './quality';
@@ -55,9 +55,12 @@ export class OctreeLayer {
   private wantedSet = new Set<string>();
   private lastUpdate = -Infinity;
   private disposed = false;
-  private fade = 1;
+  /** one for all nodes, so that hundreds of them draw without changing anything in between */
+  private readonly material: ShaderMaterial;
 
-  constructor(private pixelRatio = 1, private readonly now: () => number = () => performance.now()) {}
+  constructor(pixelRatio = 1, private readonly now: () => number = () => performance.now()) {
+    this.material = starMaterial({ pixelRatio, magLimit: STREAM_MAG_LIMIT });
+  }
 
   /** Fetch the manifest; resolves once nodes can be selected. */
   async init(): Promise<void> {
@@ -80,15 +83,13 @@ export class OctreeLayer {
   }
 
   setPixelRatio(pr: number): void {
-    this.pixelRatio = pr;
-    for (const l of this.loaded.values()) (l.points.material as ShaderMaterial).uniforms.uPixelRatio.value = pr;
+    this.material.uniforms.uPixelRatio.value = pr;
   }
 
   /** Layer opacity (0..1, see realStarFade); at ~0 the layer is not drawn at all. */
   setFade(f: number): void {
-    this.fade = f;
     this.group.visible = f > 0.001;
-    for (const l of this.loaded.values()) (l.points.material as ShaderMaterial).uniforms.uFade.value = f;
+    this.material.uniforms.uFade.value = f;
   }
 
   /** Throttled (250 ms): reselect nodes for this camera and start fetching what is missing. */
@@ -178,12 +179,10 @@ export class OctreeLayer {
   private addNode(id: string, stars: DecodedStars): void {
     const node = this.manifest!.nodes[id];
     const points = createStarPoints(stars, {
-      pixelRatio: this.pixelRatio,
-      magLimit: STREAM_MAG_LIMIT,
+      material: this.material,
       radius: node.h * CUBE_TO_SPHERE,
       origin: node.c, // float64 subtraction: the GPU sees node-local coordinates only
     });
-    (points.material as ShaderMaterial).uniforms.uFade.value = this.fade;
     this.group.add(points);
     this.loaded.set(id, { stars, points, n: stars.bpRpQ.length });
     this.onChange?.();
@@ -207,7 +206,6 @@ export class OctreeLayer {
     if (!l) return;
     this.group.remove(l.points);
     l.points.geometry.dispose();
-    (l.points.material as ShaderMaterial).dispose();
     this.loaded.delete(id);
   }
 
@@ -271,5 +269,6 @@ export class OctreeLayer {
     this.inflight.clear();
     this.packs.clear();
     for (const id of [...this.loaded.keys()]) this.dispose(id);
+    this.material.dispose();
   }
 }

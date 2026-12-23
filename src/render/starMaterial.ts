@@ -27,6 +27,8 @@ export interface StarPointsOptions {
   origin?: [number, number, number];
   /** all stars are within this distance of the origin: lets those off screen be skipped */
   radius?: number;
+  /** use this one (from another set of stars drawn alike) instead of making a new one */
+  material?: ShaderMaterial;
 }
 
 /** Default magLimit (HYG layer). Picking uses the same limit: fainter stars only form the dim haze. */
@@ -52,7 +54,6 @@ export const FALLBACK_ABS_MAG = 5;
 
 const vertexShader = /* glsl */ `
 #include <common>
-#include <logdepthbuf_pars_vertex>
 /* colour, and the absolute magnitude as (M + 10) / 25.5 */
 attribute vec4 look;
 uniform float uMagLimit;
@@ -71,13 +72,11 @@ void main() {
   vAlpha = clamp(0.35 + b * 0.22, uMinAlpha, 1.0) * uFade;
   vColor = look.rgb;
   gl_Position = projectionMatrix * mvPosition;
-  #include <logdepthbuf_vertex>
 }
 `;
 
 const fragmentShader = /* glsl */ `
 #include <common>
-#include <logdepthbuf_pars_fragment>
 varying vec3 vColor;
 varying float vAlpha;
 void main() {
@@ -88,7 +87,6 @@ void main() {
   float halo = exp(-r2 * 3.5) * 0.45 * (1.0 - r2);
   vec3 col = mix(vColor, vec3(1.0), core * 0.55);
   gl_FragColor = vec4(col, vAlpha * clamp(core + halo, 0.0, 1.0));
-  #include <logdepthbuf_fragment>
 }
 `;
 
@@ -120,7 +118,15 @@ export function createStarPoints(data: StarData, opts: StarPointsOptions = {}): 
   // the graphics card has its own copy after the first draw: with millions of stars, a second one here is too much
   for (const a of Object.values(geom.attributes) as BufferAttribute[]) a.onUpload(() => (a.array = new Float32Array(0)));
 
-  const material = new ShaderMaterial({
+  const points = new Points(geom, opts.material ?? starMaterial(opts));
+  points.frustumCulled = opts.radius !== undefined;
+  if (opts.origin) points.position.set(...opts.origin);
+  return points;
+}
+
+/** Nothing in the galaxy view hides stars, so they skip the depth test: that lets the graphics card draw them faster. */
+export function starMaterial(opts: StarPointsOptions = {}): ShaderMaterial {
+  return new ShaderMaterial({
     vertexShader,
     fragmentShader,
     uniforms: {
@@ -132,10 +138,7 @@ export function createStarPoints(data: StarData, opts: StarPointsOptions = {}): 
     },
     blending: AdditiveBlending,
     transparent: true,
+    depthTest: false,
     depthWrite: false,
   });
-  const points = new Points(geom, material);
-  points.frustumCulled = opts.radius !== undefined;
-  if (opts.origin) points.position.set(...opts.origin);
-  return points;
 }

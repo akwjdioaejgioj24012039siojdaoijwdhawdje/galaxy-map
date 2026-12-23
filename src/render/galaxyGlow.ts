@@ -292,7 +292,6 @@ export function glowDrawn(exposure: number): boolean {
 
 const vertexShader = /* glsl */ `
 #include <common>
-#include <logdepthbuf_pars_vertex>
 attribute vec3 color;
 attribute float size;
 uniform float uScale;
@@ -325,13 +324,11 @@ void main() {
   }
   gl_PointSize = px;
   gl_Position = projectionMatrix * mv;
-  #include <logdepthbuf_vertex>
 }
 `;
 
 const glowFragment = /* glsl */ `
 #include <common>
-#include <logdepthbuf_pars_fragment>
 varying vec3 vColor;
 varying float vAlpha;
 void main() {
@@ -340,13 +337,11 @@ void main() {
   if (r2 > 1.0) discard;
   float g = exp(-r2 * 4.0) * (1.0 - r2);
   gl_FragColor = vec4(vColor * vAlpha * g, 1.0);
-  #include <logdepthbuf_fragment>
 }
 `;
 
 const dustFragment = /* glsl */ `
 #include <common>
-#include <logdepthbuf_pars_fragment>
 varying vec3 vColor;
 varying float vAlpha;
 void main() {
@@ -354,7 +349,6 @@ void main() {
   float r2 = dot(p, p);
   if (r2 > 1.0) discard;
   gl_FragColor = vec4(0.0, 0.0, 0.0, clamp(vColor.r * vAlpha * exp(-r2 * 3.0) * (1.0 - r2), 0.0, 0.5));
-  #include <logdepthbuf_fragment>
 }
 `;
 
@@ -427,6 +421,8 @@ void main() {
 
 /** Glow render target size relative to the drawing buffer. */
 const GLOW_RES = 0.5;
+/** and never more rows than this: it is only a soft haze, and the pixels of a sharp screen would all have to be filled */
+const GLOW_MAX_H = 540;
 /** Glow points closer than ~this to the camera fade out (pc). */
 const NEAR_FADE = 1500;
 const NEAR_FADE_DUST = 3500;
@@ -459,6 +455,8 @@ export class GalaxyGlow {
   private pixelRatio = 1;
   /** false while the composite exposure is ~0: the glow pass is skipped entirely */
   private drawn = true;
+  /** the view that is in the target */
+  private seen = '';
 
   constructor(seed = 20261213) {
     this.bulge = new Sprite(
@@ -500,13 +498,18 @@ export class GalaxyGlow {
 
   /** CSS size and device pixel ratio of the main canvas. */
   setSize(width: number, height: number, pixelRatio: number): void {
-    this.pixelRatio = pixelRatio * GLOW_RES;
+    this.pixelRatio = Math.min(pixelRatio * GLOW_RES, GLOW_MAX_H / Math.max(1, height));
+    this.seen = '';
     this.target.setSize(Math.max(1, Math.round(width * this.pixelRatio)), Math.max(1, Math.round(height * this.pixelRatio)));
   }
 
   /** Render the glow into its target; call before rendering the main scene. */
   render(renderer: WebGLRenderer, camera: PerspectiveCamera): void {
     if (!this.group.visible || !this.drawn) return;
+    // the same view again: the picture of last time still holds
+    const view = `${camera.position.toArray()} ${camera.quaternion.toArray()} ${camera.fov} ${camera.aspect}`;
+    if (view === this.seen) return;
+    this.seen = view;
     const prev = renderer.getRenderTarget();
     renderer.setRenderTarget(this.target);
     renderer.clear(true, false, false);
