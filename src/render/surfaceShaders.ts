@@ -36,14 +36,14 @@ vec3 shoulder(vec3 c) { // keep bright things from clipping to flat white
 }
 `;
 
-const HEAD_V = /* glsl */ `
+export const HEAD_V = /* glsl */ `
 #include <common>
 #include <logdepthbuf_pars_vertex>
 uniform vec3 uEye;
 uniform float uBend;
 vec3 bent(vec3 p) { vec2 d = p.xz - uEye.xz; return vec3(p.x, p.y - dot(d, d) * uBend, p.z); }
 `;
-const HEAD_F = /* glsl */ `
+export const HEAD_F = /* glsl */ `
 #include <common>
 #include <logdepthbuf_pars_fragment>
 precision highp sampler3D;
@@ -138,7 +138,7 @@ void main() {
 }
 `;
 
-const SHADOW_F = /* glsl */ `
+export const SHADOW_F = /* glsl */ `
 uniform sampler2D uShadow;
 uniform mat4 uShadowMatrix;
 float sunlight(vec3 p, float dist) {
@@ -154,7 +154,7 @@ float sunlight(vec3 p, float dist) {
 }
 `;
 
-const LIT = /* glsl */ `
+export const LIT = /* glsl */ `
 uniform float uFog; // 1 / metres
 uniform vec3 uGlow; // light from a planet in the sky
 uniform vec3 uGlowDir;
@@ -589,87 +589,6 @@ void main() {
   vec3 c = uTint * (0.06 + 0.9 * dayLight()) + vec3(0.5, 0.55, 0.7) * uFlash;
   c = mix(c, vec3(1.0, 0.42, 0.08), ember);
   gl_FragColor = vec4(c, a);
-  #include <logdepthbuf_fragment>
-}
-`;
-
-export const SHIP_V = /* glsl */ `
-${HEAD_V}
-attribute vec4 aColor;
-varying vec3 vP;
-varying vec3 vN;
-varying vec3 vO;
-varying vec4 vColor;
-void main() {
-  vec4 w = modelMatrix * vec4(position, 1.0);
-  vP = w.xyz;
-  vO = position;
-  vN = normalize(mat3(modelMatrix) * normal);
-  vColor = aColor;
-  gl_Position = projectionMatrix * viewMatrix * vec4(bent(w.xyz), 1.0);
-  #include <logdepthbuf_vertex>
-}
-`;
-export const SHIP_F = /* glsl */ `
-${HEAD_F}
-${SHADOW_F}
-${LIT}
-uniform float uThrust, uHeat, uTime;
-varying vec3 vP;
-varying vec3 vN;
-varying vec3 vO;
-varying vec4 vColor;
-void main() {
-  vec3 v = normalize(uEye - vP);
-  vec3 n = normalize(vN);
-  float dist = length(vP - uEye);
-  float glass = step(1.5, vColor.a);
-  float lamp = step(0.5, vColor.a) * (1.0 - glass);
-  float dirt = texture(uNoise, vO * 0.23).r;
-  // seams between the panels
-  vec2 seam = abs(fract(vec2(vO.z * 0.62 + 0.25, vO.x * 0.48 + 0.5)) - 0.5);
-  vec2 thin = fwidth(vec2(vO.z * 0.62, vO.x * 0.48)) + 0.006;
-  float line = 1.0 - min(smoothstep(0.0, thin.x, 0.5 - seam.x), smoothstep(0.0, thin.y, 0.5 - seam.y));
-  vec3 col = vColor.rgb * (0.82 + 0.3 * dirt) * (1.0 - 0.45 * line * (1.0 - glass) * exp(-dist / 45.0));
-  float shade = sunlight(vP + n * 0.09, dist);
-  float f = pow(1.0 - max(dot(n, v), 0.0), 5.0);
-  vec3 r = reflect(-v, n);
-  vec3 sky = r.y > 0.0 ? airColor(normalize(r)) : uHorizon * uDensity * 0.25 * dayLight();
-  float shine = mix(0.05 + 0.4 * f, 0.12 + 0.8 * f, glass);
-  vec3 c = mix(col * light(n, shade), sky + 0.02, shine);
-  vec3 h = normalize(uSun + v);
-  c += uSunColor * pow(max(dot(n, h), 0.0), mix(60.0, 420.0, glass)) * mix(0.35, 2.0, glass) * shade * smoothstep(-0.012, 0.035, uSun.y);
-  c = mix(c, vColor.rgb * mix(1.0, 0.35 + uThrust, step(vColor.r + 0.01, vColor.b)), lamp);
-  // the air glows around it on the way down
-  float front = max(dot(n, normalize(vec3(n.x, 0.0, n.z) + 1e-4)), 0.0);
-  c += vec3(1.0, 0.42, 0.12) * uHeat * (0.12 + 1.6 * sq(1.0 - max(dot(n, v), 0.0))) * (1.0 - smoothstep(-5.0, 3.0, vO.z)) * (0.75 + 0.5 * texture(uNoise, vec3(vO.xy * 0.4, vO.z * 0.2 + uTime * 2.5)).r) * (0.6 + 0.4 * front);
-  gl_FragColor = vec4(shoulder(haze(c, vP, dist)), 1.0);
-  #include <logdepthbuf_fragment>
-}
-`;
-
-export const PLUME_V = /* glsl */ `
-#include <common>
-#include <logdepthbuf_pars_vertex>
-varying float vAlong, vEdge;
-void main() {
-  vAlong = position.z;
-  vec4 mv = modelViewMatrix * vec4(position, 1.0);
-  vEdge = abs(dot(normalize(normalMatrix * normal), normalize(mv.xyz)));
-  gl_Position = projectionMatrix * mv;
-  #include <logdepthbuf_vertex>
-}
-`;
-export const PLUME_F = /* glsl */ `
-#include <common>
-#include <logdepthbuf_pars_fragment>
-uniform float uThrust, uTime;
-varying float vAlong, vEdge;
-void main() {
-  float beat = 0.88 + 0.12 * sin(uTime * 61.0 + vAlong * 9.0);
-  float rings = 0.8 + 0.35 * sin(vAlong * 34.0 - uTime * 5.0) * (1.0 - vAlong);
-  float a = (1.0 - vAlong) * (1.0 - vAlong) * (0.35 + 0.65 * vEdge * vEdge) * beat * rings * smoothstep(0.0, 0.25, uThrust);
-  gl_FragColor = vec4(mix(vec3(0.25, 0.5, 1.0), vec3(0.85, 0.95, 1.0), (1.0 - vAlong) * vEdge) * a, a);
   #include <logdepthbuf_fragment>
 }
 `;

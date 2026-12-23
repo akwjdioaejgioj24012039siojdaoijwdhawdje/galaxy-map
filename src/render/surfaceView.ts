@@ -46,6 +46,7 @@ import { noiseVolumeSmooth } from './noiseTexture';
 import { planetLook, PlanetObject } from './planetMaterial';
 import { Plants } from './plants';
 import { ShipModel } from './ship';
+import { Trails } from './trails';
 import { solarMap } from './solarMaps';
 import { AIR_F, DECK_F, DEPTH_F, DEPTH_V, GROUND_F, GROUND_V, LIQUID_F, LIQUID_V, ROCKS_F, ROCKS_V, SKY_V, STARS_F } from './surfaceShaders';
 import type { SysPlanet, SystemModel } from './systemView';
@@ -175,6 +176,8 @@ export class SurfaceView {
   // the ship
   private flight: Flight | null = null;
   private ship: ShipModel | null = null;
+  private trails: Trails | null = null;
+  private readonly spray = new Color(0.9, 0.95, 1);
   private aboard = false;
   private gear = 1;
   private throttle = 0;
@@ -357,7 +360,8 @@ export class SurfaceView {
     }
     this.air = air;
     this.ship = new ShipModel(u, mat);
-    this.scene.add(this.ship.group);
+    this.trails = new Trails(u, mat, this.spray);
+    this.scene.add(this.ship.group, this.trails.group);
 
     // sky: stars, then moons and planets, then the air over them
     const dome = new SphereGeometry(900, 48, 32);
@@ -465,8 +469,9 @@ export class SurfaceView {
     this.plants?.dispose();
     this.weather?.dispose();
     this.ship?.dispose();
+    this.trails?.dispose();
     this.deck?.mesh.geometry.dispose();
-    this.heights = this.plants = this.weather = this.ship = this.deck = this.flight = this.air = null;
+    this.heights = this.plants = this.weather = this.ship = this.trails = this.deck = this.flight = this.air = null;
     this.aboard = this.frozen = false;
     this.lead = this.shipButton = this.shipLine = null;
     for (const b of this.bodies) b.object.dispose();
@@ -498,8 +503,8 @@ export class SurfaceView {
       this.turn.setFromEuler(new Euler(this.pitch, this.yaw, 0, 'YXZ'));
     } else if (this.aboard) {
       this.turn.setFromEuler(new Euler(flight.lookPitch, flight.lookYaw, flight.roll * 0.22, 'YXZ'));
-      const back = 13 + 5 * Math.min(1, flight.speed / 500);
-      eye.set(0, 0, back).applyQuaternion(this.turn).add(new Vector3(flight.x, flight.y + 2.4, flight.z));
+      const back = 14.5 + 5 * Math.min(1, flight.speed / 500);
+      eye.set(0, 0, back).applyQuaternion(this.turn).add(new Vector3(flight.x, flight.y + 3.6, flight.z));
       eye.y = Math.max(eye.y, this.floor(eye.x, eye.z) + 1.2);
     } else {
       this.walk(dt);
@@ -544,6 +549,17 @@ export class SurfaceView {
     const H = flight.ceiling;
     const rush = this.aboard ? smooth(0.25, 0.7, flight.speed / (H / 18)) : 0;
     s.update(this.throttle, rush * this.air!.density * smooth(0.16 * H, 0.4 * H, flight.y) * (1 - smooth(0.7 * H, 0.95 * H, flight.y)), this.gear);
+    const under = this.floor(flight.x, flight.z);
+    const thin = 1 - smooth(0.1 * H, 0.6 * H, flight.y);
+    this.trails!.update(clock, s.group, {
+      thrust: this.aboard ? this.throttle : 0,
+      strain: this.aboard && flight.speed > 60 ? smooth(0.25, 0.8, Math.abs(flight.roll) + 1.4 * Math.abs(flight.lookPitch - flight.pitch)) : 0,
+      air: Math.min(1, this.air!.density * 1.4) * thin,
+      low: this.aboard ? (1 - smooth(3, 26, flight.y - under)) * Math.min(1, 0.35 + this.throttle) : 0,
+      ground: under,
+      pixels: (this.renderer.domElement.height / 2) / Math.tan((this.camera.fov * Math.PI) / 360),
+      dust: this.isWater(flight.x, flight.z) ? this.spray : (u.uMid.value as Color),
+    });
     for (const b of this.bodies) b.object.update(clock, time, 0);
     const r = this.renderer;
     this.castShadows();
