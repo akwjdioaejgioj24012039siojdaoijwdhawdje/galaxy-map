@@ -140,6 +140,15 @@ interface Rock {
 }
 
 /** Standing on a planet, moon or asteroid. The ground is invented to fit what is known; the sky is worked out. */
+const PULL_KEY = 'mouse-inverted';
+const stored = (key: string): boolean => {
+  try {
+    return localStorage.getItem(key) === 'on';
+  } catch {
+    return false; // storage is not allowed here
+  }
+};
+
 export class SurfaceView {
   readonly camera = new PerspectiveCamera(FOV, 1, 0.08, 600000);
   private readonly skyCamera = new PerspectiveCamera(FOV, 1, 0.1, 2000);
@@ -193,6 +202,8 @@ export class SurfaceView {
   private readonly turn = new Quaternion();
   private leaving = false;
   private lead: HTMLElement | null = null;
+  /** the mouse pulls the view along, as a finger does, instead of pointing where to look */
+  private pull = stored(PULL_KEY);
   private shipButton: HTMLButtonElement | null = null;
   private shipLine: HTMLElement | null = null;
   private where: Text | null = null;
@@ -512,7 +523,7 @@ export class SurfaceView {
       eye.copy(this.freeEye);
       this.turn.setFromEuler(new Euler(this.pitch, this.yaw, 0, 'YXZ'));
     } else if (this.aboard) {
-      this.turn.setFromEuler(new Euler(flight.lookPitch, flight.lookYaw, flight.roll * 0.22, 'YXZ'));
+      this.turn.setFromEuler(new Euler(flight.lookPitch, flight.lookYaw, Math.sin(flight.roll) * 0.3, 'YXZ'));
       const back = 14.5 + 5 * Math.min(1, flight.speed / 500);
       eye.set(0, 0, back).applyQuaternion(this.turn).add(new Vector3(flight.x, flight.y + 3.6, flight.z));
       eye.y = Math.max(eye.y, this.floor(eye.x, eye.z) + 1.2);
@@ -568,7 +579,7 @@ export class SurfaceView {
     const thin = 1 - smooth(0.1 * H, 0.6 * H, flight.y);
     this.trails!.update(clock, s.group, {
       thrust: this.aboard ? this.throttle : 0,
-      strain: this.aboard && flight.speed > 60 ? smooth(0.25, 0.8, Math.abs(flight.roll) + 1.4 * Math.abs(flight.lookPitch - flight.pitch)) : 0,
+      strain: this.aboard && flight.speed > 60 ? smooth(0.25, 0.8, Math.abs(Math.sin(flight.roll)) + 1.4 * Math.abs(flight.lookPitch - flight.pitch)) : 0,
       air: Math.min(1, this.air!.density * 1.4) * thin,
       low: this.aboard ? (1 - smooth(3, 26, flight.y - under)) * Math.min(1, 0.35 + this.throttle) : 0,
       ground: under,
@@ -694,7 +705,7 @@ export class SurfaceView {
     const on = (...c: string[]): number => (c.some((x) => k.has(x)) ? 1 : 0);
     const v = new Vector3(on('KeyD', 'ArrowRight') - on('KeyA', 'ArrowLeft') + this.push.x, 0, on('KeyS', 'ArrowDown') - on('KeyW', 'ArrowUp') + this.push.y);
     v.applyEuler(new Euler(this.pitch, this.yaw, 0, 'YXZ'));
-    v.y += on('Space');
+    v.y += on('Space', 'KeyJ') - on('KeyK');
     const e = this.freeEye.addScaledVector(v, dt * (on('ShiftLeft', 'ShiftRight') ? 40 : 10));
     const home = this.aboard ? new Vector3(this.flight!.x, this.flight!.y, this.flight!.z) : this.pos;
     if (e.distanceTo(home) > 400) e.sub(home).setLength(400).add(home);
@@ -735,9 +746,9 @@ export class SurfaceView {
     const on = (...c: string[]): number => (c.some((x) => k.has(x)) ? 1 : 0);
     const boost = !!on('ShiftLeft', 'ShiftRight');
     const go = on('KeyW') - on('KeyS') - this.push.y;
-    const down = f.step(dt, { throttle: go, turn: on('KeyD', 'ArrowRight') - on('KeyA', 'ArrowLeft') + this.push.x, nose: on('ArrowUp') - on('ArrowDown'), lift: !!on('Space'), boost });
+    const down = f.step(dt, { throttle: go, turn: on('KeyD', 'ArrowRight') - on('KeyA', 'ArrowLeft') + this.push.x, nose: on('ArrowUp') - on('ArrowDown'), lift: on('Space', 'KeyJ') - on('KeyK'), roll: on('KeyQ') - on('KeyE'), boost });
     const share = Math.min(1, f.speed / f.topSpeed());
-    const push = f.state === 'landing' ? 0.25 : Math.min(1, 0.12 + 0.45 * share + 0.25 * Math.max(0, go) + (boost ? 0.3 : 0) + 0.2 * on('Space'));
+    const push = f.state === 'landing' ? 0.25 : Math.min(1, 0.12 + 0.45 * share + 0.25 * Math.max(0, go) + (boost ? 0.3 : 0) + 0.2 * on('Space', 'KeyJ'));
     this.throttle += (push - this.throttle) * (1 - Math.exp(-dt * 4));
     this.pos.set(f.x, this.floor(f.x, f.z), f.z);
     if (down) this.climbOut();
@@ -812,7 +823,7 @@ export class SurfaceView {
       this.lead.textContent = this.aboard
         ? touch
           ? 'Drag to steer. Push the round stick up to go faster, down to slow down.'
-          : 'Drag to steer. W faster, S slower, A and D to turn, Space to rise, Shift to boost. Fly up out of the sky to get back to space.'
+          : 'Drag to steer. W faster, S slower, A and D to turn, Q and E to roll, J and K to go up and down, Shift to boost. Fly up out of the sky to get back to space.'
         : touch
           ? 'Drag to look and pinch to zoom. Push the round stick to walk.'
           : 'Drag to look and scroll to zoom. WASD to walk, Shift to run, Space to jump.';
@@ -1099,7 +1110,7 @@ export class SurfaceView {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.target instanceof HTMLInputElement && e.target.type !== 'range') return;
     if (e.code === 'KeyF' && !e.repeat) this.useShip();
-    if (/^(Key[WASD]|Arrow|Space|Shift)/.test(e.code)) {
+    if (/^(Key[WASDQEJK]|Arrow|Space|Shift)/.test(e.code)) {
       if (e.code !== 'ShiftLeft' && e.code !== 'ShiftRight') e.preventDefault();
       this.keys.add(e.code);
     }
@@ -1136,7 +1147,9 @@ export class SurfaceView {
       const now = Math.hypot(e.clientX - other.x, e.clientY - other.y);
       this.zoom(before / Math.max(1, now));
     } else {
-      const k = (((this.fov * Math.PI) / 180) / this.canvas.clientHeight) * 1.15;
+      let k = (((this.fov * Math.PI) / 180) / this.canvas.clientHeight) * 1.15;
+      // a finger pulls the view along; a mouse points where to look
+      if (e.pointerType === 'mouse' && !this.pull) k = -k;
       if (this.aboard && !this.frozen) {
         const f = this.flight!;
         f.lookYaw += (e.clientX - t.x) * k;
@@ -1215,9 +1228,26 @@ export class SurfaceView {
       this.shipLine,
       ...factNodes(rows),
       time,
+      ...(matchMedia('(any-pointer: fine)').matches ? [this.mouseChoice()] : []),
       ...(sky ? [sky] : []),
       el('p', 'note', `${this.weather?.climate.known ?? ''} ${this.plants ? (solarName ? 'The plants are made up, but look like Earth’s.' : 'The plants are invented: nobody knows if anything lives here.') : ''} ${real ? 'The colour of the ground comes from the real map; its shape is invented.' : 'The ground is invented to fit what is known.'} ${air.clouds >= 1 ? 'Cloud and haze hide the stars.' : 'Nearby stars are where they really are, seen from here.'}${g < 0.045 ? ' Jumps are toned down: for real, you could leap off into space or hang for minutes.' : ''}`),
     );
+  }
+
+  private mouseChoice(): HTMLElement {
+    const label = el('label', 'tick');
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.checked = this.pull;
+    input.addEventListener('change', () => {
+      this.pull = input.checked;
+      try {
+        localStorage.setItem(PULL_KEY, this.pull ? 'on' : 'off');
+      } catch { /* storage is not allowed here */ }
+      input.blur();
+    });
+    label.append(input, 'Invert mouse');
+    return label;
   }
 
   /** Leave the weather to itself, or hold it calm or stormy. */

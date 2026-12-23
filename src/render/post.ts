@@ -1,5 +1,5 @@
 import {
-  AdditiveBlending, DepthTexture, FloatType, LinearFilter, Mesh, NoBlending, OrthographicCamera, PlaneGeometry, Scene, ShaderMaterial, SRGBColorSpace, Vector2, WebGLRenderTarget, type Texture, type WebGLRenderer,
+  AdditiveBlending, DepthTexture, FloatType, HalfFloatType, LinearFilter, Mesh, NoBlending, OrthographicCamera, PlaneGeometry, Scene, ShaderMaterial, SRGBColorSpace, Vector2, WebGLRenderTarget, type Texture, type WebGLRenderer,
 } from 'three';
 
 /** The finishing touches on every picture: a soft glow around what is bright, smooth edges, a little contrast and fine
@@ -199,6 +199,9 @@ export class Post {
   level = 2;
   /** set while a view is taken through a lens with a focus */
   lens: Lens | null = null;
+  /** set to be handed the next picture before the glow and the colour changes, 16-bit floats, bottom row first */
+  onRaw: ((data: Uint16Array, width: number, height: number) => void) | null = null;
+  private deep = false;
   private soft: WebGLRenderTarget | null = null;
   private target: WebGLRenderTarget | null = null;
   private smooth = false;
@@ -223,7 +226,7 @@ export class Post {
   view(name: LookName, draw: () => void): void {
     const r = this.renderer;
     const lens = name === 'ground' && this.lens && this.lens.blur > 0 ? this.lens : null;
-    if ((this.level < 1 && !lens) || this.busy || r.getRenderTarget()) return draw();
+    if ((this.level < 1 && !lens && !this.onRaw) || this.busy || r.getRenderTarget()) return draw();
     const look: Look = LOOKS[name];
     r.getDrawingBufferSize(this.size);
     this.fit(this.size.x, this.size.y, look.smooth && this.level > 1, !!lens);
@@ -234,6 +237,12 @@ export class Post {
       r.setRenderTarget(target);
       draw();
       if (lens) this.blur(target, (picture = this.soft!), lens);
+      if (this.onRaw) {
+        const { width, height } = picture;
+        const data = new Uint16Array(width * height * 4);
+        r.readRenderTargetPixels(picture, 0, 0, width, height, data);
+        this.onRaw(data, width, height);
+      }
       this.glow(picture.texture, look);
     } finally {
       this.busy = false;
@@ -282,20 +291,18 @@ export class Post {
   }
 
   private fit(w: number, h: number, smooth: boolean, lens: boolean): void {
-    if (w * h > MAX_SMOOTH) smooth = false;
-    if (this.target && this.target.width === w && this.target.height === h && this.smooth === smooth && !!this.soft === lens) return;
+    const deep = !!this.onRaw;
+    if (w * h > (deep ? MAX_SMOOTH / 2 : MAX_SMOOTH)) smooth = false;
+    if (this.target && this.target.width === w && this.target.height === h && this.smooth === smooth && !!this.soft === lens && this.deep === deep) return;
     this.dispose();
     this.smooth = smooth;
+    this.deep = deep;
     this.target = new WebGLRenderTarget(w, h, { samples: smooth ? SAMPLES : 0, depthBuffer: true, colorSpace: SRGBColorSpace, minFilter: LinearFilter, magFilter: LinearFilter });
-    // three.js writes screen colours only to the canvas, and to targets it takes for a headset's. All shaders here are
-    // made for screen colours.
-    this.target.texture.internalFormat = 'RGBA8'; // no conversion on the way in or out
-    (this.target as { isXRRenderTarget?: boolean }).isXRRenderTarget = true;
+    screenColours(this.target, deep);
     if (lens) {
       this.target.depthTexture = new DepthTexture(w, h, FloatType);
       this.soft = new WebGLRenderTarget(w, h, { depthBuffer: false, colorSpace: SRGBColorSpace, minFilter: LinearFilter, magFilter: LinearFilter });
-      this.soft.texture.internalFormat = 'RGBA8';
-      (this.soft as { isXRRenderTarget?: boolean }).isXRRenderTarget = true;
+      screenColours(this.soft, deep);
     }
     this.chain.push(...glowSizes(w, h).map(([a, b]) => new WebGLRenderTarget(a, b, { depthBuffer: false })));
   }
@@ -309,6 +316,14 @@ export class Post {
     this.target = null;
     for (const t of this.chain.splice(0)) t.dispose();
   }
+}
+
+/** three.js writes screen colours only to the canvas, and to targets it takes for a headset's. All shaders here are made for
+ *  screen colours. `deep`: 16 bits for each, which also hold what is brighter than white. */
+function screenColours(t: WebGLRenderTarget, deep: boolean): void {
+  if (deep) t.texture.type = HalfFloatType;
+  t.texture.internalFormat = deep ? 'RGBA16F' : 'RGBA8'; // no conversion on the way in or out
+  (t as { isXRRenderTarget?: boolean }).isXRRenderTarget = true;
 }
 
 function pass(fragmentShader: string, uniforms: Record<string, { value: unknown }> = {}, add = false, vertexShader = VERT): ShaderMaterial {

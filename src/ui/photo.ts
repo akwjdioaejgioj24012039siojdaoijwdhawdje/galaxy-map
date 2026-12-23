@@ -20,10 +20,14 @@ export function cropFor(frame: FrameName, w: number, h: number): Crop {
   return { x: (w - cw) / 2, y: (h - ch) / 2, w: cw, h: ch };
 }
 
+/** What a picture can be saved as. Raw is for editing: 16 bits per colour, without the finishing touches. */
+export const ENDINGS = { JPG: '.jpg', PNG: '.png', Raw: ' raw.tif' } as const;
+export type FileType = keyof typeof ENDINGS;
+
 /** A name that every computer accepts as a file name. */
-export function fileName(place: string): string {
+export function fileName(place: string, type: FileType = 'JPG'): string {
   const clean = place.normalize('NFC').replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').replace(/^[. ]+|[. ]+$/g, '').slice(0, 80);
-  return `${clean || 'Milky Way'}.jpg`;
+  return `${clean || 'Milky Way'}${ENDINGS[type]}`;
 }
 
 export interface PhotoHost {
@@ -37,6 +41,8 @@ export interface PhotoHost {
   setBlur(k: number): void;
   /** the picture inside `crop`, larger than the screen */
   take(crop: Crop): Promise<HTMLCanvasElement>;
+  /** the same as a file for editing, and by how many stops it is darker than the screen */
+  takeRaw(crop: Crop): Promise<{ file: Blob; width: number; height: number; stops: number }>;
   save(name: string, data: Blob): Promise<boolean>;
   changed(on: boolean): void;
 }
@@ -45,6 +51,7 @@ export interface PhotoHost {
 export class PhotoMode {
   on = false;
   private frame: FrameName = 'Full';
+  private type: FileType = 'JPG';
   private readonly bar = el('div', 'photo-bar');
   private readonly mask = el('div', 'photo-frame');
   private readonly say = el('span', 'photo-say');
@@ -57,23 +64,15 @@ export class PhotoMode {
 
   constructor(private readonly host: PhotoHost) {
     this.bar.hidden = this.mask.hidden = true;
-    const frames = el('div', 'choice');
-    frames.setAttribute('role', 'radiogroup');
-    frames.setAttribute('aria-label', 'Shape of the picture');
-    for (const name of Object.keys(FRAMES) as FrameName[]) {
-      const label = el('label');
-      const input = document.createElement('input');
-      input.type = 'radio';
-      input.name = 'frame';
-      input.checked = name === this.frame;
-      input.addEventListener('change', () => {
-        this.frame = name;
-        this.layOut();
-        input.blur();
-      });
-      label.append(input, el('span', '', name));
-      frames.append(label);
-    }
+    const frames = choice('Shape of the picture', Object.keys(FRAMES) as FrameName[], this.frame, (name) => {
+      this.frame = name;
+      this.layOut();
+    });
+    const types = choice('Kind of file', Object.keys(ENDINGS) as FileType[], this.type, (type) => {
+      this.type = type;
+      this.caption.disabled = type === 'Raw';
+      this.say.textContent = type === 'Raw' ? 'For editing: 16-bit TIFF without the glow and colour changes' : '';
+    });
     Object.assign(this.lens, { type: 'range', min: '-0.4', max: '1.6', step: '0.01', value: '0' });
     this.lens.addEventListener('input', () => this.host.setLens(Math.exp(Number(this.lens.value))));
     const zoom = el('label', 'photo-zoom');
@@ -92,7 +91,7 @@ export class PhotoMode {
     done.addEventListener('click', () => this.toggle(false));
     const end = el('div', 'actions');
     end.append(this.shoot, done);
-    this.bar.append(frames, zoom, this.blurRow, name, end, this.say);
+    this.bar.append(frames, zoom, this.blurRow, name, types, end, this.say);
     document.body.append(this.mask, this.bar);
     window.addEventListener('resize', () => this.on && this.layOut());
   }
@@ -131,11 +130,19 @@ export class PhotoMode {
     this.say.textContent = '';
     try {
       const place = this.host.place();
-      const c = await this.host.take(cropFor(this.frame, innerWidth, innerHeight));
+      const crop = cropFor(this.frame, innerWidth, innerHeight);
+      const { type } = this;
+      if (type === 'Raw') {
+        const { file, width, height, stops } = await this.host.takeRaw(crop);
+        const darker = stops ? `. It looks dark so that the brightest parts keep their detail: raise the exposure by ${stops}` : '';
+        if (await this.host.save(fileName(place, type), file)) this.say.textContent = `Saved, ${width} × ${height} pixels${darker}`;
+        return;
+      }
+      const c = await this.host.take(crop);
       if (this.caption.checked) await write(c, place);
-      const blob = await new Promise<Blob | null>((ok) => c.toBlob(ok, 'image/jpeg', 0.94));
+      const blob = await new Promise<Blob | null>((ok) => c.toBlob(ok, type === 'PNG' ? 'image/png' : 'image/jpeg', 0.94));
       if (!blob) throw new Error('the picture came out empty');
-      if (await this.host.save(fileName(place), blob)) this.say.textContent = `Saved, ${c.width} × ${c.height} pixels`;
+      if (await this.host.save(fileName(place, type), blob)) this.say.textContent = `Saved, ${c.width} × ${c.height} pixels`;
     } catch (err) {
       console.error('could not save the picture', err);
       this.say.textContent = 'The picture couldn’t be saved. Try again.';
@@ -143,6 +150,27 @@ export class PhotoMode {
       this.shoot.disabled = false;
     }
   }
+}
+
+/** A row of buttons of which one is on. */
+function choice<T extends string>(label: string, all: T[], now: T, set: (v: T) => void): HTMLElement {
+  const row = el('div', 'choice');
+  row.setAttribute('role', 'radiogroup');
+  row.setAttribute('aria-label', label);
+  for (const name of all) {
+    const item = el('label');
+    const input = document.createElement('input');
+    input.type = 'radio';
+    input.name = label;
+    input.checked = name === now;
+    input.addEventListener('change', () => {
+      set(name);
+      input.blur();
+    });
+    item.append(input, el('span', '', name));
+    row.append(item);
+  }
+  return row;
 }
 
 /** The name in the lower left corner. */

@@ -33,6 +33,9 @@ export function warpAt(t: number): number {
   return up * up * (3 - 2 * up) * down * down * (3 - 2 * down);
 }
 
+/** Rolling the view, radians per second. */
+const ROLL_RATE = 1.5;
+
 /** Time to turn toward a newly focused star. */
 const TURN_MS = 600;
 
@@ -70,12 +73,14 @@ interface Flight {
   resolve: () => void;
 }
 
-/** Orbit around a focus point (drag / wheel), WASD+QE free flight, and eased flyTo. */
+/** Orbit around a focus point (drag / wheel), WASD+JK free flight, QE to roll, and eased flyTo. */
 export class Controls {
   readonly focus = new Vector3();
   distance = 30;
   yaw = 0;
   pitch = 0.3;
+  /** how far the view is tilted to the left */
+  roll = 0;
 
   /** The selected star. Zooming in heads for it: it becomes the point the camera orbits. After free flight that
    *  only happens while the star is in view, so that a scroll never swings the camera round. */
@@ -95,6 +100,7 @@ export class Controls {
   private flying = false;
   /** seconds the movement keys have been held */
   private held = 0;
+  private spin = 0;
   private readonly keys = new Set<string>();
   private flight: Flight | null = null;
   /** Pointers currently down (id -> last position): one drags the view, two pinch-zoom. */
@@ -103,6 +109,7 @@ export class Controls {
   private readonly tmp = new Vector3();
   private readonly fwd = new Vector3();
   private readonly right = new Vector3();
+  private readonly up = new Vector3();
 
   constructor(
     private readonly camera: PerspectiveCamera,
@@ -123,6 +130,7 @@ export class Controls {
   setView(focus: Vector3, distance: number, dir: Vector3): void {
     this.cancelFlight();
     this.turn = null;
+    this.roll = 0;
     this.flying = false;
     this.focus.copy(focus);
     this.distance = clampDist(distance);
@@ -192,6 +200,10 @@ export class Controls {
 
   update(dtSec: number): void {
     const f = this.flight;
+    const roll = (this.keys.has('q') ? 1 : 0) - (this.keys.has('e') ? 1 : 0);
+    this.spin += (roll * ROLL_RATE - this.spin) * (1 - Math.exp(-dtSec * 6));
+    this.roll = Math.atan2(Math.sin(this.roll + this.spin * dtSec), Math.cos(this.roll + this.spin * dtSec));
+    if (f && !roll) this.roll *= Math.exp(-dtSec * 2.5); // arrive upright
     if (f) {
       const t = (performance.now() - f.start) / f.ms;
       const s = flightAt(f.from, f.to, f.d0, f.d1, t, this.focus);
@@ -231,14 +243,14 @@ export class Controls {
 
   private freeFly(dt: number): void {
     this.camera.getWorldDirection(this.fwd);
-    this.right.crossVectors(this.fwd, this.camera.up).normalize();
+    this.right.crossVectors(this.fwd, this.up.copy(this.camera.up).applyAxisAngle(this.fwd, -this.roll)).normalize();
     const move = this.tmp.set(0, 0, 0);
     if (this.keys.has('w')) move.add(this.fwd);
     if (this.keys.has('s')) move.sub(this.fwd);
     if (this.keys.has('d')) move.add(this.right);
     if (this.keys.has('a')) move.sub(this.right);
-    if (this.keys.has('e')) move.add(this.camera.up);
-    if (this.keys.has('q')) move.sub(this.camera.up);
+    if (this.keys.has('j')) move.add(this.up);
+    if (this.keys.has('k')) move.sub(this.up);
     if (move.lengthSq() === 0) {
       this.held = 0; // only Shift, or opposite keys
       return;
@@ -280,6 +292,7 @@ export class Controls {
       .multiplyScalar(this.distance)
       .add(this.focus);
     this.camera.lookAt(this.focus);
+    if (this.roll) this.camera.rotateZ(this.roll);
     if (this.turn) {
       const t = (performance.now() - this.turn.start) / TURN_MS;
       if (t >= 1) this.turn = null;
@@ -357,8 +370,9 @@ export class Controls {
     const p = this.pointers.get(e.pointerId);
     if (!p) return;
     if (this.pointers.size === 1 && !this.flight?.warp) {
-      this.yaw -= (e.clientX - p.x) * 0.005;
-      this.pitch += (e.clientY - p.y) * 0.005;
+      const [dx, dy, c, s] = [e.clientX - p.x, e.clientY - p.y, Math.cos(this.roll), Math.sin(this.roll)];
+      this.yaw -= (dx * c + dy * s) * 0.005;
+      this.pitch += (dy * c - dx * s) * 0.005;
       this.clampPitch();
       if (this.flying) this.pivotOnCamera();
     }
@@ -395,8 +409,8 @@ export class Controls {
     // Ctrl/Cmd/Alt + key are browser or OS shortcuts (Ctrl+W, Cmd+S, ...), not flight
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const k = e.key.toLowerCase();
-    if ('wasdqe'.includes(k) && k.length === 1) {
-      this.cancelFlight();
+    if ('wasdqejk'.includes(k) && k.length === 1) {
+      if (!'qe'.includes(k)) this.cancelFlight();
       this.keys.add(k);
     }
     if (e.key === 'Shift') this.keys.add('shift');

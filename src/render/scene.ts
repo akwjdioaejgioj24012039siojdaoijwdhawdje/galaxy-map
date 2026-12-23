@@ -1,4 +1,5 @@
-import { CubeCamera, PerspectiveCamera, Quaternion, Scene, Vector3, WebGLCubeRenderTarget, WebGLRenderer, type CubeTexture, type Points, type ShaderMaterial } from 'three';
+import { CubeCamera, DataUtils, PerspectiveCamera, Quaternion, Scene, Vector3, WebGLCubeRenderTarget, WebGLRenderer, type CubeTexture, type Points, type ShaderMaterial } from 'three';
+import { fromLight, toLight } from '../data/tiff';
 import { GALACTIC_CENTER_SCENE } from '../core/coords';
 import { Controls } from './controls';
 import { createStarPoints, FALLBACK_ABS_MAG, realStarFade, setMotion } from './starMaterial';
@@ -492,6 +493,43 @@ export class App {
       this.paint(0);
     }
     return out;
+  }
+
+  /** The same part before the glow and the colour changes, 16 bits per colour. What is brighter than the screen's
+   *  white stays: then all of it is darker, by `stops`. */
+  async takeRaw(crop: { x: number; y: number; w: number; h: number }): Promise<{ rgb: Uint16Array; width: number; height: number; stops: number }> {
+    let got: { data: Uint16Array; w: number; h: number } | null = null;
+    // the first is the photo; after it the screen is drawn again
+    this.post.onRaw = (data, w, h) => (got ??= { data, w, h });
+    try {
+      await this.takePhoto(crop);
+    } finally {
+      this.post.onRaw = null;
+      this.post.dispose();
+    }
+    if (!got) throw new Error('no picture came');
+    const { data, w, h } = got as { data: Uint16Array; w: number; h: number };
+    const k = w / this.width;
+    const [x0, y0, width, height] = [crop.x, crop.y, crop.w, crop.h].map((v) => Math.floor(v * k));
+    // each of the 65,536 half floats, once
+    const light = Float32Array.from({ length: 65536 }, (_, i) => {
+      const v = DataUtils.fromHalfFloat(i);
+      return v > 0 && v < 64 ? toLight(v) : v >= 64 ? toLight(64) : 0;
+    });
+    let most = 1;
+    const row = (y: number): number => (h - 1 - y0 - y) * w;
+    for (let y = 0; y < height; y++)
+      for (let i = (row(y) + x0) * 4, end = i + width * 4; i < end; i += 4) most = Math.max(most, light[data[i]], light[data[i + 1]], light[data[i + 2]]);
+    const stops = Math.min(5, Math.ceil(Math.log2(most) - 1e-6));
+    const table = Uint16Array.from(light, (v) => Math.min(65535, Math.round(fromLight(v / 2 ** stops) * 65535)));
+    const rgb = new Uint16Array(width * height * 3);
+    for (let y = 0, o = 0; y < height; y++)
+      for (let i = (row(y) + x0) * 4, end = i + width * 4; i < end; i += 4) {
+        rgb[o++] = table[data[i]];
+        rgb[o++] = table[data[i + 1]];
+        rgb[o++] = table[data[i + 2]];
+      }
+    return { rgb, width, height, stops };
   }
 
   private readonly drawGalaxy = (): void => {

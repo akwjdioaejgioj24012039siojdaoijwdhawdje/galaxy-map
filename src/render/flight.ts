@@ -7,8 +7,10 @@ export interface FlightInput {
   turn: number;
   /** -1..1: nose down .. up */
   nose: number;
-  /** straight up */
-  lift: boolean;
+  /** -1..1: sink .. rise */
+  lift: number;
+  /** -1..1: roll to the right .. left */
+  roll: number;
   boost: boolean;
 }
 
@@ -20,6 +22,9 @@ export type GroundAt = (x: number, z: number) => number;
 /** Height of the middle of the parked ship above the ground, m. */
 export const STANCE = 1.65;
 const CLEAR = 7;
+/** Rolling by hand: once round in a bit over two seconds. */
+const ROLL_RATE = 2.9;
+const LEVEL = { roll: 0, lean: 0, hand: 0, spin: 0 };
 const wrap = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
 const clamp = (v: number, a: number, b: number): number => Math.min(b, Math.max(a, v));
 
@@ -31,7 +36,11 @@ export class Flight {
   /** where the ship points */
   yaw = 0;
   pitch = 0;
+  /** the lean into turns, and what the pilot adds to it by hand */
   roll = 0;
+  private lean = 0;
+  private hand = 0;
+  private spin = 0;
   /** where the pilot looks: the ship follows */
   lookYaw = 0;
   lookPitch = 0;
@@ -55,7 +64,7 @@ export class Flight {
   }
 
   park(x: number, z: number, yaw: number): void {
-    Object.assign(this, { state: 'parked', x, z, y: this.ground(x, z) + STANCE, yaw, lookYaw: yaw, pitch: 0, lookPitch: 0, roll: 0, speed: 0, lift: 0 });
+    Object.assign(this, { state: 'parked', x, z, y: this.ground(x, z) + STANCE, yaw, lookYaw: yaw, pitch: 0, lookPitch: 0, ...LEVEL, speed: 0, lift: 0 });
   }
 
   /** Come in from space, over x, z. */
@@ -64,7 +73,7 @@ export class Flight {
     const pitch = -0.36;
     // aimed so that x, z lies ahead
     const back = y / Math.tan(-pitch) * 0.8;
-    Object.assign(this, { state: 'flying', x: x + Math.sin(yaw) * back, z: z + Math.cos(yaw) * back, y, yaw, lookYaw: yaw, pitch, lookPitch: pitch, roll: 0, speed: this.topSpeed(y), lift: 0 });
+    Object.assign(this, { state: 'flying', x: x + Math.sin(yaw) * back, z: z + Math.cos(yaw) * back, y, yaw, lookYaw: yaw, pitch, lookPitch: pitch, ...LEVEL, speed: this.topSpeed(y), lift: 0 });
   }
 
   takeOff(): void {
@@ -107,8 +116,9 @@ export class Flight {
     const swing = clamp(off * 2.2, -1.5, 1.5);
     this.yaw += swing * dt;
     this.pitch += clamp((this.lookPitch - this.pitch) * 2.4, -1.2, 1.2) * dt;
-    this.roll += (clamp(swing * 0.75, -0.95, 0.95) - this.roll) * (1 - Math.exp(-dt * 4));
-    this.lift += ((i.lift ? 14 + top * 0.16 : 0) - this.lift) * (1 - Math.exp(-dt * 1.8));
+    this.lean += (clamp(swing * 0.75, -0.95, 0.95) - this.lean) * (1 - Math.exp(-dt * 4));
+    this.turnOver(dt, i.roll);
+    this.lift += (i.lift * (14 + top * 0.16) - this.lift) * (1 - Math.exp(-dt * 1.8));
     const c = Math.cos(this.pitch);
     this.x -= Math.sin(this.yaw) * c * this.speed * dt;
     this.z -= Math.cos(this.yaw) * c * this.speed * dt;
@@ -127,6 +137,14 @@ export class Flight {
     return false;
   }
 
+  /** Rolling by hand goes round and round while the key is held. Let go, and the ship comes upright the short way. */
+  private turnOver(dt: number, way: number): void {
+    this.spin += (way * ROLL_RATE - this.spin) * (1 - Math.exp(-dt * (way ? 6 : 4)));
+    this.hand = wrap(this.hand + this.spin * dt);
+    if (!way) this.hand *= Math.exp(-dt * 2.2);
+    this.roll = wrap(this.lean + this.hand);
+  }
+
   private settle(dt: number): boolean {
     const long = 2.6 + Math.min(5, (this.from.y - this.spot.y) / 120);
     this.t = Math.min(1, this.t + dt / long);
@@ -137,7 +155,8 @@ export class Flight {
     const e = this.t * this.t * (3 - 2 * this.t);
     this.y = Math.max(this.spot.y, this.from.y + (this.spot.y - this.from.y) * e, this.t < 1 ? this.ground(this.x, this.z) + STANCE : 0);
     this.pitch *= Math.exp(-dt * 3);
-    this.roll *= Math.exp(-dt * 3);
+    this.lean *= Math.exp(-dt * 3);
+    this.turnOver(dt, 0);
     this.lookPitch += (-0.12 - this.lookPitch) * (1 - Math.exp(-dt * 1.5));
     if (this.t < 1) return false;
     this.park(this.spot.x, this.spot.z, this.yaw);

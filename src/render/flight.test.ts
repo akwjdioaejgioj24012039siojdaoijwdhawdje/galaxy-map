@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Flight, STANCE, type FlightInput } from './flight';
 
-const none: FlightInput = { throttle: 0, turn: 0, nose: 0, lift: false, boost: false };
+const none: FlightInput = { throttle: 0, turn: 0, nose: 0, lift: 0, roll: 0, boost: false };
 const fly = (f: Flight, s: number, i: Partial<FlightInput> = {}): boolean => {
   let down = false;
   for (let t = 0; t < s; t += 1 / 60) down = f.step(1 / 60, { ...none, ...i }) || down;
@@ -30,7 +30,7 @@ describe('the ship', () => {
     const f = new Flight((x) => (x > 30 ? 5 : 0), 16000);
     f.park(0, 0, 0);
     f.takeOff();
-    fly(f, 2, { lift: true });
+    fly(f, 2, { lift: 1 });
     expect(f.land(() => 0, (x) => x < 30)).toBe('ok');
     expect(fly(f, 12)).toBe(true);
     expect(f.state).toBe('parked');
@@ -47,6 +47,20 @@ describe('the ship', () => {
     f.y = 100;
     expect(f.land(() => 0, () => true)).toBe('nowhere');
     expect(f.state).toBe('flying');
+  });
+  it('rolls right round while the key is held, and comes upright after', () => {
+    const f = new Flight(() => 0, 16000);
+    f.arrive(0, 0, 0);
+    let [turned, before] = [0, f.roll];
+    for (let i = 0; i < 60 * 5; i++) {
+      f.step(1 / 60, { ...none, roll: 1 });
+      const by = f.roll - before;
+      turned += Math.atan2(Math.sin(by), Math.cos(by));
+      before = f.roll;
+    }
+    expect(turned).toBeGreaterThan(4 * Math.PI);
+    fly(f, 4);
+    expect(Math.abs(f.roll)).toBeLessThan(0.05);
   });
   it('can leave for space within a minute', () => {
     const f = new Flight(() => 0, 16000);

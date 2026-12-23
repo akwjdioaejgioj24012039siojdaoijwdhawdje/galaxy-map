@@ -20,6 +20,7 @@ import { called, setNames } from './ui/names';
 import { LogPanel } from './ui/logPanel';
 import { Logbook, placeId, type Visit } from './data/logbook';
 import { saveFile, syncLog } from './data/host';
+import { encodeTiff } from './data/tiff';
 import { PhotoMode } from './ui/photo';
 import { TimePanel } from './ui/timePanel';
 import { galaxyArrival } from './render/galaxyLayer';
@@ -497,6 +498,10 @@ const photo = new PhotoMode({
   canBlur: () => app.onGround,
   setBlur: (k) => app.setBlur(k),
   take: (crop) => app.takePhoto(crop),
+  async takeRaw(crop) {
+    const { rgb, width, height, stops } = await app.takeRaw(crop);
+    return { file: await encodeTiff(rgb, width, height), width, height, stops };
+  },
   save: saveFile,
   changed: (on) => app.setPhoto(on),
 });

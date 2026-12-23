@@ -16,6 +16,7 @@ describe('photo mode', () => {
   it('makes safe file names', () => {
     expect(fileName('TRAPPIST-1 e')).toBe('TRAPPIST-1 e.jpg');
     expect(fileName('a/b: "c"?')).toBe('a b c.jpg');
+    expect(fileName('Sol', 'Raw')).toBe('Sol raw.tif');
     expect(fileName('../..')).toBe('Milky Way.jpg');
   });
 });
