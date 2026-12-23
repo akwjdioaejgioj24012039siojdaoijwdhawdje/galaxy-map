@@ -13,7 +13,8 @@ A 3D map of the Milky Way, and of the galaxies around it, that runs in the brows
 | 18 asteroids, dwarf planets, comets and interstellar visitors | Real orbits (JPL); real maps of Ceres and Vesta, other surfaces **generated** |
 | Stars far from the Sun, and their planets | **Generated** from a Milky Way density model, the same every visit |
 | The glowing galaxy: arms, bar, dust, and the specks of background stars | **Generated** from the same model |
-| 10,238 other galaxies you can fly to | OpenNGC: real places, sizes, tilts and types; arms, clouds and single stars **generated** |
+| 10,238 other galaxies you can fly to | OpenNGC: real places, sizes, tilts and types; spirals borrow the pattern of a real one of the same type, single stars **generated** |
+| The shapes of about 50 famous ones | Real pictures from Pan-STARRS and WISE, turned face-on and coloured to look like photographs. The Sombrero, Cigar, Centaurus A and Messier 87's jet are modelled by hand |
 | 600,000 far galaxies and quasars | Redshifts from DESI DR1 and SDSS DR18, a fair sample of 19 million |
 | Surfaces of the Solar System's planets, Pluto and 14 moons | Real maps (Solar System Scope, USGS); see CREDITS.md |
 | Surfaces of 8 more moons (Deimos, Mimas, Proteus and Uranus's five) | **Generated**; the moons are real |
@@ -54,6 +55,7 @@ python3 -m pipeline.exoplanets
 python3 -m pipeline.motion          # adds movements to the planet systems
 python3 pipeline/fetch_galaxies.py  # redshifts and the list of nearby galaxies
 python3 -m pipeline.galaxies
+python3 pipeline/fetch_shapes.py raw/shapes && python3 -m pipeline.shapes raw/shapes public/data/shapes   # pictures of famous galaxies
 python3 pipeline/solar_maps.py SRC_DIR USGS_DIR   # planet and moon maps; sources in the script
 ```
 

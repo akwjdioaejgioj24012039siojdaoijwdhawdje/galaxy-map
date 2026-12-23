@@ -1,4 +1,5 @@
 import { CubeCamera, DataUtils, PerspectiveCamera, Quaternion, Scene, Vector3, WebGLCubeRenderTarget, WebGLRenderer, type CubeTexture, type Points, type ShaderMaterial } from 'three';
+import { loadSheet } from '../data/shapes';
 import { fromLight, toLight } from '../data/tiff';
 import { GALACTIC_CENTER_SCENE } from '../core/coords';
 import { Controls } from './controls';
@@ -200,6 +201,7 @@ export class App {
       const layer = new GalaxyLayer(all, this.renderer.getPixelRatio());
       layer.setDensity(this.quality.current.density);
       this.galaxies = layer;
+      loadSheet().then(({ shapes, sheet }) => layer.setShapes(shapes, sheet)).catch((err) => console.error('galaxy pictures failed to load', err));
       this.scene.add(layer.group);
       // those with a name of their own, not only a number
       this.galaxyLabels.setCandidates(all.flatMap((g, index) => (/^(NGC|IC|PGC|UGC|ESO|HCG)/.test(g.name) ? [] : [{ index, name: g.name, x: g.pos[0], y: g.pos[1], z: g.pos[2], absMag: g.absMag, radius: g.radiusPc }])));

@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { ABOUT, decodeGalaxies, FAMOUS, galaxyId, MILKY_WAY } from '../data/galaxies';
 import { describeStar, lookBack } from '../ui/infoPanel';
 import { placeFromHash, placeToHash } from '../ui/shareLink';
+import { decodeShapes, REACH, scatterStars } from '../data/shapes';
 import { GalaxyLayer, look, outside } from './galaxyLayer';
 
 const all = decodeGalaxies(JSON.parse(readFileSync('public/data/galaxies.json', 'utf8')));
@@ -44,6 +45,32 @@ describe('galaxies', () => {
     const to = new Vector3(...find('Andromeda Galaxy').pos);
     expect(layer.pick(new Ray(new Vector3(), to.clone().normalize()), 0.01, 9)?.name).toBe('Andromeda Galaxy');
     expect(layer.pick(new Ray(new Vector3(), new Vector3(1, 0, 0)), 0.001, 9)?.name).toBe('Milky Way');
+  });
+
+  it('turns the famous ones the way their pictures say', () => {
+    const shapes = decodeShapes(JSON.parse(readFileSync('public/data/shapes/shapes.json', 'utf8')));
+    const own = decodeGalaxies(JSON.parse(readFileSync('public/data/galaxies.json', 'utf8')));
+    new GalaxyLayer(own).useShapes(shapes);
+    expect(own.filter((g) => g.shape === 'picture').length).toBe(shapes.length);
+    expect(shapes.length).toBeGreaterThan(45);
+    // Andromeda is seen 77 degrees from above, the Whirlpool 22
+    for (const [name, tilt] of [['Andromeda Galaxy', 77], ['Whirlpool Galaxy', 22]] as const) {
+      const g = own.find((x) => x.name === name)!;
+      const cos = Math.abs(new Vector3(...g.pole).normalize().dot(new Vector3(...g.pos).normalize()));
+      expect((Math.acos(cos) * 180) / Math.PI, name).toBeCloseTo(tilt, 0);
+    }
+  });
+
+  it('puts stars where the picture is bright, blue ones where it is blue', () => {
+    const px = new Uint8ClampedArray(16 * 16 * 4);
+    px.set([40, 60, 200, 255], (2 * 16 + 12) * 4); // upper right
+    const out = new Float32Array(300);
+    scatterStars(px, 16, out);
+    for (let i = 0; i < 300; i += 3) {
+      expect(out[i]).toBeGreaterThan(0.4 * REACH);
+      expect(out[i + 1]).toBeGreaterThan(0.6 * REACH);
+      expect(out[i + 2]).toBe(1);
+    }
   });
 
   it('describes them, and says what is a guess', () => {

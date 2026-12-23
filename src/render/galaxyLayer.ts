@@ -1,12 +1,14 @@
 import {
-  AdditiveBlending, BufferAttribute, BufferGeometry, Group, InstancedBufferAttribute, InstancedBufferGeometry, Mesh, NormalBlending, Points, ShaderMaterial, Vector2, Vector3, type PerspectiveCamera, type Ray,
+  AdditiveBlending, BufferAttribute, BufferGeometry, DataArrayTexture, Group, InstancedBufferAttribute, InstancedBufferGeometry, LinearFilter, LinearMipmapLinearFilter, Mesh, NormalBlending, Points, ShaderMaterial, Texture, Vector2, Vector3, type PerspectiveCamera, type Ray,
 } from 'three';
 import { GALACTIC_CENTER_SCENE } from '../core/coords';
 import type { DecodedStars } from '../data/decode';
 import { KINDS, type Galaxy } from '../data/galaxies';
 import { hashString, mulberry32 } from '../gen/rng';
+import { loadPicture, placesIn, REACH, type Shape } from '../data/shapes';
 
-/** Other galaxies. Their place, size, tilt, kind and brightness are real; their arms, clouds and stars are invented. */
+/** Other galaxies. Their place, size, tilt, kind and brightness are real; so are the shapes of about 50 famous ones,
+ *  which come from pictures (pipeline/shapes.py). The arms and clouds of the others and all single stars are invented. */
 
 const smooth = (a: number, b: number, x: number): number => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
@@ -52,6 +54,8 @@ attribute vec3 iPos;
 attribute vec3 iPole;
 attribute vec4 iShape; // radius (pc), thickness, kind, a number of its own
 attribute float iLight;
+attribute float iTile; // its picture on the sheet; -1: none; below that: something of its own, see FEATURES
+attribute vec3 iRight; // where the picture's right side points
 uniform vec2 uTan;     // half the view, as tangents
 uniform float uRows;
 uniform float uDim;
@@ -63,7 +67,11 @@ flat varying vec3 vPole;
 flat varying vec4 vShape;
 flat varying float vGain;
 flat varying float vPx;
+flat varying float vTile;
+flat varying vec3 vRight;
 void main() {
+  vTile = iTile;
+  vRight = mat3(viewMatrix) * iRight;
   vec3 mid = (modelViewMatrix * vec4(iPos, 1.0)).xyz;
   float R = iShape.x;
   float d = length(mid);
@@ -101,7 +109,90 @@ flat varying vec3 vPole;
 flat varying vec4 vShape;
 flat varying float vGain;
 flat varying float vPx;
+flat varying float vTile;
+flat varying vec3 vRight;
+uniform highp sampler2DArray tSheet;
+uniform float uSheet;  // 1: there
+uniform sampler2D tNear; // the one you visit, in full
+uniform float uNear;   // which that is
+uniform float uNearIn; // 0..1 as it fades in
 ${DISC}
+/* where the line of sight crosses the plane through the middle, in the galaxy's own directions: x, y in the plane, z how far */
+vec3 crossing(vec3 from, vec3 dir, vec3 n, vec3 a) {
+  float k = dot(dir, n);
+  float t = -dot(from, n) / (abs(k) < 1e-3 ? 1e-3 : k);
+  vec3 p = from + dir * t;
+  return vec3(dot(p, a), dot(p, cross(n, a)), t);
+}
+/* light of a thin disc of thickness q along the line of sight; xyz: the nearest place in it, w: the light */
+vec4 thin(vec3 from, vec3 dir, float q, float fall) {
+  float k = 1.0 / q - 1.0;
+  vec3 f = from + vPole * dot(from, vPole) * k;
+  vec3 g = dir + vPole * dot(dir, vPole) * k;
+  vec3 p = f + g * max(0.0, -dot(f, g) / dot(g, g));
+  float b = length(p);
+  return vec4(p, exp(-b * fall) * pow(1.0 / (length(g) * q), 0.45) * (1.0 - smoothstep(0.7, 1.05, b)));
+}
+vec3 feature(vec3 c, float what, vec3 from, vec3 dir, vec3 e1) {
+  float mids = max(0.0, dot(vMid, dir));
+  if (what > -2.5) {
+    // Sombrero: a wide glow, and a dark ring of dust far out in a smooth disc
+    vec3 near = from + dir * mids;
+    vec3 h = crossing(from, dir, vPole, e1);
+    float r = length(h.xy);
+    vec3 round2 = near + vPole * dot(near, vPole) * 0.35;
+    c = vec3(1.0, 0.84, 0.62) * (1.5 * exp(-length(round2) / 0.09) + 0.5 * exp(-length(round2) / 0.24) + 0.32 * thin(from, dir, 0.07, 2.8).w);
+    float phi = atan(h.y, h.x);
+    float n = cloudy(vec2(phi * 9.0 + r * 8.0, r * 22.0));
+    float ring = smoothstep(0.56, 0.64, r + 0.03 * n) * (1.0 - smoothstep(0.8, 0.9, r + 0.05 * n));
+    float inFront = h.z < mids ? 1.0 : 0.3; // the far side only hides what is behind it
+    c *= 1.0 - ring * inFront * (0.6 + 0.35 * n);
+    c += (vec3(0.5, 0.62, 0.95) * 0.12 * smoothstep(0.45, 0.8, n) + vec3(0.5, 0.32, 0.2) * 0.1) * ring;
+  } else if (what > -3.5) {
+    // Centaurus A: a round galaxy that swallowed a spiral, whose dust still crosses it
+    vec3 near = from + dir * mids;
+    float b = length(near);
+    c = vec3(1.0, 0.82, 0.58) * (1.2 * exp(-b / 0.07) + 0.75 * exp(-b / 0.22));
+    for (int k = 0; k < 3; k++) {
+      float tip = 0.22 * float(k - 1);
+      // that disc stands upright on the galaxy's long side
+      vec3 n = normalize(e1 + 0.25 * cross(vPole, e1) + vPole * tip);
+      vec3 a = normalize(vPole - n * dot(vPole, n));
+      vec3 h = crossing(from, dir, n, a);
+      float r = length(h.xy);
+      float s = cloudy(h.xy * 13.0 + float(k) * 9.0);
+      float dust = smoothstep(0.05, 0.12, r) * (1.0 - smoothstep(0.24, 0.46, r + 0.16 * s)) * smoothstep(0.24, 0.5, s);
+      c *= 1.0 - dust * (h.z < mids ? 0.9 : 0.15);
+      c += dust * (vec3(0.5, 0.2, 0.08) * 0.22 + vec3(0.55, 0.72, 1.0) * 0.5 * smoothstep(0.6, 0.78, cloudy(h.xy * 30.0)) + vec3(1.0, 0.25, 0.35) * 0.5 * smoothstep(0.66, 0.8, cloudy(h.xy * 24.0 + 30.0)));
+    }
+  } else if (what > -4.5) {
+    // Cigar: a ragged disc full of new stars, and red gas blown out of its middle both ways
+    vec3 h = crossing(from, dir, vPole, e1);
+    vec3 near = from + dir * mids;
+    float up = dot(near, vPole);
+    float out2 = length(near - vPole * up);
+    float n = cloudy(vec2(dot(near, e1) * 16.0, up * 7.0));
+    float n2 = cloudy(vec2(dot(near, e1) * 34.0 + 9.0, up * 12.0 - 4.0));
+    float cone = 0.07 + 0.42 * abs(up);
+    float plume = exp(-out2 * out2 / (cone * cone)) * exp(-abs(up) * 4.6) * smoothstep(0.02, 0.1, abs(up));
+    vec4 d = thin(from, dir, 0.09, 3.0);
+    float patchy = cloudy(vec2(dot(d.xyz, e1), dot(d.xyz, cross(vPole, e1))) * 11.0 + 4.0);
+    c = mix(vec3(1.0, 0.86, 0.7), vec3(0.74, 0.82, 1.0), smoothstep(0.0, 0.5, length(d.xyz))) * d.w * (0.3 + 1.3 * smoothstep(0.3, 0.7, patchy));
+    c *= 1.0 - 0.8 * smoothstep(0.5, 0.64, n) * exp(-out2 * 4.0);
+    c += vec3(1.0, 0.2, 0.16) * plume * (0.25 + 2.2 * smoothstep(0.42, 0.72, n) * (0.4 + n2));
+  } else {
+    // Messier 87: a jet from its black hole
+    vec3 way = normalize(e1 + vPole * 0.3);
+    vec3 w = cross(dir, way);
+    float apart = abs(dot(from, w)) / max(1e-4, length(w)); // between the line of sight and the jet
+    vec3 near = from + dir * mids;
+    float along = dot(near, way) / max(0.05, 1.0 - dot(dir, way) * dot(dir, way));
+    float knots = 0.45 + 0.9 * smoothstep(0.4, 0.75, noise(vec2(along * 90.0, 3.0)));
+    float thin = 0.0022 + 0.02 * max(0.0, along);
+    c += vec3(0.55, 0.75, 1.0) * 1.5 * knots * exp(-apart * apart / (thin * thin)) * smoothstep(0.0, 0.015, along) * (1.0 - smoothstep(0.1, 0.17, along));
+  }
+  return c;
+}
 void main() {
   float kind = vShape.z;
   float late = fract(kind) / 0.39;
@@ -125,13 +216,14 @@ void main() {
   float at = max(0.0, -dot(f, g) / dot(g, g));
   vec3 p = f + g * at;
   float b = length(p);
-  float edge = 1.0 - smoothstep(0.62, 1.12, b);
+  bool real = vTile > -0.5 && uSheet > 0.5;
+  float edge = 1.0 - smoothstep(real ? 0.95 : 0.62, 1.12, b);
   if (edge <= 0.0) discard;
   // the view turns, the galaxy doesn't
   vec3 e1 = mat3(viewMatrix) * vec3(1.0, 0.0, 0.0);
   e1 -= vPole * dot(e1, vPole);
   if (dot(e1, e1) < 0.05) { e1 = mat3(viewMatrix) * vec3(0.0, 0.0, 1.0); e1 -= vPole * dot(e1, vPole); }
-  e1 = normalize(e1);
+  e1 = normalize(dot(vRight, vRight) > 0.5 ? vRight : e1);
   vec3 e2 = cross(vPole, e1);
   vec2 uv = vec2(dot(p, e1), dot(p, e2));
   float r = length(uv);
@@ -144,7 +236,23 @@ void main() {
   vec3 old = vec3(1.0, 0.8, 0.56);
   vec3 young = vec3(0.6, 0.76, 1.0);
   vec3 c = vec3(0.0);
-  if (kind > 2.5 && kind < 3.5) {
+  if (real) {
+    vec2 at2 = uv / ${(2 * REACH).toFixed(1)} + 0.5;
+    vec2 dx = dFdx(at2);
+    vec2 dy = dFdy(at2);
+    c = textureGrad(tSheet, vec3(at2, vTile), dx, dy).rgb;
+    if (abs(uNear - vTile) < 0.5) c = mix(c, textureGrad(tNear, at2, dx, dy).rgb, uNearIn);
+    // back from what a screen shows to light that can be added up
+    c = -log(1.0 - min(c, 0.985)) * 0.8 * path;
+    // no two quite alike
+    c *= mix(vec3(1.06, 1.0, 0.9), vec3(0.92, 1.0, 1.1), fract(seed * 7.7));
+    float height = dot(p, vPole);
+    if (kind < 3.5) {
+      c *= 1.0 - side * 0.8 * exp(-height * height * 90.0) * (0.5 + 0.7 * cloudy(uv * 16.0)) * (1.0 - smoothstep(0.6, 0.9, r));
+      float ball = mix(0.012, 0.0026, late);
+      c += vec3(1.0, 0.84, 0.6) * 0.8 * exp(-sqrt(mid / ball) * 1.35) * (0.25 + side * (0.75 - 0.6 * exp(-height * height * 90.0)));
+    }
+  } else if (kind > 2.5 && kind < 3.5) {
     // elliptical
     c = old * (0.95 * exp(-3.4 * (pow(b / 0.12, 0.42) - 1.0) - 1.2) + 0.12 * exp(-b * 4.0));
   } else if (kind > 3.5) {
@@ -152,7 +260,10 @@ void main() {
     vec2 s = uv * 3.4 + seed * 60.0;
     float n = cloudy(s);
     float n2 = cloudy(s * 2.3 + 11.0);
-    float body = exp(-b * 3.2) * path;
+    // most have a thick bar that doesn't sit quite in the middle
+    float lean = seed * 20.0;
+    vec2 l = mat2(cos(lean), -sin(lean), sin(lean), cos(lean)) * uv - vec2(0.06, 0.04);
+    float body = (1.5 * exp(-b * 3.2) + 0.9 * exp(-l.x * l.x * 9.0 - l.y * l.y * 90.0)) * path;
     c = mix(old, young, 0.55) * body * (0.35 + 1.1 * smoothstep(0.3, 0.75, n));
     c += young * body * 1.4 * smoothstep(0.56, 0.8, n2);
     c += vec3(1.0, 0.3, 0.42) * body * 1.8 * smoothstep(0.66, 0.84, cloudy(s * 3.1 + 31.0));
@@ -189,6 +300,7 @@ void main() {
     float bulge = 0.95 * exp(-sqrt(mid / ball) * 1.35);
     c += vec3(1.0, 0.86, 0.66) * bulge * (1.0 - side * 0.7 * exp(-height * height * 90.0) * (1.0 - smoothDisc));
   }
+  if (vTile < -1.5) c = feature(c, vTile, from, dir, e1);
   c *= edge * vGain;
   // the middle keeps its colour instead of going white
   float most = max(max(c.r, c.g), max(c.b, 1e-4));
@@ -208,6 +320,7 @@ uniform vec3 uE1;
 uniform vec3 uE2;
 uniform vec3 uPole;
 uniform float uShow;
+uniform float uReal; // 1: 'position' holds places on the real picture, and their colour
 uniform float uPixelRatio;
 varying vec4 vColor;
 ${DISC}
@@ -219,7 +332,12 @@ void main() {
   float hot = step(0.62, more.y);
   vec3 p;
   float phi = rnd.y * 6.2831853;
-  if (kind > 2.5 && kind < 3.5) {
+  if (uReal > 0.5) {
+    float r = length(position.xy);
+    float h = sign(rnd.z - 0.5) * -log(1.0 - abs(rnd.z * 2.0 - 1.0) * 0.99) * (kind > 3.5 ? 0.05 : 0.01);
+    h += (1.0 - smoothstep(0.0, 0.16, r)) * (rnd.w - 0.5) * min(0.12, 1.5 * r);
+    p = vec3(position.x, h, position.y);
+  } else if (kind > 2.5 && kind < 3.5) {
     float r = min(1.1, 0.055 / sqrt(max(1e-4, pow(max(rnd.x, 1e-4), -0.6667) - 1.0)));
     float z = rnd.z * 2.0 - 1.0;
     p = r * vec3(sqrt(1.0 - z * z) * cos(phi), z * uShape.y, sqrt(1.0 - z * z) * sin(phi));
@@ -248,6 +366,13 @@ void main() {
   vec3 tint = hot > 0.5 ? mix(vec3(0.36, 0.58, 1.0), vec3(0.66, 0.84, 1.0), fract(more.y * 31.0)) : mix(vec3(1.0, 0.56, 0.28), vec3(1.0, 0.9, 0.68), more.y / 0.62);
   // clouds of gas that new stars light up
   if (hot > 0.5 && more.y > 0.95) tint = vec3(1.0, 0.34, 0.5);
+  if (uReal > 0.5) {
+    // blue where the picture is blue, with some of everything everywhere
+    float blue = clamp(position.z + (more.y - 0.5) * 0.7, 0.0, 1.0);
+    tint = mix(vec3(1.0, 0.62, 0.32), vec3(1.0, 0.9, 0.7), smoothstep(0.0, 0.45, blue));
+    tint = mix(tint, vec3(0.5, 0.72, 1.0), smoothstep(0.45, 0.8, blue));
+    if (blue > 0.75 && more.y > 0.93) tint = vec3(1.0, 0.34, 0.5);
+  }
   float d = length(mv.xyz) / uShape.x;
   float near = 1.0 / (1.0 + d * d);
   vColor = vec4(tint, uShow * mix(0.3, 1.0, smoothstep(0.02, 0.3, length(p))) * (0.028 + 0.5 * bright * bright + 0.3 * near * near));
@@ -326,11 +451,19 @@ export class GalaxyLayer {
   /** distance to its centre, pc */
   nearestPc = 0;
   private readonly at: Float64Array;
+  /** pc, as drawn */
+  private readonly radius: Float64Array;
+  private readonly tiles: Float32Array;
+  private quad!: InstancedBufferGeometry;
+  private shapes: { all: Shape[]; of: Map<Galaxy, number> } | null = null;
+  /** the picture in tNear, or on its way there */
+  private wanted = -1;
 
   constructor(readonly all: readonly Galaxy[], pixelRatio = 1) {
     this.nearest = all[0];
     this.at = Float64Array.from(all.flatMap((g) => g.pos));
     const n = all.length;
+    this.radius = Float64Array.from(all, (g) => g.radiusPc);
     const pos = new Float32Array(this.at);
     const pole = Float32Array.from(all.flatMap((g) => g.pole));
     const shape = new Float32Array(n * 4);
@@ -342,14 +475,34 @@ export class GalaxyLayer {
       const usual = -20.2 - 5 * Math.log10(g.radiusPc / 15000);
       light[i] = Math.min(1.35, Math.max(0.45, 0.85 - 0.16 * (g.absMag - usual)));
     });
-    const quad = new InstancedBufferGeometry();
+    const right = new Float32Array(n * 3);
+    // M82 leans more than its ragged outline says: published measurements give about 80 degrees
+    const cigar = all.findIndex((g) => g.id === 'cigar-galaxy');
+    if (cigar > 0) {
+      const g = all[cigar];
+      const out = new Vector3(...g.pos).normalize();
+      const p = new Vector3(...g.pole);
+      p.addScaledVector(out, -p.dot(out)).normalize().multiplyScalar(0.985).addScaledVector(out, -0.17);
+      g.pole = [p.x, p.y, p.z];
+      pole.set(g.pole, cigar * 3);
+    }
+    this.tiles = new Float32Array(n).fill(-1);
+    all.forEach((g, i) => {
+      this.tiles[i] = FEATURES[g.id] ?? -1;
+      if (this.tiles[i] < -1) g.shape = 'model';
+      // these are turned as we see them: this way runs along the sky
+      if (this.tiles[i] < -1) right.set(new Vector3(...g.pole).cross(new Vector3(...g.pos)).normalize().toArray(), i * 3);
+    });
+    const quad = (this.quad = new InstancedBufferGeometry());
     quad.setAttribute('position', new BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, -1, 0, 1, 1, 0, -1, 1, 0]), 3));
     quad.setAttribute('iPos', new InstancedBufferAttribute(pos, 3));
     quad.setAttribute('iPole', new InstancedBufferAttribute(pole, 3));
     quad.setAttribute('iShape', new InstancedBufferAttribute(shape, 4));
     quad.setAttribute('iLight', new InstancedBufferAttribute(light, 1));
+    quad.setAttribute('iTile', new InstancedBufferAttribute(this.tiles, 1));
+    quad.setAttribute('iRight', new InstancedBufferAttribute(right, 3));
     quad.instanceCount = n;
-    this.discs = new ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, uniforms: { uTan: { value: new Vector2(1, 1) }, uRows: { value: 720 }, uDim: { value: 1 }, uFloor: { value: 0 }, uHome: { value: 0 } }, ...additive });
+    this.discs = new ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, uniforms: { uTan: { value: new Vector2(1, 1) }, uRows: { value: 720 }, uDim: { value: 1 }, uFloor: { value: 0 }, uHome: { value: 0 }, tSheet: { value: null }, uSheet: { value: 0 }, tNear: { value: null }, uNear: { value: -1 }, uNearIn: { value: 0 } }, ...additive });
     const discs = new Mesh(quad, this.discs);
     discs.frustumCulled = false;
 
@@ -362,7 +515,7 @@ export class GalaxyLayer {
     geometry.setAttribute('more', new BufferAttribute(more, 2));
     this.cloudLook = new ShaderMaterial({
       vertexShader: CLOUD_V, fragmentShader: POINT_F,
-      uniforms: { uShape: { value: [1, 1, 0, 0] }, uE1: { value: new Vector3() }, uE2: { value: new Vector3() }, uPole: { value: new Vector3() }, uShow: { value: 0 }, uPixelRatio: { value: pixelRatio } },
+      uniforms: { uShape: { value: [1, 1, 0, 0] }, uE1: { value: new Vector3() }, uE2: { value: new Vector3() }, uPole: { value: new Vector3() }, uShow: { value: 0 }, uReal: { value: 0 }, uPixelRatio: { value: pixelRatio } },
       ...additive,
       blending: NormalBlending,
     });
@@ -370,6 +523,104 @@ export class GalaxyLayer {
     this.cloud.visible = false;
     this.group.add(discs, this.cloud);
     this.setPixelRatio(pixelRatio);
+  }
+
+  /** The real shapes of the famous ones. */
+  setShapes(shapes: Shape[], sheet: HTMLImageElement): void {
+    const size = SHEET_TILE;
+    const across = sheet.width / size;
+    const c = document.createElement('canvas');
+    [c.width, c.height] = [sheet.width, sheet.height];
+    const g = c.getContext('2d', { willReadFrequently: true })!;
+    g.drawImage(sheet, 0, 0);
+    const data = new Uint8Array(size * size * 4 * shapes.length);
+    shapes.forEach((_, i) => {
+      const d = g.getImageData((i % across) * size, Math.floor(i / across) * size, size, size).data;
+      // the first row of a texture is the bottom one
+      for (let y = 0; y < size; y++) data.set(d.subarray(y * size * 4, (y + 1) * size * 4), (i * size + size - 1 - y) * size * 4);
+    });
+    const t = new DataArrayTexture(data, size, size, shapes.length);
+    t.minFilter = LinearMipmapLinearFilter;
+    t.magFilter = LinearFilter;
+    t.generateMipmaps = true;
+    t.needsUpdate = true;
+    this.discs.uniforms.tSheet.value = t;
+    this.discs.uniforms.uSheet.value = 1;
+    this.useShapes(shapes);
+  }
+
+  /** Turn the galaxies the way their pictures say. */
+  useShapes(shapes: Shape[]): void {
+    const by = new Map(this.all.flatMap((g, i) => [g.name, ...g.alt].map((n) => [n, i] as const)));
+    this.shapes = { all: shapes, of: new Map() };
+    const a = this.quad.attributes;
+    shapes.forEach((s, k) => {
+      const i = by.get(s.name);
+      if (i === undefined) return;
+      const g = this.all[i];
+      this.shapes!.of.set(g, k);
+      g.shape = 'picture';
+      this.radius[i] *= s.wide;
+      const pole = new Vector3(...s.right).cross(new Vector3(...s.up));
+      g.pole = [pole.x, pole.y, pole.z];
+      this.tiles[i] = k;
+      (a.iPole.array as Float32Array).set(g.pole, i * 3);
+      (a.iRight.array as Float32Array).set(s.right, i * 3);
+      (a.iShape.array as Float32Array)[i * 4] = this.radius[i];
+    });
+    // the rest take after one of the same kind, turned and mirrored as it comes
+    const usable = shapes.flatMap((s, k) => {
+      const i = by.get(s.name);
+      if (i === undefined || ODD.has(s.file)) return [];
+      const g = this.all[i];
+      const lean = Math.abs(new Vector3(...g.pole).dot(new Vector3(...g.pos).normalize()));
+      return g.kind === 'irregular' || lean > 0.56 ? [{ k, kind: g.kind, look: look(g) }] : [];
+    });
+    for (let i = 1; i < this.all.length; i++) {
+      const g = this.all[i];
+      if (this.tiles[i] !== -1 || g.kind === 'elliptical' || g.kind === 'lenticular') continue;
+      const alike = usable.filter((t) => t.kind === g.kind).sort((x, y) => Math.abs(x.look - look(g)) - Math.abs(y.look - look(g))).slice(0, 7);
+      if (!alike.length) continue;
+      const h = hashString(g.id);
+      const { k } = alike[h % alike.length];
+      if (h & 1024) g.pole = [-g.pole[0], -g.pole[1], -g.pole[2]];
+      const p = new Vector3(...g.pole).normalize();
+      const right = new Vector3(Math.abs(p.x) < 0.7 ? 1 : 0, Math.abs(p.x) < 0.7 ? 0 : 1, 0).cross(p).normalize().applyAxisAngle(p, h / 1000);
+      this.shapes.of.set(g, k);
+      g.shape = 'borrowed';
+      this.tiles[i] = k;
+      (a.iPole.array as Float32Array).set(g.pole, i * 3);
+      (a.iRight.array as Float32Array).set(right.toArray(), i * 3);
+    }
+    // the other half of the Antennae is in the same picture
+    const other = by.get('NGC 4039');
+    if (other !== undefined) (a.iLight.array as Float32Array)[other] = 0;
+    for (const n of ['iPole', 'iRight', 'iShape', 'iTile', 'iLight']) a[n].needsUpdate = true;
+  }
+
+  /** The full picture of the galaxy you are coming to. */
+  private fetchNear(k: number): void {
+    this.wanted = k;
+    const u = this.discs.uniforms;
+    const c = this.cloudLook.uniforms;
+    u.uNear.value = -1;
+    c.uReal.value = 0;
+    if (k < 0) return;
+    loadPicture(this.shapes!.all[k].file).then((img) => {
+      if (this.wanted !== k) return;
+      (u.tNear.value as Texture | null)?.dispose();
+      const t = new Texture(img);
+      t.minFilter = LinearMipmapLinearFilter;
+      t.anisotropy = 4;
+      t.needsUpdate = true;
+      u.tNear.value = t;
+      u.uNear.value = k;
+      u.uNearIn.value = 0;
+      const at = this.cloud.geometry.attributes.position as BufferAttribute;
+      placesIn(img, at.array as Float32Array);
+      at.needsUpdate = true;
+      c.uReal.value = 1;
+    }).catch((err) => console.error('a galaxy picture failed to load', err));
   }
 
   /** The map of far galaxies. */
@@ -423,26 +674,31 @@ export class GalaxyLayer {
     let best = 0;
     let least = Infinity;
     for (let i = 0; i < this.all.length; i++) {
-      const d = Math.hypot(this.at[i * 3] - x, this.at[i * 3 + 1] - y, this.at[i * 3 + 2] - z) / this.all[i].radiusPc;
+      const d = Math.hypot(this.at[i * 3] - x, this.at[i * 3 + 1] - y, this.at[i * 3 + 2] - z) / this.radius[i];
       if (d < least) [best, least] = [i, d];
     }
     const g = (this.nearest = this.all[best]);
-    this.nearestPc = least * g.radiusPc;
+    this.nearestPc = least * this.radius[best];
     const px = rows / (2 * tan * least);
     const show = best === 0 ? 0 : smooth(60, 380, px);
     // the crowd steps back behind a galaxy you are visiting
     this.cosmosLook.uniforms.uShow.value = out * (1 - 0.6 * show);
     u.uDim.value = 0.34 + 0.66 * Math.max(out, show);
+    const k = show ? this.shapes?.of.get(g) ?? -1 : -1;
+    if (show && k !== this.wanted) this.fetchNear(k);
+    u.uNearIn.value = Math.min(1, u.uNearIn.value + 0.03);
     this.cloud.visible = show > 0;
     if (!show) return;
     const c = this.cloudLook.uniforms;
     this.cloud.position.set(...g.pos);
-    c.uShow.value = show * u.uDim.value;
-    c.uShape.value = [g.radiusPc, thickness(g), look(g), seedOf(g)];
+    // stars in front would fill in the dust that these are known for
+    c.uShow.value = show * u.uDim.value * (this.tiles[best] < -1 ? 0.45 : 1);
+    c.uShape.value = [this.radius[best], thickness(g), look(g), seedOf(g)];
     const p = (c.uPole.value as Vector3).set(...g.pole).normalize();
     // as in the disc's shader
     const e1 = (c.uE1.value as Vector3).set(1, 0, 0).addScaledVector(p, -p.x);
-    if (e1.lengthSq() < 0.05) e1.set(0, 0, 1).addScaledVector(p, -p.z);
+    if (k >= 0) e1.fromArray(this.quad.attributes.iRight.array, best * 3);
+    else if (e1.lengthSq() < 0.05) e1.set(0, 0, 1).addScaledVector(p, -p.z);
     e1.normalize();
     (c.uE2.value as Vector3).crossVectors(p, e1);
   }
@@ -471,8 +727,17 @@ export class GalaxyLayer {
   }
 }
 
+/** Those with something of their own to show: a ring of dust, a crossing band of dust, gas blown out both ways, a jet. */
+const FEATURES: Record<string, number> = { 'sombrero-galaxy': -2, 'centaurus-a': -3, 'cigar-galaxy': -4, 'messier-87': -5 };
+/** They reach far above their discs. */
+const ROUND: Record<string, number> = { 'sombrero-galaxy': 0.6, 'centaurus-a': 0.75, 'cigar-galaxy': 0.8 };
+/** Pictures that fit no other galaxy: with a companion, a strange shape, or traces of the telescope. */
+const ODD = new Set(['NGC4038', 'NGC5194', 'NGC1068', 'NGC0224', 'NGC6822', 'IC0010', 'ESO056-115']);
+/** Pixels to a side of each picture on the sheet. */
+const SHEET_TILE = 256;
+
 /** Axis ratio of the galaxy itself; a disc is thin however it is turned to us. */
-const thickness = (g: Galaxy): number => (g.kind === 'elliptical' ? Math.max(0.35, g.q) : g.kind === 'irregular' ? 0.35 : g.kind === 'lenticular' ? 0.2 : 0.11);
+const thickness = (g: Galaxy): number => ROUND[g.id] ?? (g.kind === 'elliptical' ? Math.max(0.35, g.q) : g.kind === 'irregular' ? 0.35 : g.kind === 'lenticular' ? 0.2 : 0.11);
 /** Its kind, and as a fraction how late: 0 for a big middle and faint tight arms (Sa), 0.4 for a small one and open arms (Sd). */
 export function look(g: Galaxy): number {
   const t = 'abcdm'.indexOf(/S[AB]*\(?[rs]*\)?([a-dm])/.exec(g.hubble)?.[1] ?? 'c');

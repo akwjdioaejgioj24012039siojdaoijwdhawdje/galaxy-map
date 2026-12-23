@@ -22,6 +22,8 @@ export interface Galaxy {
   /** the distance was worked out from how fast it moves away */
   rough: boolean;
   hubble: string;
+  /** its shape: from a real picture, modelled on how it looks, or taken from a real one of the same kind; without this, invented */
+  shape?: 'picture' | 'model' | 'borrowed';
 }
 
 type Row = [string, string, number, number, number, number, number, number, number, number, number, number, number, string];

@@ -175,7 +175,7 @@ export function describeStar(ref: StarRef, ctx: StarContext): StarInfo {
     more('Absolute magnitude', fmt(g.absMag, 1));
     return {
       title, lead: ABOUT[g.id] ?? `${KIND_WORDS[g.kind]}.`, source: home ? '' : 'From the OpenNGC catalogue', generated: false, ids: g.alt.join('; '), rows, planets: empty, pos: g.pos, closeUp: null,
-      ...(!home && { note: `Its place, size and shape are real. ${g.kind === 'elliptical' ? 'Its single stars are' : 'The pattern of its arms and clouds and its single stars are'} invented.` }),
+      ...(!home && { note: galaxyNote(g) }),
     };
   }
 
@@ -338,4 +338,12 @@ export class InfoPanel {
     this.current = null;
     this.handlers.onClose();
   }
+}
+
+/** What is real about a galaxy and what isn't. */
+function galaxyNote(g: Galaxy): string {
+  if (g.shape === 'picture') return 'Its shape comes from real pictures of the sky, turned to be seen from any side. The colours are chosen to fit, and its single stars are invented.';
+  if (g.shape === 'model') return 'Its place and size are real, and it’s modelled on how it really looks. The finer detail and its single stars are invented.';
+  if (g.shape === 'borrowed') return 'Its place, size and kind are real. It wears the pattern of another real galaxy of the same kind, so its own arms may look different. Its single stars are invented.';
+  return `Its place, size and kind are real. ${g.kind === 'elliptical' ? 'Its single stars are' : 'The pattern of its arms and clouds and its single stars are'} invented.`;
 }
