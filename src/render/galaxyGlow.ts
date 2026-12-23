@@ -432,12 +432,14 @@ const NEAR_FADE = 1500;
 const NEAR_FADE_DUST = 3500;
 /** Tone-map exposure seen from outside the galaxy, and the factor applied when the camera is inside the disc
  *  (looking through the disc integrates far more light; the band should stay a backdrop to the stars). */
-const EXPOSURE = 1.3;
-const INSIDE_EXPOSURE = 0.04;
+const EXPOSURE = 0.42;
+const INSIDE_EXPOSURE = 0.124;
 const INSIDE_DUST = 0.12;
 /** Brightest the glow gets inside the disc, where an arm seen end-on would otherwise be a white blob. Faint parts
  *  are hardly changed. */
 const INSIDE_CEILING = 0.42;
+/** The same from outside: the centre stays a warm yellow and the bar shows. */
+const CEILING = 0.85;
 
 const GC = new Vector3(...GALACTIC_CENTER_SCENE);
 const BULGE_SPRITE_SIZE = 6000; // pc
@@ -471,7 +473,7 @@ export class GalaxyGlow {
       new ShaderMaterial({
         vertexShader: compositeVertex,
         fragmentShader: compositeFragment,
-        uniforms: { tGlow: { value: this.target.texture }, uExposure: { value: EXPOSURE }, uCeiling: { value: 1 } },
+        uniforms: { tGlow: { value: this.target.texture }, uExposure: { value: EXPOSURE }, uCeiling: { value: CEILING } },
         blending: AdditiveBlending,
         transparent: true,
         depthTest: false,
@@ -520,7 +522,7 @@ export class GalaxyGlow {
     const inside = 1 - smooth(14000, 30000, dGC);
     const exposure = EXPOSURE * (1 - (1 - INSIDE_EXPOSURE) * inside);
     this.composite.material.uniforms.uExposure.value = exposure;
-    this.composite.material.uniforms.uCeiling.value = 1 - (1 - INSIDE_CEILING) * inside;
+    this.composite.material.uniforms.uCeiling.value = CEILING - (CEILING - INSIDE_CEILING) * inside;
     this.drawn = glowDrawn(exposure);
     this.composite.visible = this.drawn;
     (this.dust.material as ShaderMaterial).uniforms.uGain.value = 1 - (1 - INSIDE_DUST) * inside;
