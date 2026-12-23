@@ -146,6 +146,7 @@ export class Trails {
   private readonly p = new Vector3();
   private readonly pixels: IUniform<number> = { value: 600 };
   private readonly dust: IUniform<Color>;
+  private readonly floor: IUniform<number> = { value: 0 };
   private time = 0;
 
   constructor(uniforms: Record<string, IUniform>, make: Make, dust: Color) {
@@ -159,7 +160,7 @@ export class Trails {
     this.engines = [new Ribbon(hot), new Ribbon(hot)];
     this.tips = [new Ribbon(tip), new Ribbon(tip)];
     this.dust = { value: dust };
-    this.blast = new Blast(make(BLAST_V, BLAST_F, { uniforms: { ...uniforms, uDust: this.dust, uPixels: this.pixels }, transparent: true, depthWrite: false }));
+    this.blast = new Blast(make(BLAST_V, BLAST_F, { uniforms: { ...uniforms, uDust: this.dust, uPixels: this.pixels, uGround: this.floor }, transparent: true, depthWrite: false }));
     this.group.add(...this.engines.map((r) => r.mesh), ...this.tips.map((r) => r.mesh), this.blast.points);
     this.clear();
   }
@@ -171,6 +172,7 @@ export class Trails {
   /** `strain` 0..1: how hard the wings work. `air` 0..1: how thick the air is. `low`: engines' push on the ground, 0..1. */
   update(dt: number, ship: Object3D, s: { thrust: number; strain: number; air: number; low: number; ground: number; pixels: number; dust: Color }): void {
     this.pixels.value = s.pixels;
+    this.floor.value = s.ground;
     if (!(dt > 0)) return;
     this.time += dt;
     ship.updateMatrixWorld();

@@ -1,5 +1,5 @@
 import {
-  AdditiveBlending, BufferAttribute, BufferGeometry, Group, InstancedBufferAttribute, InstancedBufferGeometry, Mesh, Points, ShaderMaterial, Vector2, Vector3, type PerspectiveCamera, type Ray,
+  AdditiveBlending, BufferAttribute, BufferGeometry, Group, InstancedBufferAttribute, InstancedBufferGeometry, Mesh, NormalBlending, Points, ShaderMaterial, Vector2, Vector3, type PerspectiveCamera, type Ray,
 } from 'three';
 import { GALACTIC_CENTER_SCENE } from '../core/coords';
 import type { DecodedStars } from '../data/decode';
@@ -112,7 +112,7 @@ void main() {
     // too small to have a shape
     vec3 off = from + dir * dot(vMid, dir);
     float b = length(off) * vPx / 1.7;
-    gl_FragColor = vec4(kind > 2.5 && kind < 3.5 ? vec3(1.0, 0.82, 0.62) : vec3(0.86, 0.88, 1.0), vGain * exp(-b * b * 5.0));
+    gl_FragColor = vec4(kind > 3.5 ? vec3(0.5, 0.9, 1.0) : kind > 2.5 ? vec3(1.0, 0.62, 0.36) : kind > 1.5 ? vec3(1.0, 0.8, 0.46) : mix(vec3(1.0, 0.9, 0.74), vec3(0.5, 0.7, 1.0), late), vGain * exp(-b * b * 5.0));
     return;
   }
   // a flat disc is a ball in a space that is stretched along its axis
@@ -191,7 +191,8 @@ void main() {
   }
   c *= edge * vGain;
   // the middle keeps its colour instead of going white
-  c = 1.0 - exp(-c * 1.25);
+  float most = max(max(c.r, c.g), max(c.b, 1e-4));
+  c = mix(1.0 - exp(-c * 1.25), c * (1.0 - exp(-most * 1.25)) / most, 0.6);
   gl_FragColor = vec4(c, 1.0);
 }
 `;
@@ -244,7 +245,9 @@ void main() {
   }
   vec3 world = (uE1 * p.x + uPole * p.y + uE2 * p.z) * uShape.x;
   vec4 mv = modelViewMatrix * vec4(world, 1.0);
-  vec3 tint = hot > 0.5 ? vec3(0.66, 0.8, 1.0) : mix(vec3(1.0, 0.7, 0.45), vec3(1.0, 0.94, 0.84), more.y / 0.62);
+  vec3 tint = hot > 0.5 ? mix(vec3(0.36, 0.58, 1.0), vec3(0.66, 0.84, 1.0), fract(more.y * 31.0)) : mix(vec3(1.0, 0.56, 0.28), vec3(1.0, 0.9, 0.68), more.y / 0.62);
+  // clouds of gas that new stars light up
+  if (hot > 0.5 && more.y > 0.95) tint = vec3(1.0, 0.34, 0.5);
   float d = length(mv.xyz) / uShape.x;
   float near = 1.0 / (1.0 + d * d);
   vColor = vec4(tint, uShow * mix(0.3, 1.0, smoothstep(0.02, 0.3, length(p))) * (0.028 + 0.5 * bright * bright + 0.3 * near * near));
@@ -281,15 +284,22 @@ void main() {
   float lum = 1.0 - look.y;
   // near ones stand out, and the crowd behind them stays a haze
   float near = 100.0 / (100.0 + d);
-  float a = mix(0.1 + 0.55 * near, 0.32, quasar) * (0.55 + 0.9 * lum);
+  float a = mix(0.24 + 0.5 * near, 0.4, quasar) * (0.55 + 0.9 * lum);
   // our own neighbourhood has real galaxies to look at instead
   a *= smoothstep(4.0, 14.0, d);
   // seen from very far, the well-mapped middle would be one white spot
   float back = length(cameraPosition) * 1e-6;
-  a *= mix(1.0, 2.0 * clamp(length(position) * 1e-6 * 1.1 / (back + 1.0), 0.03, 1.0), smoothstep(300.0, 2500.0, back));
-  vec3 tint = mix(vec3(0.62, 0.76, 1.0), vec3(1.0, 0.72, 0.48), smoothstep(0.15, 0.85, look.x));
-  vColor = vec4(mix(tint, vec3(0.72, 0.66, 1.0), quasar), a * uShow);
-  gl_PointSize = (1.05 + 1.5 * near * near + 0.5 * lum) * uPixelRatio;
+  a *= mix(1.0, 2.0 * clamp(length(position) * 1e-6 * 1.5 / (back + 1.0), 0.05, 1.0), smoothstep(300.0, 2500.0, back));
+  // from the measured colour: blue where many young stars shine, red where only old ones are left. Spread out so that
+  // each part of the range holds about as many galaxies
+  float x = look.x;
+  vec3 tint = mix(vec3(0.24, 0.42, 1.0), vec3(0.2, 0.78, 1.0), smoothstep(0.1, 0.46, x));
+  tint = mix(tint, vec3(0.42, 1.0, 0.8), smoothstep(0.46, 0.66, x));
+  tint = mix(tint, vec3(1.0, 0.86, 0.4), smoothstep(0.66, 0.82, x));
+  tint = mix(tint, vec3(1.0, 0.52, 0.2), smoothstep(0.82, 0.94, x));
+  tint = mix(tint, mix(vec3(1.0, 0.26, 0.34), vec3(1.0, 0.4, 0.2), lum), smoothstep(0.94, 0.99, x));
+  vColor = vec4(mix(tint, vec3(0.74, 0.36, 1.0), quasar), min(1.0, a * 1.15) * uShow);
+  gl_PointSize = (1.25 + 1.4 * near * near + 0.5 * lum) * uPixelRatio;
   gl_Position = projectionMatrix * mv;
 }
 `;
@@ -307,7 +317,9 @@ export class GalaxyLayer {
   private readonly cloud: Points;
   private readonly cloudLook: ShaderMaterial;
   private cosmos: Points | null = null;
-  private readonly cosmosLook = new ShaderMaterial({ vertexShader: COSMOS_V, fragmentShader: POINT_F, uniforms: { uShow: { value: 0 }, uPixelRatio: { value: 1 } }, ...additive });
+  private readonly cosmosLook = new ShaderMaterial({ vertexShader: COSMOS_V, fragmentShader: POINT_F, uniforms: { uShow: { value: 0 }, uPixelRatio: { value: 1 } }, ...additive,
+    // laid over each other instead of added up: where they crowd, their colours mix and don't burn out to white
+    blending: NormalBlending });
   private density = 1;
   /** the galaxy nearest the camera, counted in its own radii */
   nearest: Galaxy;
@@ -352,6 +364,7 @@ export class GalaxyLayer {
       vertexShader: CLOUD_V, fragmentShader: POINT_F,
       uniforms: { uShape: { value: [1, 1, 0, 0] }, uE1: { value: new Vector3() }, uE2: { value: new Vector3() }, uPole: { value: new Vector3() }, uShow: { value: 0 }, uPixelRatio: { value: pixelRatio } },
       ...additive,
+      blending: NormalBlending,
     });
     this.cloud = points(geometry, this.cloudLook);
     this.cloud.visible = false;
@@ -417,6 +430,8 @@ export class GalaxyLayer {
     this.nearestPc = least * g.radiusPc;
     const px = rows / (2 * tan * least);
     const show = best === 0 ? 0 : smooth(60, 380, px);
+    // the crowd steps back behind a galaxy you are visiting
+    this.cosmosLook.uniforms.uShow.value = out * (1 - 0.6 * show);
     u.uDim.value = 0.34 + 0.66 * Math.max(out, show);
     this.cloud.visible = show > 0;
     if (!show) return;

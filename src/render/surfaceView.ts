@@ -44,6 +44,7 @@ import { Flight, STANCE, type FlightState } from './flight';
 import { HeightMap } from './heightMap';
 import { noiseVolumeSmooth } from './noiseTexture';
 import { planetLook, PlanetObject } from './planetMaterial';
+import { Motes, motesFor } from './motes';
 import { Plants } from './plants';
 import { ShipModel } from './ship';
 import { Trails } from './trails';
@@ -159,6 +160,8 @@ export class SurfaceView {
   private heights: HeightMap | null = null;
   private plants: Plants | null = null;
   private weather: Weather | null = null;
+  private motes: Motes | null = null;
+  private share = 1;
   private landing: Landing | null = null;
   private terrain: Terrain | null = null;
   private materials: ShaderMaterial[] = [];
@@ -238,6 +241,7 @@ export class SurfaceView {
       uGlow: { value: new Color(0, 0, 0) },
       uGlowDir: { value: new Vector3(0, 1, 0) },
       uShadow: { value: this.shadow.depthTexture },
+      uFine: { value: 1 },
       uShadowMatrix: { value: new Matrix4() },
       uSky: { value: null },
       uToScene: { value: new Matrix3() },
@@ -323,6 +327,11 @@ export class SurfaceView {
       (u.uHaze.value as Color).setRGB(...climate.sky);
       this.weather = new Weather(climate, air, u, seed, this.scene, mat);
       this.weather.onLightning = (s) => this.onLightning?.(s);
+    }
+    const drifting = motesFor({ air: air.density, lava: !!u.uLava.value, life, icy: u.uIcy.value as number });
+    if (drifting) {
+      this.motes = new Motes(drifting, seed, u, mat);
+      this.scene.add(this.motes.points);
     }
     this.calmWave = u.uLava.value ? 0 : p.cls === 'ocean' ? 0.75 : 0.32;
     if (t.sea !== null) {
@@ -468,10 +477,11 @@ export class SurfaceView {
     this.heights?.dispose();
     this.plants?.dispose();
     this.weather?.dispose();
+    this.motes?.dispose();
     this.ship?.dispose();
     this.trails?.dispose();
     this.deck?.mesh.geometry.dispose();
-    this.heights = this.plants = this.weather = this.ship = this.trails = this.deck = this.flight = this.air = null;
+    this.heights = this.plants = this.weather = this.motes = this.ship = this.trails = this.deck = this.flight = this.air = null;
     this.aboard = this.frozen = false;
     this.lead = this.shipButton = this.shipLine = null;
     for (const b of this.bodies) b.object.dispose();
@@ -550,6 +560,11 @@ export class SurfaceView {
     const rush = this.aboard ? smooth(0.25, 0.7, flight.speed / (H / 18)) : 0;
     s.update(this.throttle, rush * this.air!.density * smooth(0.16 * H, 0.4 * H, flight.y) * (1 - smooth(0.7 * H, 0.95 * H, flight.y)), this.gear);
     const under = this.floor(flight.x, flight.z);
+    const pixels = (this.renderer.domElement.height / 2) / Math.tan((this.camera.fov * Math.PI) / 360);
+    if (this.motes) {
+      this.motes.points.visible = up < 60;
+      this.motes.update(pixels, this.share);
+    }
     const thin = 1 - smooth(0.1 * H, 0.6 * H, flight.y);
     this.trails!.update(clock, s.group, {
       thrust: this.aboard ? this.throttle : 0,
@@ -557,7 +572,7 @@ export class SurfaceView {
       air: Math.min(1, this.air!.density * 1.4) * thin,
       low: this.aboard ? (1 - smooth(3, 26, flight.y - under)) * Math.min(1, 0.35 + this.throttle) : 0,
       ground: under,
-      pixels: (this.renderer.domElement.height / 2) / Math.tan((this.camera.fov * Math.PI) / 360),
+      pixels,
       dust: this.isWater(flight.x, flight.z) ? this.spray : (u.uMid.value as Color),
     });
     for (const b of this.bodies) b.object.update(clock, time, 0);
@@ -617,6 +632,8 @@ export class SurfaceView {
   /** 0..1: how much grows here, less on slow machines. */
   set growth(k: number) {
     this.plants?.thin(k);
+    this.share = k;
+    this.u.uFine.value = k > 0.6 ? 1 : 0;
   }
 
   /** Air and clouds around someone `y` metres up: it thins out, and the weather stays below. */

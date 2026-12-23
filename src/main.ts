@@ -494,9 +494,17 @@ const photo = new PhotoMode({
     return place ? called(describePlace(place).name) : 'Milky Way';
   },
   setLens: (k) => app.setLens(k),
+  canBlur: () => app.onGround,
+  setBlur: (k) => app.setBlur(k),
   take: (crop) => app.takePhoto(crop),
   save: saveFile,
   changed: (on) => app.setPhoto(on),
+});
+// a click, not a drag, picks what is sharp
+let pressed: [number, number] = [0, 0];
+app.renderer.domElement.addEventListener('pointerdown', (e) => (pressed = [e.clientX, e.clientY]));
+app.renderer.domElement.addEventListener('pointerup', (e) => {
+  if (photo.on && Math.hypot(e.clientX - pressed[0], e.clientY - pressed[1]) < 5) app.focusAt(e.clientX / innerWidth, 1 - e.clientY / innerHeight);
 });
 document.getElementById('photo')!.addEventListener('click', (e) => {
   (e.currentTarget as HTMLElement).blur();

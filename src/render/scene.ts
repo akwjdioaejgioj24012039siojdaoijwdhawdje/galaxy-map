@@ -446,6 +446,21 @@ export class App {
   }
 
   /** No marks on stars and no world going on by itself, for photos. */
+  get onGround(): boolean {
+    return !!this.local?.active && this.local.viewing === 'surface';
+  }
+
+  /** How blurred things are in front of and behind the sharp part, 0..1. */
+  setBlur(k: number): void {
+    const before = this.post.lens;
+    this.post.lens = k > 0 ? { blur: k, x: before?.x ?? 0.5, y: before?.y ?? 0.5, far: this.local?.surface.camera.far ?? 1, fine: false } : null;
+  }
+
+  /** The place on screen that is sharp, 0..1 from the lower left. */
+  focusAt(x: number, y: number): void {
+    if (this.post.lens) Object.assign(this.post.lens, { x, y });
+  }
+
   setPhoto(on: boolean): void {
     this.photo = on;
     if (this.systemLayer) this.systemLayer.points.visible = !on;
@@ -462,6 +477,7 @@ export class App {
     this.shotRatio = Math.max(r.getPixelRatio(), Math.min(3840 / Math.max(crop.w, crop.h), most / Math.max(this.width, this.height)));
     const out = document.createElement('canvas');
     try {
+      if (this.post.lens) this.post.lens.fine = true;
       this.resize();
       this.paint(0);
       const k = this.renderer.domElement.width / this.width;
@@ -471,6 +487,7 @@ export class App {
       out.getContext('2d')!.drawImage(r.domElement, crop.x * k, crop.y * k, crop.w * k, crop.h * k, 0, 0, out.width, out.height);
     } finally {
       this.shotRatio = 0;
+      if (this.post.lens) this.post.lens.fine = false;
       this.resize();
       this.paint(0);
     }

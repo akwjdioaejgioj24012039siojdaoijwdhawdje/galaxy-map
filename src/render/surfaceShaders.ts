@@ -140,20 +140,37 @@ void main() {
 
 export const SHADOW_F = /* glsl */ `
 uniform sampler2D uShadow;
+uniform float uFine; // 1: soft shadows, 0: plain ones for slower machines
 uniform mat4 uShadowMatrix;
 float sunlight(vec3 p, float dist) {
   if (dist > 85.0) return 1.0;
   vec4 s = uShadowMatrix * vec4(p, 1.0);
   vec3 c = s.xyz * 0.5 + 0.5;
   if (c.x < 0.0 || c.x > 1.0 || c.y < 0.0 || c.y > 1.0 || c.z > 1.0) return 1.0;
+  // how far the thing that throws the shadow is: near its foot a shadow is sharp, farther out it is soft, and more so
+  // under a big sun
+  float turn = 6.2832 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+  float gap = 0.0, hits = 0.0;
+  if (dist < 60.0 && uFine > 0.5) {
+    for (int i = 0; i < 6; i++) {
+      float r = sqrt((float(i) + 0.5) / 6.0) * 14.0, a = turn + float(i) * 2.39996;
+      float z = texture2D(uShadow, c.xy + vec2(cos(a), sin(a)) * r / 2048.0).r;
+      float in_ = step(z, c.z - 0.0016);
+      gap += (c.z - z) * in_;
+      hits += in_;
+    }
+    gap = hits > 0.0 ? gap / hits * 699.0 : 0.0;
+  }
+  // metres of soft edge, in dots of the shadow picture
+  float wide = clamp(gap * uSunSize * 2.0 * 11.6, 1.5, 16.0);
+  float slack = 0.0008 + 0.00022 * wide;
   float sum = 0.0;
   // a spiral of looks, turned a little from pixel to pixel: soft edges without steps
-  float turn = 6.2832 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-  for (int i = 0; i < 9; i++) {
-    float r = sqrt((float(i) + 0.5) / 9.0) * 2.3, a = turn + float(i) * 2.39996;
-    sum += step(c.z - 0.0011, texture2D(uShadow, c.xy + vec2(cos(a), sin(a)) * r / 2048.0).r);
+  for (int i = 0; i < 12; i++) {
+    float r = sqrt((float(i) + 0.5) / 12.0) * wide, a = turn + float(i) * 2.39996;
+    sum += step(c.z - slack, texture2D(uShadow, c.xy + vec2(cos(a), sin(a)) * r / 2048.0).r);
   }
-  return mix(sum / 9.0, 1.0, smoothstep(65.0, 85.0, dist));
+  return mix(sum / 12.0, 1.0, smoothstep(65.0, 85.0, dist));
 }
 `;
 
@@ -218,12 +235,13 @@ uniform float uDunes;
 uniform vec2 uDuneDir;
 varying vec3 vP;
 varying vec3 vN;
-// tilts n as if the surface stood out by h metres
-vec3 bump(vec3 n, vec3 p, float h) {
+// how h rises along the surface. Only for what follows the place itself: anything made from the normal jumps from one
+// triangle to the next
+vec3 slope(vec3 p, float h) {
   vec3 px = dFdx(p), py = dFdy(p);
-  vec3 a = cross(py, n), b = cross(n, px);
-  float det = dot(px, a);
-  return normalize(abs(det) * n - sign(det) * (dFdx(h) * a + dFdy(h) * b));
+  vec3 m = cross(px, py);
+  float area = dot(m, m);
+  return (dFdx(h) * cross(py, m) + dFdy(h) * cross(m, px)) / max(area, 1e-12);
 }
 float grain(vec2 p, float z) { return texture(uNoise, vec3(p, z), -1.4).r; } // sharper than the default: the ground is seen edge-on
 void main() {
@@ -274,7 +292,9 @@ void main() {
   vec3 stone = mix(uLow * 0.74, uPeak * 0.95, smoothstep(0.3, 0.72, layer)) * (0.66 + 0.42 * gully + 0.3 * (rough - 0.5) * (f0 + 0.3));
   float bare = rock * (1.0 - soft);
   col = mix(col, stone, bare);
-  n = bump(n, p, bare * ((gully * 11.0 + layer * 7.0) * f0 + rough * 2.4 * exp(-dist / 500.0)) + (1.0 - bare) * wide * 9.0 * f0 * (1.0 - 0.7 * soft));
+  vec3 rise = mix(slope(p, wide) * 9.0 * f0 * (1.0 - 0.7 * soft), slope(p, gully * 11.0 + layer * 7.0) * f0 + slope(p, rough) * 2.4 * exp(-dist / 500.0), bare);
+  float much = length(rise);
+  n = normalize(n - rise * min(1.0, 0.8 / max(much, 1e-6)));
   if (uLife > 0.0) {
     float sit = p.y - uSea;
     float green = uLife * (1.0 - smoothstep(0.16, 0.34, steep + 0.1 * (a1 - 0.5))) * smoothstep(2.2, 5.5, sit + 3.0 * mid) * (1.0 - smoothstep(uSnow * 0.55, uSnow * 0.85, p.y + 90.0 * wide));
@@ -421,11 +441,28 @@ void main() {
   float dist = length(vP - uEye);
   vec3 v = normalize(uEye - vP);
   if (uLava > 0.5) {
-    float a = texture(uNoise, vec3(vP.xz / 31.0 + uTime * 0.0021, uTime * 0.002)).g;
-    float b = texture(uNoise, vec3(vP.xz / 6.5 - uTime * 0.003, 0.5)).r;
-    float hot = smoothstep(0.62, 0.95, a + 0.25 * (b - 0.5));
-    vec3 c = mix(vec3(0.07, 0.03, 0.02) * (0.6 + b), vec3(1.0, 0.33, 0.04), hot) + vec3(0.4, 0.4, 0.12) * pow(hot, 5.0);
-    c += vec3(0.22, 0.045, 0.0) * (1.0 - hot);
+    // plates of cooled crust adrift on the melt. Bent by slow, wide noise and laid over each other at sizes that don't
+    // fit together, so that no pattern shows
+    vec2 far_ = vec2(texture(uNoise, vec3(vP.xz / 410.0, 0.13)).r, texture(uNoise, vec3(vP.zx / 370.0, 0.71)).r) - 0.5;
+    vec2 q = vP.xz + far_ * 55.0 + uTime * vec2(0.09, 0.05);
+    vec2 t = mat2(0.83, 0.56, -0.56, 0.83) * q;
+    float b0 = texture(uNoise, vec3(t / 6.5 - uTime * 0.003, 0.5)).r;
+    float b = b0;
+    b += (texture(uNoise, vec3(q / 1.9, 0.3)).r - 0.5) * 0.8 * exp(-dist / 30.0);
+    float a = texture(uNoise, vec3(q / 37.0, 0.2 + far_.x + uTime * 0.002)).g + 0.22 * (b - 0.5);
+    float a2 = texture(uNoise, vec3(t / 13.7, 0.6 + far_.y)).g + 0.2 * (b - 0.5);
+    float open_ = smoothstep(0.3, 0.7, texture(uNoise, vec3(q / 160.0, 0.4)).r);
+    float line = smoothstep(0.7, 0.97, a), thin = smoothstep(0.8, 0.98, a2) * exp(-dist / 160.0);
+    float heat = clamp(max(line, thin * 0.7) + smoothstep(0.62, 0.95, open_) * smoothstep(0.4, 0.75, a), 0.0, 1.0);
+    heat *= 0.82 + 0.18 * sin(uTime * 0.8 + 14.0 * far_.x + 5.0 * b);
+    // crust that the sun and the glow beside it light up; it dips toward the cracks
+    float e = 0.02;
+    vec2 g = vec2(texture(uNoise, vec3(t / 6.5 - uTime * 0.003 + vec2(e, 0.0), 0.5)).r, texture(uNoise, vec3(t / 6.5 - uTime * 0.003 + vec2(0.0, e), 0.5)).r) - b0;
+    vec3 n = normalize(vec3(-g.x * 3.0, 1.0, -g.y * 3.0));
+    vec3 c = vec3(0.075, 0.06, 0.055) * (0.55 + 0.9 * b) * light(n, 1.0);
+    c += vec3(0.5, 0.07, 0.008) * smoothstep(0.35, 0.95, max(a, a2 * 0.9)) * 0.55;
+    // hotter is brighter and yellower
+    c = mix(c, vec3(1.05, 0.2 + 0.62 * heat * heat, 0.02 + 0.4 * pow(heat, 5.0)), smoothstep(0.04, 0.55, heat));
     gl_FragColor = vec4(shoulder(haze(c, vP, dist)), 1.0);
   } else {
     float e = 0.35 + dist * 0.004;
@@ -627,6 +664,55 @@ void main() {
   float far = 1.0 - exp(-dist / 90000.0);
   c = mix(c, uHorizon * dayLight(), far * 0.6);
   gl_FragColor = vec4(shoulder(c), a * uShow * 0.94 * smoothstep(40.0, 500.0, dist) * (1.0 - smoothstep(60000.0, 190000.0, dist)));
+  #include <logdepthbuf_fragment>
+}
+`;
+
+/** What hangs in still air: pollen and glowing insects, embers over lava, ice crystals, dust in the sun. */
+export const MOTES_V = /* glsl */ `
+${HEAD_V}
+attribute vec4 aSeed;
+uniform vec3 uBox, uDrift;
+uniform vec2 uDuneDir;
+uniform float uTime, uPixels, uSizeM, uWander;
+varying vec4 vMote; // a number of its own, how well it is seen, how high up in the box, another number
+void main() {
+  vec3 move = vec3(uDuneDir.x, 0.0, uDuneDir.y) * uDrift.x + vec3(0.0, uDrift.y, 0.0);
+  vec3 at = aSeed.xyz * uBox + move * uTime * (0.6 + 0.8 * aSeed.w);
+  at += uWander * vec3(sin(uTime * 0.7 + aSeed.w * 60.0), 0.5 * sin(uTime * 0.9 + aSeed.x * 60.0), cos(uTime * 0.6 + aSeed.y * 60.0));
+  vec3 p = mod(at - uEye, uBox) - uBox * 0.5;
+  float d = length(p);
+  vMote = vec4(aSeed.w, smoothstep(0.5, 1.6, d) * (1.0 - smoothstep(uBox.x * 0.3, uBox.x * 0.5, d)), (p.y + uBox.y * 0.5) / uBox.y, fract(aSeed.w * 77.0));
+  gl_Position = projectionMatrix * viewMatrix * vec4(p + uEye, 1.0);
+  gl_PointSize = clamp(uSizeM * (0.6 + 0.9 * vMote.w) * uPixels / max(gl_Position.w, 0.3), 1.6, 34.0);
+  #include <logdepthbuf_vertex>
+}
+`;
+export const MOTES_F = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_fragment>
+precision highp sampler3D;
+uniform vec3 uEye;
+uniform float uTime, uStorm, uMode; // 0 dust, 1 life, 2 embers, 3 ice
+uniform vec3 uTint;
+varying vec4 vMote;
+${AIR}
+void main() {
+  vec2 p = gl_PointCoord * 2.0 - 1.0;
+  float r = dot(p, p);
+  if (r > 1.0) discard;
+  float soft = (1.0 - r) * (1.0 - r);
+  float day = dayLight();
+  vec3 c;
+  if (uMode > 2.5) c = mix(vec3(1.0), uSunColor, 0.4) * pow(0.5 + 0.5 * sin(uTime * (2.0 + 3.0 * vMote.w) + vMote.x * 90.0), 12.0) * 1.3 * day;
+  else if (uMode > 1.5) c = mix(vec3(1.0, 0.24, 0.03), vec3(1.0, 0.72, 0.25), vMote.w) * (0.6 + 0.4 * sin(uTime * 7.0 + vMote.x * 90.0)) * (1.0 - 0.7 * vMote.z) * 1.4;
+  else {
+    c = uTint * uSunColor * 0.3 * day * smoothstep(-0.02, 0.1, uSun.y);
+    // after dark some of them shine by themselves, on and off
+    float lit = uMode * step(0.6, vMote.x) * pow(0.5 + 0.5 * sin(uTime * (0.7 + vMote.w) + vMote.x * 200.0), 4.0) * (1.0 - smoothstep(-0.12, 0.1, uSun.y));
+    c += mix(vec3(0.5, 1.0, 0.25), vec3(0.3, 0.85, 1.0), step(0.5, vMote.w)) * lit * 1.6;
+  }
+  gl_FragColor = vec4(c * soft * vMote.y * (1.0 - smoothstep(0.1, 0.5, uStorm) * step(uMode, 1.5)), 0.0);
   #include <logdepthbuf_fragment>
 }
 `;

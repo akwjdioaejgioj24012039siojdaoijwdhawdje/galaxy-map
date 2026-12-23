@@ -203,16 +203,24 @@ interface Tile {
   used: number;
 }
 
-const INDEX = ((): BufferAttribute => {
+/** Two triangles for each square, split along the diagonal on which the ground around it bends less: so ridges and gullies follow the edges of triangles
+ *  instead of zigzagging across them. */
+export function squares(h: Float32Array): Uint16Array {
   const row = N + 3; // one ring outside: the skirt that hides gaps between tiles of different size
-  const idx: number[] = [];
+  const idx = new Uint16Array((N + 2) ** 2 * 6);
+  let k = 0;
+  // how much the line from i to j turns, with the corners before and after it
+  const bend = (i: number, j: number): number => Math.abs(h[i - (j - i)] - h[i] - h[j] + h[j + (j - i)]);
   for (let z = 0; z < N + 2; z++)
     for (let x = 0; x < N + 2; x++) {
       const i = z * row + x;
-      idx.push(i, i + row, i + 1, i + 1, i + row, i + row + 1);
+      const [a, b, c, d] = [i, i + 1, i + row, i + row + 1];
+      const inner = x > 0 && z > 0 && x < N + 1 && z < N + 1;
+      idx.set((inner ? bend(b, c) <= bend(a, d) : Math.abs(h[b] - h[c]) <= Math.abs(h[a] - h[d])) ? [a, c, b, b, c, d] : [a, c, d, a, d, b], k);
+      k += 6;
     }
-  return new BufferAttribute(new Uint16Array(idx), 1);
-})();
+  return idx;
+}
 
 /** The ground around you: tiles that get finer toward your feet, made as they are needed. */
 export class TileField {
@@ -269,7 +277,7 @@ export class TileField {
         nor[k + 2] = nz / len;
       }
     const g = new BufferGeometry();
-    g.setIndex(INDEX);
+    g.setIndex(new BufferAttribute(squares(h), 1));
     g.setAttribute('position', new BufferAttribute(pos, 3));
     g.setAttribute('normal', new BufferAttribute(nor, 3));
     const drop = this.bend * (size * 2) ** 2;

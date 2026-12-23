@@ -1,5 +1,5 @@
 import {
-  AdditiveBlending, LinearFilter, Mesh, NoBlending, OrthographicCamera, PlaneGeometry, Scene, ShaderMaterial, SRGBColorSpace, Vector2, WebGLRenderTarget, type Texture, type WebGLRenderer,
+  AdditiveBlending, DepthTexture, FloatType, LinearFilter, Mesh, NoBlending, OrthographicCamera, PlaneGeometry, Scene, ShaderMaterial, SRGBColorSpace, Vector2, WebGLRenderTarget, type Texture, type WebGLRenderer,
 } from 'three';
 
 /** The finishing touches on every picture: a soft glow around what is bright, smooth edges, a little contrast and fine
@@ -15,11 +15,31 @@ export interface Look {
   contrast: number;
   /** smooth the edges of solid things (points of light don't need it) */
   smooth: boolean;
+  /** what dark and bright parts are multiplied by */
+  shade: [number, number, number];
+  light: [number, number, number];
+  /** 0..1: how much pale colours are strengthened */
+  vivid: number;
+  /** 0..1: how much glaring greens are calmed */
+  calm: number;
+}
+
+/** Sharp at one distance, blurred in front of it and behind it. For photos. */
+export interface Lens {
+  /** 0..1 */
+  blur: number;
+  /** the place in the picture that is sharp, 0..1 from the lower left */
+  x: number;
+  y: number;
+  /** the camera's far limit, needed to read distances */
+  far: number;
+  /** more samples, for a picture that is kept */
+  fine: boolean;
 }
 export const LOOKS = {
-  galaxy: { glow: 1.1, from: 0.2, points: true, contrast: 0, smooth: false },
-  space: { glow: 0.8, from: 0.62, points: false, contrast: 0.12, smooth: true },
-  ground: { glow: 0.5, from: 0.8, points: false, contrast: 0.22, smooth: true },
+  galaxy: { glow: 1.1, from: 0.2, points: true, contrast: 0, smooth: false, shade: [1, 1, 1], light: [1, 1, 1], vivid: 0.35, calm: 0 },
+  space: { glow: 0.8, from: 0.62, points: false, contrast: 0.12, smooth: true, shade: [0.96, 1, 1.06], light: [1.02, 1.01, 0.98], vivid: 0.14, calm: 0 },
+  ground: { glow: 0.5, from: 0.8, points: false, contrast: 0.22, smooth: true, shade: [0.93, 0.99, 1.12], light: [1.05, 1.01, 0.95], vivid: 0.06, calm: 0.3 },
 } as const satisfies Record<string, Look>;
 export type LookName = keyof typeof LOOKS;
 
@@ -85,16 +105,87 @@ void main() {
   gl_FragColor = vec4(c / 16.0 * uGain, 1.0);
 }
 `;
+const FOCUS_V = /* glsl */ `
+uniform sampler2D tDepth;
+uniform vec2 uFocus;
+uniform float uFar;
+varying vec2 vUv;
+flat varying float vSharp;
+float away(vec2 at) {
+  float d = texture2D(tDepth, at).r;
+  return d >= 1.0 ? uFar : exp2(d * log2(uFar + 1.0)) - 1.0;
+}
+void main() {
+  vUv = uv;
+  // the nearest of a few reads, so that thin things can be hit
+  vec2 e = vec2(0.004, 0.006);
+  vSharp = max(0.3, min(away(uFocus), min(min(away(uFocus + e), away(uFocus - e)), min(away(uFocus + vec2(e.x, -e.y)), away(uFocus - vec2(e.x, -e.y))))));
+  gl_Position = vec4(position.xy, 0.0, 1.0);
+}
+`;
+/** Each pixel gathers those around it whose own blur reaches this far. */
+const FOCUS_F = /* glsl */ `
+uniform sampler2D tMap;
+uniform sampler2D tDepth;
+uniform vec2 uTexel;
+uniform float uFar;
+uniform float uMost; // widest blur, pixels
+uniform float uTaps;
+varying vec2 vUv;
+flat varying float vSharp;
+float away(vec2 at) {
+  float d = texture2D(tDepth, at).r;
+  return d >= 1.0 ? uFar : exp2(d * log2(uFar + 1.0)) - 1.0;
+}
+float blurAt(float d) { return uMost * clamp(abs(1.0 - vSharp / max(d, 0.05)), 0.0, 1.0); }
+void main() {
+  float here = away(vUv);
+  float mine = blurAt(here);
+  vec3 sum = texture2D(tMap, vUv).rgb;
+  float all = 1.0;
+  float turn = 6.2832 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+  for (int i = 0; i < 96; i++) {
+    if (float(i) >= uTaps) break;
+    float r = sqrt((float(i) + 0.5) / uTaps) * uMost;
+    float a = turn + float(i) * 2.39996;
+    vec2 at = vUv + vec2(cos(a), sin(a)) * r * uTexel;
+    float d = away(at);
+    float b = blurAt(d);
+    // what lies behind doesn't spill over sharp things in front of it
+    if (d > here) b = min(b, mine * 2.0);
+    vec3 c = texture2D(tMap, at).rgb;
+    float m = max(c.r, max(c.g, c.b));
+    float w = smoothstep(r - 1.0, r + 1.0, b) * (1.0 + 3.0 * m * m * m * m); // small lights open into discs
+    sum += c * w;
+    all += w;
+  }
+  gl_FragColor = vec4(sum / all, 1.0);
+}
+`;
 const FINISH = /* glsl */ `
 uniform sampler2D tMap;
 uniform sampler2D tGlow;
 uniform float uGlow;
 uniform float uContrast;
+uniform vec3 uShade;
+uniform vec3 uLight;
+uniform float uVivid;
+uniform float uCalm;
 varying vec2 vUv;
 void main() {
   vec3 c = min(texture2D(tMap, vUv).rgb, 1.0);
   vec3 g = texture2D(tGlow, vUv).rgb * uGlow;
   c += (1.0 - exp(-g)) * (1.0 - c);
+  // greens that glare
+  float over = max(0.0, c.g - max(c.r, c.b)) * uCalm;
+  c += over * vec3(0.3, -0.7, 0.1);
+  // pale colours grow stronger, strong ones stay
+  float grey = dot(c, vec3(0.3, 0.55, 0.15));
+  float high = max(c.r, max(c.g, c.b));
+  float full = (high - min(c.r, min(c.g, c.b))) / max(high, 1e-3);
+  c = max(mix(vec3(grey), c, 1.0 + uVivid * (1.0 - full)), 0.0);
+  c *= mix(uShade, uLight, smoothstep(0.08, 0.7, grey));
+  c = min(c, 1.0);
   c = mix(c, c * c * (3.0 - 2.0 * c), uContrast);
   vec2 p = vUv - 0.5;
   c *= 1.0 - 0.32 * uContrast * smoothstep(0.12, 0.5, dot(p, p));
@@ -106,6 +197,9 @@ void main() {
 export class Post {
   /** 0 off, 1 without smooth edges, 2 everything */
   level = 2;
+  /** set while a view is taken through a lens with a focus */
+  lens: Lens | null = null;
+  private soft: WebGLRenderTarget | null = null;
   private target: WebGLRenderTarget | null = null;
   private smooth = false;
   private readonly chain: WebGLRenderTarget[] = [];
@@ -115,7 +209,8 @@ export class Post {
   private readonly bright = pass(BRIGHT, { uFrom: { value: 1 }, uPoints: { value: 0 } });
   private readonly down = pass(DOWN);
   private readonly up = pass(UP, { uGain: { value: 1 } }, true);
-  private readonly finish = pass(FINISH, { tGlow: { value: null }, uGlow: { value: 1 }, uContrast: { value: 0 } });
+  private readonly finish = pass(FINISH, { tGlow: { value: null }, uGlow: { value: 1 }, uContrast: { value: 0 }, uShade: { value: null }, uLight: { value: null }, uVivid: { value: 0 }, uCalm: { value: 0 } });
+  private readonly focus = pass(FOCUS_F, { tDepth: { value: null }, uFocus: { value: new Vector2() }, uFar: { value: 1 }, uMost: { value: 0 }, uTaps: { value: 30 } }, false, FOCUS_V);
   private readonly size = new Vector2();
   private busy = false;
 
@@ -127,16 +222,19 @@ export class Post {
   /** Everything `draw` puts on the canvas, finished as `look` says. */
   view(name: LookName, draw: () => void): void {
     const r = this.renderer;
-    if (this.level < 1 || this.busy || r.getRenderTarget()) return draw();
+    const lens = name === 'ground' && this.lens && this.lens.blur > 0 ? this.lens : null;
+    if ((this.level < 1 && !lens) || this.busy || r.getRenderTarget()) return draw();
     const look: Look = LOOKS[name];
     r.getDrawingBufferSize(this.size);
-    this.fit(this.size.x, this.size.y, look.smooth && this.level > 1);
+    this.fit(this.size.x, this.size.y, look.smooth && this.level > 1, !!lens);
     const target = this.target!;
+    let picture = target;
     this.busy = true;
     try {
       r.setRenderTarget(target);
       draw();
-      this.glow(target.texture, look);
+      if (lens) this.blur(target, (picture = this.soft!), lens);
+      this.glow(picture.texture, look);
     } finally {
       this.busy = false;
       r.setRenderTarget(null);
@@ -145,7 +243,21 @@ export class Post {
     u.tGlow.value = this.chain[0].texture;
     u.uGlow.value = look.glow;
     u.uContrast.value = look.contrast;
-    this.run(this.finish, target.texture, target.width, target.height, null);
+    u.uShade.value = look.shade;
+    u.uLight.value = look.light;
+    u.uVivid.value = look.vivid;
+    u.uCalm.value = look.calm;
+    this.run(this.finish, picture.texture, picture.width, picture.height, null);
+  }
+
+  private blur(from: WebGLRenderTarget, to: WebGLRenderTarget, lens: Lens): void {
+    const u = this.focus.uniforms;
+    u.tDepth.value = from.depthTexture;
+    (u.uFocus.value as Vector2).set(lens.x, lens.y);
+    u.uFar.value = lens.far;
+    u.uMost.value = lens.blur * 0.028 * from.height;
+    u.uTaps.value = lens.fine ? 90 : 36;
+    this.run(this.focus, from.texture, from.width, from.height, to);
   }
 
   private glow(from: Texture, look: Look): void {
@@ -169,9 +281,9 @@ export class Post {
     r.autoClear = clear;
   }
 
-  private fit(w: number, h: number, smooth: boolean): void {
+  private fit(w: number, h: number, smooth: boolean, lens: boolean): void {
     if (w * h > MAX_SMOOTH) smooth = false;
-    if (this.target && this.target.width === w && this.target.height === h && this.smooth === smooth) return;
+    if (this.target && this.target.width === w && this.target.height === h && this.smooth === smooth && !!this.soft === lens) return;
     this.dispose();
     this.smooth = smooth;
     this.target = new WebGLRenderTarget(w, h, { samples: smooth ? SAMPLES : 0, depthBuffer: true, colorSpace: SRGBColorSpace, minFilter: LinearFilter, magFilter: LinearFilter });
@@ -179,20 +291,29 @@ export class Post {
     // made for screen colours.
     this.target.texture.internalFormat = 'RGBA8'; // no conversion on the way in or out
     (this.target as { isXRRenderTarget?: boolean }).isXRRenderTarget = true;
+    if (lens) {
+      this.target.depthTexture = new DepthTexture(w, h, FloatType);
+      this.soft = new WebGLRenderTarget(w, h, { depthBuffer: false, colorSpace: SRGBColorSpace, minFilter: LinearFilter, magFilter: LinearFilter });
+      this.soft.texture.internalFormat = 'RGBA8';
+      (this.soft as { isXRRenderTarget?: boolean }).isXRRenderTarget = true;
+    }
     this.chain.push(...glowSizes(w, h).map(([a, b]) => new WebGLRenderTarget(a, b, { depthBuffer: false })));
   }
 
   /** Lets go of the memory; the next picture takes new. */
   dispose(): void {
+    this.target?.depthTexture?.dispose();
     this.target?.dispose();
+    this.soft?.dispose();
+    this.soft = null;
     this.target = null;
     for (const t of this.chain.splice(0)) t.dispose();
   }
 }
 
-function pass(fragmentShader: string, uniforms: Record<string, { value: unknown }> = {}, add = false): ShaderMaterial {
+function pass(fragmentShader: string, uniforms: Record<string, { value: unknown }> = {}, add = false, vertexShader = VERT): ShaderMaterial {
   return new ShaderMaterial({
-    vertexShader: VERT,
+    vertexShader,
     fragmentShader,
     uniforms: { tMap: { value: null }, uTexel: { value: new Vector2() }, ...uniforms },
     blending: add ? AdditiveBlending : NoBlending,

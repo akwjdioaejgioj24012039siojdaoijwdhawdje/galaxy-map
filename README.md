@@ -70,6 +70,7 @@ answered `.bin` requests with HTTP 415 when checked.
 - Black holes, nebulae and clusters are in their real places, but the detail of clouds, discs and most small bodies is invented, and says so.
 - Distances of most galaxies come from how fast they move away from us, so they say “about”. Which side of a disc faces us is a guess.
 - The far galaxies fill only the parts of the sky that the surveys have looked at.
+- Colours of stars and galaxies come from measurements but are drawn stronger than the eye would see them. Among the far galaxies, blue ones still make many stars, yellow and red ones are mostly old, and violet ones are quasars.
 - Asteroids and comets follow their real paths, but nothing is where it is today.
 
 ## Credits

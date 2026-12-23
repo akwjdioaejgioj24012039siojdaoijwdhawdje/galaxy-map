@@ -1,7 +1,7 @@
 import { HEAD_F, HEAD_V, LIT, SHADOW_F } from './surfaceShaders';
 
 /** Kinds of surface, in the fourth value of aColor. */
-export const [PAINT, LAMP, GLASS, METAL, NOZZLE] = [0, 1, 2, 3, 4];
+export const [PAINT, LAMP, GLASS, METAL, NOZZLE, CABIN, SCREEN] = [0, 1, 2, 3, 4, 5, 6];
 /** Where the engines end, and how wide they are there. */
 export const ENGINE = { x: 1.78, y: 0.16, z: 4.3, r: 0.37 };
 
@@ -10,6 +10,8 @@ const n = (v: number): string => v.toFixed(3);
 export const SHIP_V = /* glsl */ `
 ${HEAD_V}
 attribute vec4 aColor;
+attribute float aOpen;
+varying float vOpen;
 varying vec3 vP;
 varying vec3 vN;
 varying vec3 vO;
@@ -22,15 +24,46 @@ void main() {
   vNo = normal;
   vN = normalize(mat3(modelMatrix) * normal);
   vColor = aColor;
+  vOpen = aOpen;
   gl_Position = projectionMatrix * viewMatrix * vec4(bent(w.xyz), 1.0);
   #include <logdepthbuf_vertex>
+}
+`;
+/** How real materials throw back light: by how rough they are, and whether they are metal. */
+const PBR = /* glsl */ `
+uniform vec3 uMid, uGreen;
+uniform float uLife;
+// the shine of the sun on a surface (GGX)
+float ggx(vec3 n, vec3 v, float rough) {
+  vec3 h = normalize(uSun + v);
+  float a2 = sq(rough * rough);
+  float nh = max(dot(n, h), 0.0), nv = max(dot(n, v), 1e-3), nl = max(dot(n, uSun), 0.0);
+  float d = a2 / (PI * sq(nh * nh * (a2 - 1.0) + 1.0));
+  float k = sq(rough + 1.0) / 8.0;
+  return d * nl / (4.0 * mix(nl, 1.0, k) * mix(nv, 1.0, k) + 1e-4);
+}
+vec3 fresnel(vec3 f0, float nv, float rough) { return f0 + (max(vec3(1.0 - rough), f0) - f0) * pow(1.0 - nv, 5.0); }
+// what is around: ground below, sky above, clouds in it. Rough surfaces see it blurred.
+vec3 surroundings(vec3 r, float rough) {
+  float sunUp = smoothstep(-0.02, 0.2, uSun.y);
+  vec3 soil = mix(uMid, uGreen, 0.8 * uLife);
+  soil = 0.8 * mix(soil, vec3(dot(soil, vec3(0.33))), 0.4) * (uSunColor * sunUp * (0.35 + 0.4 * max(uSun.y, 0.0)) + uHorizon * uVeil * dayLight() * 0.3 + 0.02);
+  vec3 up = normalize(vec3(r.x, abs(r.y) + 0.01 + 0.5 * rough, r.z));
+  vec3 sky = airColor(up);
+  if (uClouds > 0.0 && uClouds < 0.99) {
+    float c = texture(uNoise, vec3(up.xz / (up.y + 0.09) * 0.16, 0.2), 1.0 + 4.0 * rough).r;
+    sky = mix(sky, uCloudColor * dayLight() * 0.85, smoothstep(0.6 - 0.3 * uClouds - 0.15 * rough, 0.85 - 0.25 * uClouds + 0.15 * rough, c) * 0.75 * uVeil);
+  }
+  return mix(soil, sky + 0.012, smoothstep(-0.08 - 0.5 * rough, 0.08 + 0.5 * rough, r.y));
 }
 `;
 export const SHIP_F = /* glsl */ `
 ${HEAD_F}
 ${SHADOW_F}
 ${LIT}
+${PBR}
 uniform float uThrust, uHeat, uTime;
+varying float vOpen;
 varying vec3 vP;
 varying vec3 vN;
 varying vec3 vO;
@@ -63,7 +96,7 @@ void main() {
   float px = max(length(fwidth(vO)), 1e-4);
   float near = 1.0 - smoothstep(0.008, 0.06, px);
   vec3 col = vColor.rgb;
-  float shiny = 0.0, rough = 60.0, glow = 0.0;
+  float rough = 0.6, metalness = 0.0, coat = 0.0, strip = 0.0;
   if (paint > 0.5) {
     float side = abs(vO.x);
     float light_ = step(0.4, col.r);
@@ -91,37 +124,54 @@ void main() {
     // scorched by coming down through the air
     col *= 1.0 - 0.55 * (1.0 - smoothstep(-6.2, -4.9, vO.z + 0.5 * grime));
     col *= 1.0 - 0.6 * seam * mix(0.12, 1.0, near);
-    shiny = 0.05;
+    // lacquer over the paint, dull where it is worn or dirty
+    rough = mix(0.62, 0.42, light_) + 0.2 * (grime - 0.5) + 0.15 * step(0.955, fine.y);
+    float bare_ = smoothstep(0.66, 0.7, chips) * near * light_;
+    metalness = 0.8 * bare_;
+    coat = light_ * (1.0 - bare_) * (1.0 - 0.45 * smoothstep(0.3, 0.7, grime)) * (1.0 - seam * near);
+    // glowing strips along the sides and round the engines, brighter when it's dark
+    strip = band(vO.y, 0.005, 0.035, px * 0.6) * band(vO.z, -3.1, 1.3, 0.02) * step(side, 1.3) * step(0.8, a.x) * step(0.03, fract(vO.z * 1.4));
+    strip += band(vO.z, -0.24, -0.16, px * 0.6) * step(1.2, side) * step(side, 2.5) * (1.0 - light_);
+    // the floor of the cockpit
+    vec2 in_ = vec2(side / 0.47, (vO.z + 1.75) / 1.6);
+    if (dot(in_, in_) < 1.0 && a.y > 0.6 && vO.y > 0.3) { col = vec3(0.022); rough = 0.85; coat = 0.0; metalness = 0.0; strip = 0.0; }
   } else if (metal > 0.5) {
     float ribs = 0.5 + 0.5 * cos(atan(vO.y - ${n(ENGINE.y)}, abs(vO.x) - ${n(ENGINE.x)}) * 18.0);
     float tail = smoothstep(3.25, 4.3, vO.z) * step(1.2, abs(vO.x)) * step(abs(vO.x), 2.4);
     col *= mix(1.0, 0.55 + 0.6 * smoothstep(0.1, 0.5, ribs), tail);
     // steel turns straw, then blue, with heat
     col *= mix(vec3(1.0), mix(vec3(1.05, 0.82, 0.55), vec3(0.55, 0.62, 0.95), smoothstep(0.45, 0.95, tail)), tail);
-    shiny = 0.38;
-    rough = 34.0;
-  } else if (glass > 0.5) {
-    // struts of the canopy
-    float arch = min(abs(vO.z + 2.55), abs(vO.z + 1.05));
-    float frame = 1.0 - smoothstep(0.045, 0.045 + px * 1.5, min(arch, abs(vO.x) + 0.02));
-    glass = 1.0 - frame;
-    col = mix(col, vec3(0.16, 0.165, 0.17), frame);
-    shiny = 0.05;
+    metalness = 1.0;
+    col = min(col * 1.75, 1.0);
+    rough = mix(0.24, 0.42, tail);
+  } else if (kind > 4.5 && kind < 5.5) {
+    rough = 0.45;
   }
   float shade = sunlight(vP + n * 0.09, dist);
-  float f = pow(1.0 - max(dot(n, v), 0.0), 5.0);
+  float open_ = mix(0.35, 1.0, vOpen);
+  float nv = max(dot(n, v), 1e-3);
   vec3 r = reflect(-v, n);
-  vec3 low = mix(uHorizon * uVeil * 0.35, uSunColor * 0.12, 0.4) * dayLight();
-  vec3 sky = mix(low, airColor(normalize(vec3(r.x, abs(r.y) + 0.01, r.z))), smoothstep(-0.12, 0.12, r.y));
-  float shine = mix(shiny + 0.4 * f, 0.14 + 0.8 * f, glass);
-  vec3 c = mix(col * light(n, shade) * (0.78 + 0.22 * smoothstep(-0.7, 0.5, vNo.y)), (sky + 0.02) * mix(vec3(1.0), col * 2.0, metal), shine);
-  vec3 h = normalize(uSun + v);
-  c += uSunColor * pow(max(dot(n, h), 0.0), mix(rough, 520.0, glass)) * mix(0.3 + 0.6 * metal, 2.4, glass) * shade * smoothstep(-0.012, 0.035, uSun.y);
+  float high = smoothstep(-0.012, 0.035, uSun.y) * (1.0 - 0.88 * step(0.99, uClouds));
+  vec3 f0 = mix(vec3(0.04), col, metalness);
+  vec3 f = fresnel(f0, nv, rough);
+  // the matt part, the shine of the material, then of the lacquer on it
+  vec3 c = col * (1.0 - metalness) * (1.0 - f) * light(n, shade) * open_ * (0.86 + 0.14 * smoothstep(-0.7, 0.5, vNo.y));
+  float spot = ggx(n, v, rough);
+  c += f * (surroundings(r, rough) * open_ + uSunColor * min(spot * 1.5, 6.0) * shade * high);
+  if (coat > 0.0) {
+    float fc = (0.04 + 0.96 * pow(1.0 - nv, 5.0)) * coat;
+    c = c * (1.0 - fc) + fc * surroundings(r, 0.12) * open_ + uSunColor * min(0.04 * ggx(n, v, 0.16) * 1.5, 3.0) * coat * shade * high;
+  }
+  c += vec3(0.25, 0.75, 1.0) * strip * mix(1.6, 0.55, dayLight());
   // the light of the cockpit, and of the engines on what is near them
-  c += vec3(1.0, 0.62, 0.3) * 0.06 * glass * (1.0 - f) * (1.0 - smoothstep(0.45, 0.95, vO.y));
   vec3 to = vec3((abs(vO.x) - ${n(ENGINE.x)}) , vO.y - ${n(ENGINE.y)}, vO.z - ${n(ENGINE.z + 0.35)});
   c += col * vec3(0.3, 0.6, 1.0) * uThrust * 0.9 / (0.35 + 3.0 * dot(to, to)) * step(0.0, dot(to, to));
-  if (kind > 3.5) {
+  if (kind > 5.5) {
+    // screens in the cockpit: lines of text and a moving trace
+    vec2 q = vec2(vO.x * 90.0, vO.y * 160.0);
+    float text_ = step(0.45, cell(floor(q))) * step(0.3, fract(q.y)) * step(0.35, cell(vec2(floor(q.y), floor(uTime * 0.7))));
+    c = vColor.rgb * (0.3 + 1.1 * text_);
+  } else if (kind > 3.5 && kind < 4.5) {
     // inside the engine: dark at the lip, white hot at the back
     float deep = 1.0 - smoothstep(3.45, ${n(ENGINE.z)}, vO.z);
     float swirl = 0.95 + 0.05 * sin(atan(vO.y - ${n(ENGINE.y)}, abs(vO.x) - ${n(ENGINE.x)}) * 9.0 + uTime * 9.0);
@@ -136,6 +186,43 @@ void main() {
   float front = max(dot(n, normalize(vec3(n.x, 0.0, n.z) + 1e-4)), 0.0);
   c += vec3(1.0, 0.42, 0.12) * uHeat * (0.12 + 1.6 * sq(1.0 - max(dot(n, v), 0.0))) * (1.0 - smoothstep(-5.0, 3.0, vO.z)) * (0.75 + 0.5 * texture(uNoise, vec3(vO.xy * 0.4, vO.z * 0.2 + uTime * 2.5)).r) * (0.6 + 0.4 * front);
   gl_FragColor = vec4(shoulder(haze(c, vP, dist)), 1.0);
+  #include <logdepthbuf_fragment>
+}
+`;
+
+/** The canopy: what is behind it shows through, tinted, and the sky lies on it. */
+export const GLASS_F = /* glsl */ `
+${HEAD_F}
+${SHADOW_F}
+${LIT}
+${PBR}
+uniform float uHeat;
+varying vec3 vP;
+varying vec3 vN;
+varying vec3 vO;
+varying vec4 vColor;
+void main() {
+  vec3 v = normalize(uEye - vP);
+  vec3 n = normalize(vN);
+  float dist = length(vP - uEye);
+  float px = max(length(fwidth(vO)), 1e-4);
+  float nv = max(dot(n, v), 1e-3);
+  // the frame that holds it
+  float arch = min(min(abs(vO.z + 2.55), abs(vO.z + 1.05)), abs(vO.z + 0.42));
+  float frame = 1.0 - smoothstep(0.035, 0.035 + px * 1.5, min(arch, abs(vO.x) + 0.012));
+  float shade = sunlight(vP + n * 0.12, dist);
+  float high = smoothstep(-0.012, 0.035, uSun.y) * (1.0 - 0.88 * step(0.99, uClouds));
+  float f = 0.05 + 0.95 * pow(1.0 - nv, 4.0);
+  vec3 shine = f * surroundings(reflect(-v, n), 0.02) + uSunColor * min(0.06 * ggx(n, v, 0.07), 4.0) * shade * high;
+  // a thin gold film takes some of the light, more where you look through it at a slant
+  float dark = mix(0.3, 0.72, pow(1.0 - nv, 1.5));
+  vec3 c = shine + vec3(0.05, 0.034, 0.012) * dark * dayLight();
+  float a = max(dark, f);
+  vec3 bar = vec3(0.17, 0.175, 0.18) * light(n, shade) + 0.08 * surroundings(reflect(-v, n), 0.35);
+  c = mix(c, bar, frame);
+  a = mix(a, 1.0, frame);
+  c += vec3(1.0, 0.42, 0.12) * uHeat * 0.6 * sq(1.0 - nv);
+  gl_FragColor = vec4(shoulder(haze(c, vP, dist)), a);
   #include <logdepthbuf_fragment>
 }
 `;
@@ -215,6 +302,8 @@ void main() {
 export const BLAST_V = /* glsl */ `
 ${HEAD_V}
 attribute vec4 aPuff; // age 0..1, size m, strength, a number of its own
+uniform float uGround;
+varying vec2 vRise; // height of its middle over the ground, and half its size, m
 uniform float uLife;
 uniform float uPixels; // height of the picture over the height of the view at 1 m
 varying vec2 vPuff;
@@ -223,6 +312,7 @@ void main() {
   vec4 mv = viewMatrix * vec4(bent(position), 1.0);
   gl_Position = projectionMatrix * mv;
   gl_PointSize = min(aPuff.y * (0.35 + 1.5 * sqrt(aPuff.x)) * uPixels / max(-mv.z, 0.5), 420.0);
+  vRise = vec2(position.y - uGround, 0.5 * gl_PointSize * max(-mv.z, 0.5) / uPixels);
   vPuff = vec2(aPuff.x, aPuff.z * (1.0 - 0.6 * step(0.05, uLife)) * smoothstep(1.5, 6.0, -mv.z));
   vKey = aPuff.w;
   if (aPuff.z < 0.01 || aPuff.x >= 1.0) gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
@@ -233,11 +323,14 @@ export const BLAST_F = /* glsl */ `
 ${HEAD_F}
 uniform vec3 uDust;
 varying vec2 vPuff;
+varying vec2 vRise;
 varying float vKey;
 void main() {
   vec2 p = gl_PointCoord * 2.0 - 1.0;
   float n = texture(uNoise, vec3(p * 0.22 + vKey * 7.0, vKey + vPuff.x * 0.2)).r;
   float a = (1.0 - smoothstep(0.1, 1.0, length(p) + (n - 0.5) * 0.9)) * sq(1.0 - vPuff.x) * smoothstep(0.0, 0.06, vPuff.x) * vPuff.y;
+  // thins out toward the ground and its own rim, so that neither shows as a line
+  a *= smoothstep(0.0, 0.7 * vRise.y, vRise.x - p.y * vRise.y) * (1.0 - smoothstep(0.7, 1.0, length(p)));
   if (a < 0.004) discard;
   vec3 c = uDust * (uSunColor * (0.75 + 0.35 * n - 0.2 * p.y) * smoothstep(-0.05, 0.1, uSun.y) + uHorizon * uVeil * dayLight() * 0.35 + 0.03);
   gl_FragColor = vec4(shoulder(c), a);

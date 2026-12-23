@@ -90,7 +90,9 @@ void main() {
     clear *= exp(-(g.x * 0.35 + g.y * 5.5) * dt);
     t += dt;
   }
-  col = 1.0 - exp(-col * 1.5);
+  // bright gas keeps its colour instead of going white
+  float most = max(max(col.r, col.g), max(col.b, 1e-4));
+  col = mix(1.0 - exp(-col * 1.5), col * (1.0 - exp(-most * 1.5)) / most, 0.75);
   fragColor = vec4(col, (1.0 - clear) * uCover);
 }
 `;

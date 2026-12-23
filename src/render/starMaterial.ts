@@ -87,7 +87,7 @@ void main() {
   if (r2 > 1.0) discard;
   float core = exp(-r2 * 14.0);
   float halo = exp(-r2 * 3.5) * 0.45 * (1.0 - r2);
-  vec3 col = mix(vColor, vec3(1.0), core * 0.55);
+  vec3 col = mix(vColor, vec3(1.0), core * 0.38);
   gl_FragColor = vec4(col, vAlpha * clamp(core + halo, 0.0, 1.0));
 }
 `;

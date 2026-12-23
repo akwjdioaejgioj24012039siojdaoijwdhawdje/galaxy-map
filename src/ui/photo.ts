@@ -31,6 +31,10 @@ export interface PhotoHost {
   place(): string;
   /** 1 is the usual view, 2 brings everything twice as near */
   setLens(k: number): void;
+  /** whether the background can be blurred here */
+  canBlur(): boolean;
+  /** 0..1 */
+  setBlur(k: number): void;
   /** the picture inside `crop`, larger than the screen */
   take(crop: Crop): Promise<HTMLCanvasElement>;
   save(name: string, data: Blob): Promise<boolean>;
@@ -45,6 +49,8 @@ export class PhotoMode {
   private readonly mask = el('div', 'photo-frame');
   private readonly say = el('span', 'photo-say');
   private readonly lens = document.createElement('input');
+  private readonly blur = document.createElement('input');
+  private readonly blurRow = el('label', 'photo-zoom');
   private readonly caption = document.createElement('input');
   private readonly shoot = el('button', 'primary', 'Save picture') as HTMLButtonElement;
   private hadMenus: string | undefined;
@@ -72,6 +78,12 @@ export class PhotoMode {
     this.lens.addEventListener('input', () => this.host.setLens(Math.exp(Number(this.lens.value))));
     const zoom = el('label', 'photo-zoom');
     zoom.append(el('span', '', 'Zoom'), this.lens);
+    Object.assign(this.blur, { type: 'range', min: '0', max: '1', step: '0.01', value: '0' });
+    this.blur.addEventListener('input', () => {
+      this.host.setBlur(Number(this.blur.value));
+      this.say.textContent = Number(this.blur.value) > 0 ? 'Click what should be sharp' : '';
+    });
+    this.blurRow.append(el('span', '', 'Background blur'), this.blur);
     this.caption.type = 'checkbox';
     const name = el('label', 'photo-name');
     name.append(this.caption, el('span', '', 'Write the name on it'));
@@ -80,7 +92,7 @@ export class PhotoMode {
     done.addEventListener('click', () => this.toggle(false));
     const end = el('div', 'actions');
     end.append(this.shoot, done);
-    this.bar.append(frames, zoom, name, end, this.say);
+    this.bar.append(frames, zoom, this.blurRow, name, end, this.say);
     document.body.append(this.mask, this.bar);
     window.addEventListener('resize', () => this.on && this.layOut());
   }
@@ -93,12 +105,14 @@ export class PhotoMode {
       this.hadMenus = dataset.menus;
       dataset.menus = 'off';
       dataset.photo = 'on';
-      this.lens.value = '0';
+      this.lens.value = this.blur.value = '0';
+      this.blurRow.hidden = !this.host.canBlur();
       this.say.textContent = '';
     } else {
       dataset.menus = this.hadMenus ?? '';
       delete dataset.photo;
       this.host.setLens(1);
+      this.host.setBlur(0);
     }
     this.bar.hidden = this.mask.hidden = !on;
     if (on) this.layOut();
