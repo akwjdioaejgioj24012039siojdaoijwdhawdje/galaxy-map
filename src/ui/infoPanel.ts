@@ -1,3 +1,4 @@
+import { fateOf, type Fate } from '../core/stellarFate';
 import { absMagFromQ, bpRpFromQ, type DecodedStars } from '../data/decode';
 import { HYG_FLAG_HAS_PLANETS, type HygNameEntry } from '../data/hyg';
 import type { SystemRecord } from '../data/systems';
@@ -46,6 +47,11 @@ export interface StarInfo {
   pos: [number, number, number];
   /** label of the button that opens its close-up; null: there is none. Default "Open system". */
   closeUp?: string | null;
+  /** a nebula to fly through */
+  through?: boolean;
+  /** how the star will end, where that can be told */
+  fate?: Fate | null;
+  teff?: number | null;
   /** shown under the facts */
   note?: string;
 }
@@ -155,7 +161,7 @@ export function describeStar(ref: StarRef, ctx: StarContext): StarInfo {
     const o = objectById(ref.id)!;
     return {
       title, lead: `${OBJECT_KIND[o.type]}. ${o.about}`, source: '', generated: false, ids: o.alt.filter((a) => a.replace("'", '’') !== o.name).join('; '), rows: objectRows(o),
-      planets: { text: '', gen: false, names: [] }, pos: o.pos, closeUp: hasCloseUp(o) ? 'See it up close' : null,
+      planets: { text: '', gen: false, names: [] }, pos: o.pos, closeUp: hasCloseUp(o) ? 'See it up close' : null, through: o.type === 'nebula',
       ...(o.type === 'nebula' && { note: 'Its place, size and main colours are real. The detail of the cloud is invented.' }),
       ...(o.type === 'globular' && { note: 'The cluster is real. Its single stars are invented and can’t be selected.' }),
     };
@@ -202,6 +208,8 @@ export function describeStar(ref: StarRef, ctx: StarContext): StarInfo {
         names: ps.map((p) => p.name),
       },
       pos: s.pos,
+      teff: s.teff,
+      fate: fateOf({ absMag: s.absMag, teff: s.teff, mass: s.massSun }),
     };
   }
 
@@ -267,13 +275,17 @@ export function describeStar(ref: StarRef, ctx: StarContext): StarInfo {
   if (system?.star.radius != null) row('Radius', `${sig(system.star.radius)} × Sun`);
 
   const lead = leadText(measuredTeff ?? estTeff, d, system?.planets.length ?? 0, 'known ');
-  return { title, lead, source, generated: false, ids, rows, planets, pos };
+  const teff = measuredTeff ?? estTeff;
+  return { title, lead, source, generated: false, ids, rows, planets, pos, teff, fate: fateOf({ absMag, teff, mass: system?.star.mass }) };
 }
 
 export interface InfoPanelHandlers {
   onFly(ref: StarRef): void;
   /** `planet`: go straight to this planet */
   onOpenSystem(ref: StarRef, planet?: string): void;
+  onThrough(ref: StarRef): void;
+  /** watch how the star ends */
+  onDeath(ref: StarRef, info: StarInfo): void;
   onClose(): void;
 }
 
@@ -306,6 +318,16 @@ export class InfoPanel {
         fly.className = '';
         actions.prepend(open);
       } else actions.append(open);
+    }
+    if (info.through) {
+      const go = el('button', '', 'Fly through it');
+      go.addEventListener('click', () => this.handlers.onThrough(ref));
+      actions.append(go);
+    }
+    if (info.fate) {
+      const end = el('button', '', info.fate.kind === 'supernova' ? 'Blow it up' : 'See how it ends');
+      end.addEventListener('click', () => this.handlers.onDeath(ref, info));
+      actions.append(end);
     }
     nodes.push(actions);
     if (info.planets.names.length) {

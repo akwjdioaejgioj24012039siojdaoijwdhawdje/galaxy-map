@@ -68,6 +68,8 @@ interface Flight {
   ms: number;
   /** turning to a new direction on the way: yaw and pitch from, and change */
   turn: { yaw: number; pitch: number; dYaw: number; dPitch: number } | null;
+  /** a way to follow: where the eye is and what it looks at, at 0..1 */
+  way?: (t: number, eye: Vector3, look: Vector3) => void;
   /** strength of the jump effect (0: an ordinary flight) */
   warp: number;
   resolve: () => void;
@@ -101,6 +103,14 @@ export class Controls {
   /** seconds the movement keys have been held */
   private held = 0;
   private spin = 0;
+  /** circles slowly by itself while nothing else moves it, radians per second */
+  drift = 0;
+  /** the nebula you are in or near: flight is slower there, and goes right through it */
+  cloud: { at: Vector3; radius: number } | null = null;
+  /** the keys circle the focus and go nearer or farther, instead of flying about */
+  circling = false;
+  /** a game controller: -1..1 each */
+  readonly pad = { x: 0, y: 0, up: 0, roll: 0, lookX: 0, lookY: 0, zoom: 0, boost: false };
   private readonly keys = new Set<string>();
   private flight: Flight | null = null;
   /** Pointers currently down (id -> last position): one drags the view, two pinch-zoom. */
@@ -174,6 +184,20 @@ export class Controls {
     });
   }
 
+  /** Along a way of its own, e.g. through a nebula. Resolves to false when it was stopped. */
+  follow(way: NonNullable<Flight['way']>, ms: number): Promise<boolean> {
+    this.cancelFlight();
+    this.turn = null;
+    this.flying = false;
+    return new Promise((resolve) => {
+      const flight: Flight = {
+        from: this.focus.clone(), to: this.focus.clone(), d0: 1, d1: 1, start: performance.now(), ms, turn: null, warp: 0, way, resolve: () => resolve(this.arrived === flight),
+      };
+      this.flight = flight;
+    });
+  }
+  private arrived: Flight | null = null;
+
   /** A jump: turns to face `target`, then goes there in a straight line, stopping `distance` short of it. */
   warpTo(target: Vector3, distance: number): Promise<void> {
     const off = this.camera.position.clone().sub(target);
@@ -200,14 +224,15 @@ export class Controls {
 
   update(dtSec: number): void {
     const f = this.flight;
-    const roll = (this.keys.has('q') ? 1 : 0) - (this.keys.has('e') ? 1 : 0);
+    this.usePad(dtSec);
+    const roll = this.axis('q', 'e', this.pad.roll);
     this.spin += (roll * ROLL_RATE - this.spin) * (1 - Math.exp(-dtSec * 6));
     this.roll = Math.atan2(Math.sin(this.roll + this.spin * dtSec), Math.cos(this.roll + this.spin * dtSec));
     if (f && !roll) this.roll *= Math.exp(-dtSec * 2.5); // arrive upright
     if (f) {
       const t = (performance.now() - f.start) / f.ms;
-      const s = flightAt(f.from, f.to, f.d0, f.d1, t, this.focus);
-      this.distance = s.distance;
+      if (f.way) this.goAlong(f.way, Math.min(1, Math.max(0, t)));
+      else this.distance = flightAt(f.from, f.to, f.d0, f.d1, t, this.focus).distance;
       this.warp = f.warp * warpAt(t);
       if (f.turn) {
         const e = easeInOutCubic(Math.min(1, Math.max(0, t)));
@@ -218,14 +243,16 @@ export class Controls {
       if (t >= 1) {
         this.flight = null;
         this.warp = 0;
+        this.arrived = f;
         f.resolve();
       }
-    } else if (this.keys.size) {
+    } else if (this.keys.size || this.pad.x || this.pad.y || this.pad.up) {
       this.freeFly(dtSec);
     } else {
       this.held = 0;
+      if (this.drift && !this.pointers.size) this.yaw += this.drift * Math.min(dtSec, 0.1);
     }
-    const working = this.held > 0 ? Math.min(1, 0.35 + 0.1 * this.held + (this.keys.has('shift') ? 0.3 : 0)) : 0;
+    const working = this.held > 0 ? Math.min(1, 0.35 + 0.1 * this.held + (this.boosting ? 0.3 : 0)) : 0;
     this.drive += (working - this.drive) * (1 - Math.exp(-dtSec * 4));
     this.apply();
   }
@@ -241,18 +268,63 @@ export class Controls {
     window.removeEventListener('blur', this.onBlur);
   }
 
+  private goAlong(way: NonNullable<Flight['way']>, t: number): void {
+    const eye = this.right;
+    way(t, eye, this.focus);
+    const off = eye.sub(this.focus);
+    this.distance = clampDist(off.length());
+    this.pitch = Math.asin(Math.max(-1, Math.min(1, off.y / this.distance)));
+    this.yaw = Math.atan2(off.x, off.z);
+    this.clampPitch();
+  }
+
+  /** on the way somewhere by itself */
+  get travelling(): boolean {
+    return !!this.flight;
+  }
+
+  private get boosting(): boolean {
+    return this.keys.has('shift') || this.pad.boost;
+  }
+
+  private axis(plus: string, minus: string, pad: number): number {
+    return Math.max(-1, Math.min(1, (this.keys.has(plus) ? 1 : 0) - (this.keys.has(minus) ? 1 : 0) + pad));
+  }
+
+  /** Looking round and zooming with a controller. */
+  private usePad(dt: number): void {
+    const { x, y, up, lookX, lookY, zoom } = this.pad;
+    if (!this.enabled) return;
+    if ((x || y || up || zoom) && this.flight) this.cancelFlight();
+    if ((lookX || lookY) && !this.flight?.warp) this.look(lookX * dt * 1.9, lookY * dt * 1.5);
+    if (zoom) this.zoom(Math.exp(-zoom * dt * 1.6));
+  }
+
+  /** Swing the view, by radians on screen. */
+  private look(dx: number, dy: number): void {
+    const [c, s] = [Math.cos(this.roll), Math.sin(this.roll)];
+    this.yaw -= dx * c + dy * s;
+    this.pitch += dy * c - dx * s;
+    this.clampPitch();
+    if (this.flying) this.pivotOnCamera();
+  }
+
   private freeFly(dt: number): void {
+    if (this.circling) {
+      const k = Math.min(dt, 0.1) * (this.boosting ? 2.5 : 1);
+      this.distance = clampDist(this.distance * Math.exp(-0.7 * k * this.axis('w', 's', this.pad.y)));
+      this.yaw += 0.6 * k * this.axis('d', 'a', this.pad.x);
+      this.pitch += 0.6 * k * this.axis('j', 'k', this.pad.up);
+      this.clampPitch();
+      return;
+    }
     this.camera.getWorldDirection(this.fwd);
     this.right.crossVectors(this.fwd, this.up.copy(this.camera.up).applyAxisAngle(this.fwd, -this.roll)).normalize();
     const move = this.tmp.set(0, 0, 0);
-    if (this.keys.has('w')) move.add(this.fwd);
-    if (this.keys.has('s')) move.sub(this.fwd);
-    if (this.keys.has('d')) move.add(this.right);
-    if (this.keys.has('a')) move.sub(this.right);
-    if (this.keys.has('j')) move.add(this.up);
-    if (this.keys.has('k')) move.sub(this.up);
+    const [ahead, aside, rise] = [this.axis('w', 's', this.pad.y), this.axis('d', 'a', this.pad.x), this.axis('j', 'k', this.pad.up)];
+    move.addScaledVector(this.fwd, ahead).addScaledVector(this.right, aside).addScaledVector(this.up, rise);
     // in open space, up or down alone means a climb or dive at 45 degrees
-    if (this.minSpeed > 0 && move.lengthSq() > 0 && !['w', 'a', 's', 'd'].some((k) => this.keys.has(k))) move.add(this.fwd);
+    if (this.minSpeed > 0 && rise && !ahead && !aside) move.addScaledVector(this.fwd, Math.abs(rise));
     if (move.lengthSq() === 0) {
       this.held = 0; // only Shift, or opposite keys
       return;
@@ -261,8 +333,15 @@ export class Controls {
     const cruise = this.minSpeed * Math.min(MAX_BOOST, 2 ** this.held);
     let speed = Math.max(this.distance * 1.5, cruise);
     let reach = Infinity;
+    const share = Math.min(1, move.length()); // a stick pushed only part of the way
     move.normalize();
-    if (this.target && this.minSpeed > 0) {
+    const c = this.cloud;
+    if (c) {
+      // slow enough to see it go by
+      const away = this.camera.position.distanceTo(c.at) / c.radius;
+      speed = Math.min(speed, c.radius * (0.16 + 0.5 * Math.max(0, away - 1)) * Math.min(3, 1 + 0.4 * this.held));
+    }
+    if (this.target && this.minSpeed > 0 && !(c && this.target.distanceTo(c.at) < 1e-6 * c.radius)) {
       const toStar = this.fwd.copy(this.target).sub(this.camera.position);
       const near = Math.max(NEAREST, toStar.length());
       speed = Math.min(speed, near * NEAR_RATE * Math.min(6, 1 + this.held));
@@ -272,7 +351,8 @@ export class Controls {
         if (this.camera.position.distanceTo(this.target) <= NEAREST) move.addScaledVector(toStar, -toward);
       }
     }
-    if (this.keys.has('shift')) speed *= 5;
+    if (this.boosting) speed *= 5;
+    speed *= share;
     this.held += step;
     this.flying = this.minSpeed > 0;
     this.focus.addScaledVector(move, Math.min(reach, speed * step));
@@ -372,11 +452,7 @@ export class Controls {
     const p = this.pointers.get(e.pointerId);
     if (!p) return;
     if (this.pointers.size === 1 && !this.flight?.warp) {
-      const [dx, dy, c, s] = [e.clientX - p.x, e.clientY - p.y, Math.cos(this.roll), Math.sin(this.roll)];
-      this.yaw -= (dx * c + dy * s) * 0.005;
-      this.pitch += (dy * c - dx * s) * 0.005;
-      this.clampPitch();
-      if (this.flying) this.pivotOnCamera();
+      this.look((e.clientX - p.x) * 0.005, (e.clientY - p.y) * 0.005);
     }
     p.x = e.clientX;
     p.y = e.clientY;

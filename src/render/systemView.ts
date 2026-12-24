@@ -33,7 +33,8 @@ import { Controls } from './controls';
 import { createLocalSky, disposeTree, lightColor, StarGlow, teffColor } from './localSky';
 import { PlanetObject } from './planetMaterial';
 import { Crossfade } from './crossfade';
-import { ObjectView } from './objectView';
+import { ObjectView, type CloseUp } from './objectView';
+import { DEATH_VIEW, DeathView, type DyingStar } from './deathView';
 import { PlanetView } from './planetView';
 import { Belts, CometTail, RockObject } from './smallBodyObjects';
 import { loadSolarMaps, solarMap } from './solarMaps';
@@ -280,6 +281,9 @@ interface PlanetSlot {
   screen: { x: number; y: number; r: number; front: boolean };
 }
 
+/** During a tour the words are at the foot of the page: the picture moves up by this part of its height. */
+export const TOUR_LIFT = 0.1;
+
 const ORBIT_COLOR = 0xb9c0cc;
 const SELECTED_COLOR = 0xffc65c;
 /** The next frame, or 100 ms when the tab is hidden and no frames are drawn. */
@@ -335,6 +339,11 @@ export class SystemView {
   private readonly labels: HTMLElement;
   private readonly fade: Crossfade;
   private readonly objectView: ObjectView;
+  readonly deathView: DeathView;
+  /** what 'object' shows */
+  private closeUp: CloseUp;
+  /** a star has exploded, and the view goes back to Earth to see it */
+  onFromEarth: (() => void) | null = null;
   private belts: Belts | null = null;
   /** true while a new scene is being set up under the still of the old one */
   private paused = false;
@@ -377,6 +386,18 @@ export class SystemView {
     });
     this.surface = new SurfaceView(host.renderer, host.canvas, () => this.back());
     this.objectView = new ObjectView(host.renderer, this.camera, () => this.back());
+    this.closeUp = this.objectView;
+    this.deathView = new DeathView(host.renderer, this.camera, {
+      onBack: () => this.back(),
+      onRemnant: (o) => void this.toRemnant(o),
+      onFromEarth: () => {
+        if (!this.busy) void this.close().then(() => this.onFromEarth?.());
+      },
+    });
+    this.objectView.onLost = () => {
+      this.controls?.setView(new Vector3(), this.objectView.viewDistance, new Vector3(-0.2, -0.16, -1));
+      this.moveIn();
+    };
     this.scene.add(this.sky);
   }
 
@@ -409,18 +430,101 @@ export class SystemView {
     }
   }
 
+  /** The camera of the view that is open. */
+  get camControls(): Controls | null {
+    return this.controls;
+  }
+
+  /** Go to the planet in the middle of the picture. */
+  pickMiddle(): void {
+    const i = this.pickPlanet(innerWidth / 2, innerHeight / 2);
+    if (i >= 0) void this.openPlanet(i);
+  }
+
+  /** Resolves when nothing is being opened or closed. */
+  async settled(): Promise<void> {
+    while (this.busy) await sleep(60);
+  }
+
+  /** One of the planets of the system that is open, by name; '' for all of them. False when that isn't open. */
+  async goToBody(name: string): Promise<boolean> {
+    await this.settled();
+    if (!this.model?.solar || (this.mode !== 'planet' && this.mode !== 'system')) return false;
+    if (!name) {
+      if (this.mode === 'planet') await this.leavePlanet();
+      return true;
+    }
+    await this.openPlanet(this.slots.findIndex((s) => s.p.name === name));
+    return true;
+  }
+
   /** Show a black hole or neutron star up close. */
   async openObject(o: SkyObject): Promise<void> {
     if (this.busy || this.isOpen) return;
     this.busy = true;
     try {
       this.leaveGalaxy();
-      await this.compile(this.objectView.open(o));
+      this.galaxySaved!.distance = Math.max(0.05, this.galaxySaved!.distance); // zooming in to it opens this view
+      this.site.set(...o.pos);
+      await this.compile(this.objectView.open(o, await this.starsHere()));
       await this.swap(1.5, () => {
         this.enter();
-        this.controls!.setView(new Vector3(), this.objectView.viewDistance, new Vector3(-0.2, o.type === 'blackhole' ? -0.16 : -0.1, -1));
-        this.setMode('object');
-        this.objectView.showPanel();
+        this.show(this.objectView, new Vector3(-0.2, o.type === 'blackhole' ? -0.16 : -0.1, -1));
+      });
+      this.moveIn();
+    } catch (err) {
+      await this.recover();
+      throw err;
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  /** The sky around `site`. */
+  private async starsHere(): Promise<CubeTexture> {
+    this.host.loadSky(this.site);
+    await sleep(350); // the stars near it
+    this.host.loadSky(this.site);
+    return this.host.skyFrom(this.site);
+  }
+
+  private show(view: CloseUp, from: Vector3): void {
+    this.closeUp = view;
+    this.controls!.circling = true;
+    this.controls!.setView(new Vector3(), view.viewDistance, from);
+    this.setMode('object');
+    view.showPanel();
+  }
+
+  /** Watch how a star will end. Set `site` first. */
+  async openDeath(s: DyingStar): Promise<void> {
+    if (this.busy || this.isOpen) return;
+    this.busy = true;
+    try {
+      this.leaveGalaxy();
+      await this.compile(this.deathView.open(s, await this.starsHere()));
+      await this.swap(1.5, () => {
+        this.enter();
+        this.show(this.deathView, DEATH_VIEW);
+      });
+    } catch (err) {
+      await this.recover();
+      throw err;
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  /** From the wreck to the black hole or neutron star in it. */
+  private async toRemnant(o: SkyObject): Promise<void> {
+    if (this.busy || this.mode !== 'object') return;
+    this.busy = true;
+    try {
+      const sky = this.host.skyFrom(this.site);
+      await this.compile(this.objectView.open(o, sky));
+      await this.swap(2.2, () => {
+        this.deathView.close();
+        this.show(this.objectView, new Vector3(-0.2, -0.16, -1));
       });
       this.moveIn();
     } catch (err) {
@@ -698,10 +802,10 @@ export class SystemView {
   private place(w: number, h: number, dt: number): void {
     const mode = this.heading ?? this.mode;
     const phone = w <= PHONE_WIDTH;
-    const clear = document.body.dataset.menus === 'off';
+    const clear = document.body.dataset.menus === 'off' || document.body.hasAttribute('data-tour');
     // the system panel covers the left side: centre the orbits in what is left
     const x = !clear && !phone && mode === 'system' ? -155 : !clear && !phone && mode === 'object' ? 170 : 0;
-    const y = !clear && phone ? h * 0.2 : 0;
+    const y = document.body.hasAttribute('data-tour') ? h * TOUR_LIFT : !clear && phone ? h * 0.2 : 0;
     const s = this.shift;
     const jump = s.w === 0;
     const k = jump ? 1 : 1 - Math.exp(-dt * 5);
@@ -729,15 +833,13 @@ export class SystemView {
     const c = this.controls;
     c?.update(dt);
     if (this.mode === 'planet' || this.mode === 'object') {
-      const near = this.mode === 'planet' ? this.planetView.minDistance : this.objectView.minDistance;
-      const far = this.mode === 'planet' ? 40 : this.objectView.maxDistance;
       if (c) {
         c.focus.set(0, 0, 0);
-        c.distance = Math.min(far, Math.max(near, c.distance));
+        c.distance = this.mode === 'planet' ? Math.min(40, Math.max(this.planetView.minDistance, c.distance)) : this.closeUp.steer(dt, c.distance);
         c.update(0);
       }
       if (this.mode === 'planet') this.planetView.frame(dt, this.time);
-      else this.objectView.frame(this.time);
+      else this.closeUp.frame(this.time, dt);
       return;
     }
     if (c) c.distance = Math.min(400, c.distance);
@@ -1123,6 +1225,7 @@ export class SystemView {
     this.surface.close();
     this.planetView.close();
     this.objectView.close();
+    this.deathView.close();
     this.controls?.dispose();
     this.controls = null;
     this.scene.remove(this.root);

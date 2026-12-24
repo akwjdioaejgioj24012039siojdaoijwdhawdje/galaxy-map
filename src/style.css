@@ -46,7 +46,7 @@ h3 { margin-top: 20px; font-size: 15px; font-weight: 650; }
 .more .facts { margin-top: 12px; font-size: 14px; }
 .ids { margin-top: 12px; color: var(--quiet); font-size: 14px; overflow-wrap: anywhere; }
 .note, .hint { margin-top: 18px; color: var(--quiet); font-size: 14px; }
-.actions { display: flex; gap: 8px; margin-top: 18px; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
 .actions button, .back { padding: 8px 14px; border: 0; border-radius: 8px; background: var(--raised); font-weight: 550; }
 .actions button:hover, .back:hover { background: rgba(255, 255, 255, 0.17); }
 .actions button:disabled { opacity: 0.5; cursor: default; }
@@ -260,3 +260,42 @@ body[data-time] #intro, body:is([data-view='system'], [data-view='planet'], [dat
   body[data-time] #note { bottom: 330px; }
   body[data-time] :is(#info, #legend) { display: none; }
 }
+
+/* past the edge of a black hole */
+.hole-dark { position: fixed; inset: 0; z-index: 5; display: grid; place-content: center; justify-items: center; gap: 22px; padding: 24px; background: #000; text-align: center; font-size: 19px; animation: appear 1.6s ease both; }
+.hole-dark p { max-width: 34ch; }
+.hole-dark .back { margin: 0; animation: appear 1s 1.8s ease both; }
+
+/* how a star ends */
+.of-star { color: var(--quiet); }
+.death h2 { margin-top: 2px; min-height: 1.15em; }
+.death .lead { min-height: 4.4em; }
+.death input[type='range'] { width: 100%; margin-top: 16px; accent-color: var(--text); }
+.death .actions { margin-top: 12px; }
+
+/* guided tours */
+#tour { left: 50%; bottom: 66px; z-index: 3; transform: translateX(-50%); width: min(560px, calc(100vw - 40px)); padding: 18px 20px; border-radius: 14px; background: var(--slip); animation: appear 0.4s ease both; }
+#tour h2 { padding-right: 30px; font-size: 23px; line-height: 1.2; font-weight: 650; letter-spacing: -0.01em; }
+#tour .close { position: absolute; top: 14px; right: 10px; }
+.tour-words .lead { min-height: 2.9em; color: var(--text); }
+#tour .actions { align-items: center; margin-top: 14px; }
+#tour .count { margin-left: auto; color: var(--quiet); font-size: 14px; font-variant-numeric: tabular-nums; }
+.tour-time { position: absolute; left: 20px; right: 20px; bottom: 0; height: 2px; border-radius: 2px; background: var(--quiet); transform: scaleX(0); transform-origin: left; transition: transform 0.25s linear; }
+.tour-list { margin: 12px -10px -8px; }
+.tour-list button { width: 100%; padding: 8px 10px; border: 0; border-radius: 8px; background: none; text-align: left; }
+.tour-list button:hover { background: var(--raised); }
+.tour-list span { display: block; }
+.tour-list .place { font-weight: 550; }
+.tour-list .type { color: var(--quiet); font-size: 14px; }
+/* only the picture and the words */
+body[data-tour] :is(#top, #tools, #info, #legend, #intro, #note, #time-open, .planet-panel, .sys-ui, .marker.wide, .marker.edge) { display: none !important; }
+body:not([data-tour]):is([data-view='system'], [data-view='planet'], [data-view='object'], [data-view='surface']) :is(#tour, #tour-open) { display: none; }
+body[data-tour] #tour { bottom: 20px; }
+body:has(#tour:not([hidden])) :is(#intro, #note) { display: none; }
+@media (max-width: 720px) {
+  #tour { bottom: 10px; width: calc(100vw - 20px); padding: 14px 16px; }
+}
+
+/* with a game controller: what is aimed at, and the button that is picked */
+#aim { position: fixed; z-index: 1; left: 50%; top: 50%; width: 18px; height: 18px; margin: -9px; border: 1.5px solid rgba(241, 239, 234, 0.7); border-radius: 50%; pointer-events: none; }
+.chosen { outline: 2px solid var(--text); outline-offset: 2px; }

@@ -355,6 +355,14 @@ export class Sound {
     if (this.playing) this.synth?.thunder(wait);
   }
 
+  /** a star blows up */
+  boom(): void {
+    if (!this.playing) return;
+    this.synth?.thunder(0);
+    this.synth?.thunder(0.35);
+    this.synth?.thunder(1.1);
+  }
+
   step(): void {
     if (this.playing) this.synth?.footstep();
   }

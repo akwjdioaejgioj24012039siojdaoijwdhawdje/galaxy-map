@@ -9,7 +9,7 @@ A 3D map of the Milky Way, and of the galaxies around it, that runs in the brows
 | ~109,000 bright and named stars | HYG v4.1 |
 | 10,000,000 more stars, streamed by region | ESA Gaia DR4 (parallax/error of at least 5, brightest first) |
 | ~5,100 planets in ~3,800 systems | Open Exoplanet Catalogue, plus the Solar System |
-| 11 black holes, 9 neutron stars, 15 nebulae, 8 star clusters | Published positions, distances, sizes and masses; close-up detail **generated** |
+| 11 black holes, 9 neutron stars, 17 nebulae, 8 star clusters | Published positions, distances, sizes and masses; close-up detail **generated** |
 | 18 asteroids, dwarf planets, comets and interstellar visitors | Real orbits (JPL); real maps of Ceres and Vesta, other surfaces **generated** |
 | Stars far from the Sun, and their planets | **Generated** from a Milky Way density model, the same every visit |
 | The glowing galaxy: arms, bar, dust, and the specks of background stars | **Generated** from the same model |
@@ -21,6 +21,14 @@ A 3D map of the Milky Way, and of the galaxies around it, that runs in the brows
 | Every other planet's surface | **Generated** from size, mass, temperature and star |
 
 Fly a ship down through the clouds to any rocky world, land, walk around and take off again. Worlds with air have weather, and worlds that might support life have invented plants. From the ground, the stars, the size of the sun and the moons or planets in the sky are worked out from real positions; what the ground looks like is generated.
+
+Things to try:
+
+- **Tours** fly you around by themselves: from Earth to the edge of the map, the most violent places, or through nebulae.
+- **Black holes** up close bend the real sky around them. "Fall in" does what it says.
+- **Nebulae** can be flown through, by hand or with "Fly through it".
+- **"Blow it up"** or **"See how it ends"** on a star plays the end of its life and shows what is left. How it ends follows from its brightness and heat; the look of the explosion is invented.
+- **Xbox and PlayStation controllers** work through the browser's gamepad support. Only tried with a simulated one so far.
 
 The address always names what you're looking at, so it can be sent to someone: `#h0-sol--mars--ground` opens standing on Mars. "Copy link" copies it. If the page is embedded somewhere that hides its own address, build with `VITE_SHARE_URL` set to the address people should open.
 

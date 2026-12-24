@@ -1,3 +1,4 @@
+import type { PadState } from '../ui/gamepad';
 import {
   BackSide,
   BufferAttribute,
@@ -759,6 +760,34 @@ export class SurfaceView {
     if (this.aboard) this.tellFlight();
     return 1 + 0.2 * Math.min(1, f.speed / 600) + (boost ? 0.08 : 0);
   }
+
+  private padded = false;
+  /** A game controller. Its buttons work like the keys. */
+  usePad(p: PadState, dt: number): void {
+    if (!this.landing) return;
+    const flying = this.aboard && !this.frozen;
+    const push = flying ? p.lt - p.rt : 0;
+    const [x, y] = [p.move[0], Math.max(-1, Math.min(1, p.move[1] + push))];
+    if (x || y || this.padded) this.push.set(x, y);
+    this.padded = !!(x || y);
+    const key = (code: string, on: boolean, was: boolean): void => void (on ? this.keys.add(code) : was && this.keys.delete(code));
+    const now = { Space: p.down(0), ShiftLeft: p.down(10) || (!flying && p.rt > 0.4), KeyQ: p.down(4), KeyE: p.down(5) };
+    for (const [code, on] of Object.entries(now)) {
+      key(code, on, this.padKeys.has(code));
+      if (on) this.padKeys.add(code);
+      else this.padKeys.delete(code);
+    }
+    if (p.look[0] || p.look[1]) {
+      const [lx, ly] = [p.look[0] * dt * (flying ? 1.3 : 2.2), p.look[1] * dt * (flying ? 1 : 1.6)];
+      if (flying) this.flight!.steer(-lx, -ly * (this.pull ? -1 : 1));
+      else {
+        this.yaw -= lx;
+        this.pitch = Math.min(1.45, Math.max(-1.45, this.pitch - ly));
+      }
+    }
+    if (p.hit(3)) this.useShip();
+  }
+  private readonly padKeys = new Set<string>();
 
   private startGlide(): void {
     this.glide = 1;

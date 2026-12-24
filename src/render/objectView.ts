@@ -1,12 +1,12 @@
 import {
   AdditiveBlending, BufferGeometry, Color, ConeGeometry, DoubleSide, Float32BufferAttribute, GLSL3, Group, Line, LineBasicMaterial, Matrix4, Mesh, PlaneGeometry, Scene,
-  ShaderMaterial, Vector3, type PerspectiveCamera, type WebGLRenderer,
+  ShaderMaterial, Vector3, type CubeTexture, type PerspectiveCamera, type WebGLRenderer,
 } from 'three';
 import { spinText, widthText, type SkyObject } from '../data/objects';
 import { LY_PER_PC } from '../core/starPhysics';
 import { el, factNodes } from '../ui/plain';
 import type { InfoRow } from '../ui/infoPanel';
-import { createLocalSky, disposeTree, StarGlow, teffColor } from './localSky';
+import { disposeTree, StarGlow, teffColor } from './localSky';
 import { noiseVolume } from './noiseTexture';
 
 const lyText = (pc: number): string => `${Number((pc * LY_PER_PC).toPrecision(3)).toLocaleString('en-US')} light-years`;
@@ -23,7 +23,7 @@ export function objectRows(o: SkyObject): InfoRow[] {
     ...(o.type === 'neutron' ? [row('Width', 'about 20 to 25 km')] : []),
     ...(o.spinS ? [row('Spins', spinText(o.spinS))] : []),
     ...(o.companion ? [row('Circled by', o.companion)] : []),
-    row('Found', o.found),
+    ...(o.found ? [row('Found', o.found)] : []),
   ];
 }
 
@@ -50,37 +50,17 @@ uniform float uStarSize;  // its apparent radius (rad), 0: none
 uniform float uDisc;      // 0: none, else brightness
 uniform vec3 uHot, uCool;
 uniform float uTime;
+uniform samplerCube uSky;
 in vec2 vUv;
 out vec4 fragColor;
 
 const float R_IN = 3.0;
 const float R_OUT = 13.0;
 
-vec3 hash3(vec3 p) {
-  p = fract(p * vec3(0.1031, 0.1030, 0.0973));
-  p += dot(p, p.yxz + 33.33);
-  return fract((p.xxy + p.yxx) * p.zyx);
-}
-
-vec3 stars(vec3 d, float scale, float sharp) {
-  // cells on the faces of a cube
-  vec3 a = abs(d);
-  vec3 q = a.x > a.y && a.x > a.z ? vec3(d.yz / a.x, d.x > 0.0 ? 1.0 : 2.0) : a.y > a.z ? vec3(d.xz / a.y, d.y > 0.0 ? 3.0 : 4.0) : vec3(d.xy / a.z, d.z > 0.0 ? 5.0 : 6.0);
-  vec2 g = q.xy * scale;
-  vec3 h = hash3(vec3(floor(g), q.z * 17.0));
-  vec2 off = fract(g) - (0.2 + 0.6 * h.xy);
-  float b = h.z * h.z * h.z * h.z;
-  vec3 tint = mix(vec3(1.0, 0.72, 0.5), vec3(0.65, 0.78, 1.0), fract(h.x * 7.3));
-  return mix(tint, vec3(1.0), 0.45) * b * exp(-dot(off, off) * sharp);
-}
-
+// the real sky around the hole
 vec3 sky(vec3 d) {
-  float n = texture(uNoise, d * 0.9).r;
-  float dust = smoothstep(0.42, 0.75, texture(uNoise, d * 1.7 + 0.4).b) * exp(-pow(abs(d.y) / 0.06, 2.0 + 0.001));
-  float band = exp(-abs(d.y) * abs(d.y) * 60.0) * (0.35 + n) * (1.0 - 0.75 * dust);
-  vec3 c = mix(vec3(0.42, 0.5, 0.75), vec3(1.0, 0.82, 0.6), smoothstep(0.1, 1.0, d.x)) * band * 0.16;
-  float crowd = 0.7 + 1.3 * exp(-abs(d.y) * 5.0);
-  return c + (stars(d, 42.0, 420.0) * 1.5 + stars(d.yzx, 90.0, 260.0) * 0.8) * crowd;
+  vec3 c = textureLod(uSky, d, 0.0).rgb;
+  return c * 1.15;
 }
 
 vec3 companion(vec3 d) {
@@ -123,6 +103,12 @@ void main() {
   vec4 e = uInvProj * vec4(vUv, 1.0, 1.0);
   vec3 v = normalize(mat3(uCamWorld) * (e.xyz / e.w));
   vec3 p = uCamPos;
+  // someone hovering here sees space squeezed: close to the edge the whole sky shrinks to a disc overhead
+  float r0 = length(p);
+  float hold = sqrt(max(1e-4, 1.0 - 1.0 / r0)); // how much slower time runs here
+  vec3 up = p / r0;
+  float rad = dot(v, up);
+  v = normalize(up * rad + (v - up * rad) / hold);
   // far away space is flat: jump to where it matters
   float far = 34.0;
   float b = dot(p, v);
@@ -167,7 +153,7 @@ void main() {
   if (!lost) {
     v = normalize(v);
     vec3 s = companion(v);
-    col += clear * (s + sky(v) * (1.0 - clamp(max(s.r, s.b), 0.0, 1.0)));
+    col += clear * (s + sky(v) * min(2.5, 1.0 / hold) * (1.0 - clamp(max(s.r, s.b), 0.0, 1.0)));
   }
   col = col / (1.0 + 0.35 * max(col.r, max(col.g, col.b)));
   fragColor = vec4(min(col * 1.18, vec3(1.0)), 1.0);
@@ -207,14 +193,55 @@ void main() {
 /** Slowest and fastest turn shown (seconds): a real pulsar would be a blur. */
 export const shownSpin = (s: number): number => Math.min(9, Math.max(2.4, s));
 
+/** Half the width of its dark disc in the sky (rad) for someone hovering at `r` times its size. */
+export function shadowAngle(r: number): number {
+  const s = Math.asin(Math.min(1, (2.598 / r) * Math.sqrt(Math.max(0, 1 - 1 / r))));
+  return r < 1.5 ? Math.PI - s : s;
+}
+
+/** Mass in Suns; the middle where only a range is known. */
+export function holeSuns(o: SkyObject): number {
+  if (!o.mass) return 10;
+  const n = o.mass.replace('about ', '').split(' to ').map((x) => parseFloat(x));
+  return (n.reduce((a, b) => a + b, 0) / n.length) * (o.mass.includes('million') ? 1e6 : 1);
+}
+
+export function distanceWords(km: number): string {
+  if (km < 1) return `${Math.max(1, Math.round(km * 1000))} m`;
+  if (km < 1e6) return `${Number(km.toPrecision(2)).toLocaleString('en-US')} km`;
+  return `${Number((km / 1e6).toPrecision(2)).toLocaleString('en-US')} million km`;
+}
+
+/** What an hour is worth at `r` times the size of the hole. */
+export function slowWords(r: number): string {
+  const minutes = 60 / Math.sqrt(Math.max(1e-7, 1 - 1 / r));
+  const text = minutes < 90 ? `${Math.round(minutes)} minutes` : minutes < 60 * 48 ? `${(minutes / 60).toFixed(1)} hours` : `${Math.round(minutes / 1440)} days`;
+  return `One hour here is ${text} back home.`;
+}
+
+/** One thing seen up close, with a panel beside it. */
+export interface CloseUp {
+  readonly viewDistance: number;
+  steer(dt: number, distance: number): number;
+  frame(time: number, dt: number): void;
+  showPanel(): void;
+  close(): void;
+}
+
 /** A black hole or neutron star up close. */
-export class ObjectView {
+export class ObjectView implements CloseUp {
   viewDistance = 24;
   minDistance = 1.8;
   maxDistance = 120;
+  /** called when you have fallen in */
+  onLost: (() => void) | null = null;
+  private falling = 0;
+  private readonly dark = el('div', 'hole-dark');
+  private readout: HTMLElement | null = null;
+  private fallButton: HTMLButtonElement | null = null;
   private readonly scene = new Scene();
   private hole: Mesh | null = null;
-  private star: { root: Group; spin: Group; glow: StarGlow; sky: Group } | null = null;
+  private star: { root: Group; spin: Group; glow: StarGlow } | null = null;
   private object: SkyObject | null = null;
   private readonly panel: HTMLElement;
 
@@ -225,23 +252,24 @@ export class ObjectView {
   ) {
     this.panel = el('aside', 'hud planet-panel object-panel');
     this.panel.hidden = true;
-    document.body.append(this.panel);
+    this.dark.hidden = true;
+    document.body.append(this.dark, this.panel);
   }
 
   /** Builds the scene; returns it with its camera so that the caller can compile the shaders first. */
-  open(o: SkyObject): Scene {
+  open(o: SkyObject, sky: CubeTexture): Scene {
     this.close();
     this.object = o;
-    if (o.type === 'blackhole') this.buildHole(o);
-    else this.buildStar(o);
+    if (o.type === 'blackhole') this.buildHole(o, sky);
+    else this.buildStar(o, sky);
     return this.scene;
   }
 
-  private buildHole(o: SkyObject): void {
+  private buildHole(o: SkyObject, stars: CubeTexture): void {
     const giant = o.id === 'sgr-a';
     const disc = o.disc === 'bright' ? 1 : o.disc === 'faint' ? 0.55 : 0;
     this.viewDistance = disc ? 27 : 17;
-    this.minDistance = 1.8;
+    this.minDistance = 1.04;
     this.maxDistance = 90;
     this.hole = new Mesh(
       new PlaneGeometry(2, 2),
@@ -263,6 +291,7 @@ export class ObjectView {
           uHot: { value: giant ? new Color(1, 0.82, 0.5) : new Color(0.92, 0.95, 1) },
           uCool: { value: giant ? new Color(0.85, 0.24, 0.05) : new Color(1, 0.4, 0.12) },
           uTime: { value: 0 },
+          uSky: { value: stars },
         },
       }),
     );
@@ -270,7 +299,7 @@ export class ObjectView {
     this.scene.add(this.hole);
   }
 
-  private buildStar(o: SkyObject): void {
+  private buildStar(o: SkyObject, stars: CubeTexture): void {
     this.viewDistance = 9;
     this.minDistance = 1.6;
     this.maxDistance = 60;
@@ -309,14 +338,60 @@ export class ObjectView {
         }
         magnet.add(new Line(new BufferGeometry().setAttribute('position', new Float32BufferAttribute(pts, 3)), lines));
       }
-    const sky = createLocalSky(1500, this.renderer.getPixelRatio());
-    this.scene.add(sky, root);
-    this.star = { root, spin, glow, sky };
+    this.scene.background = stars;
+    this.scene.add(root);
+    this.star = { root, spin, glow };
+  }
+
+  /** Distance on the next frame: closer while falling. */
+  steer(dt: number, distance: number): number {
+    if (!this.falling) return Math.min(this.maxDistance, Math.max(this.minDistance, distance));
+    this.falling += dt;
+    // as fast as something dropped from rest far away; the last stretch is stretched out so that it can be seen
+    const next = Math.max(1.0006, distance - dt * Math.min(9 / Math.sqrt(distance), 0.75 * (distance - 1) + 0.015) * Math.min(1, this.falling / 1.5));
+    if (next < 1.012 && this.dark.hidden) {
+      this.dark.hidden = false;
+      this.dark.replaceChildren(el('p', '', 'You’ve crossed the edge. Nothing comes back from here, not even light.'));
+      const out = el('button', 'back', 'Go back in time');
+      out.addEventListener('click', () => this.climbOut());
+      this.dark.append(out);
+      out.focus({ preventScroll: true });
+    }
+    return next;
+  }
+
+  private fall(): void {
+    this.falling = this.falling ? 0 : 1e-3;
+    this.tell(true);
+  }
+
+  private climbOut(): void {
+    this.falling = 0;
+    this.dark.hidden = true;
+    this.tell(true);
+    this.onLost?.();
+  }
+
+  private told = 0;
+  /** How far the edge is, and what that does to time. */
+  private tell(now = false): void {
+    const t = performance.now();
+    if (!this.readout || !this.object || (!now && t - this.told < 150)) return;
+    this.told = t;
+    const r = this.camera.position.length();
+    const km = 2.953 * holeSuns(this.object) * (r - 1);
+    this.readout.textContent = `${distanceWords(km)} from the edge. ${slowWords(r)}`;
+    this.fallButton!.textContent = this.falling ? 'Stop falling' : 'Fall in';
   }
 
   frame(time: number): void {
     const cam = this.camera;
+    this.tell();
     if (this.hole) {
+      // close in it fills the view: look up along its edge, and at last back at the sky
+      const wide = shadowAngle(cam.position.length());
+      const t = Math.min(1, Math.max(0, (wide - 0.35) / 0.65));
+      cam.rotateX(t * t * (3 - 2 * t) * (wide - 0.12));
       cam.updateMatrixWorld();
       const u = (this.hole.material as ShaderMaterial).uniforms;
       (u.uInvProj.value as Matrix4).copy(cam.projectionMatrixInverse);
@@ -337,14 +412,27 @@ export class ObjectView {
     const o = this.object!;
     const back = el('button', 'back', 'Back to the galaxy');
     back.addEventListener('click', this.onBack);
-    this.panel.replaceChildren(back, el('h2', '', o.name), el('p', 'lead', o.about), ...factNodes(objectRows(o)), el('p', 'note', note(o)));
+    const nodes = [back, el('h2', '', o.name), el('p', 'lead', o.about)];
+    this.readout = this.fallButton = null;
+    if (o.type === 'blackhole') {
+      const actions = el('div', 'actions');
+      this.fallButton = el('button', 'primary', 'Fall in') as HTMLButtonElement;
+      this.fallButton.addEventListener('click', () => this.fall());
+      actions.append(this.fallButton);
+      this.readout = el('p', 'flight');
+      nodes.push(actions, this.readout);
+      if (!matchMedia('(pointer: coarse)').matches) nodes.push(el('p', 'hint', 'W to go closer, S to back off, A, D, J and K to circle it.'));
+    }
+    this.panel.replaceChildren(...nodes, ...factNodes(objectRows(o)), el('p', 'note', note(o)));
+    this.tell(true);
     this.panel.scrollTop = 0;
     this.panel.hidden = false;
   }
 
   close(): void {
-    this.panel.hidden = true;
+    this.panel.hidden = this.dark.hidden = true;
     this.object = null;
+    this.falling = 0;
     if (this.hole) {
       this.scene.remove(this.hole);
       this.hole.geometry.dispose();
@@ -353,10 +441,9 @@ export class ObjectView {
     }
     if (this.star) {
       this.star.glow.dispose();
-      for (const g of [this.star.root, this.star.sky]) {
-        this.scene.remove(g);
-        disposeTree(g);
-      }
+      this.scene.remove(this.star.root);
+      disposeTree(this.star.root);
+      this.scene.background = null;
       this.star = null;
     }
   }
@@ -367,7 +454,7 @@ function note(o: SkyObject): string {
     const slowed = o.spinS !== undefined && shownSpin(o.spinS) !== o.spinS;
     return `Drawn from what we know, not from a photo. The beams of radio waves would be invisible.${slowed ? ` It really turns ${spinText(o.spinS!)}, too fast to see, so it is slowed down here.` : ''}`;
   }
-  const light = 'The bending of light around it is worked out from Einstein’s equations.';
+  const light = 'The bending of light around it is worked out from Einstein’s equations, as someone hovering there would see it. The stars behind it are the real sky at that place.';
   if (o.disc === 'none') return `${light} The hole itself is invisible: you only notice it by how it warps the stars behind it. Its companion is drawn much closer than it is.`;
   return `${light} The glowing disc is gas falling in; its detail is invented.${o.companion ? ' Its companion is drawn smaller and closer than it is.' : ''}`;
 }

@@ -13,6 +13,8 @@ import { starName, type StarContext } from '../ui/infoPanel';
 import { OctreeLayer } from './octreeLayer';
 import { absMagFromQ, type DecodedStars } from '../data/decode';
 import { GalaxyGlow } from './galaxyGlow';
+import { Nova } from './nova';
+import type { DyingStar } from './deathView';
 import { Post } from './post';
 import { AdaptiveQuality, starCeiling } from './quality';
 import { StarField } from './starField';
@@ -23,7 +25,7 @@ import { loadCosmos, loadGalaxies, type Galaxy } from '../data/galaxies';
 import { Constellations } from './constellations';
 import { Warp } from './warp';
 import { SectorLayer } from './sectorLayer';
-import { SystemView, systemModelFor } from './systemView';
+import { SystemView, systemModelFor, TOUR_LIFT } from './systemView';
 import type { StarCounts } from '../ui/hud';
 import { ObjectLayer } from './objectLayer';
 import { hasCloseUp, objectById, OBJECTS } from '../data/objects';
@@ -109,7 +111,7 @@ export class App {
     window.addEventListener('resize', this.resize);
     this.resize();
     this.renderer.setAnimationLoop(this.frame);
-    this.scene.add(this.gaia.group, this.warp.lines);
+    this.scene.add(this.gaia.group, this.warp.lines, this.nova.mesh);
     this.gaia.onChange = () => this.updateStatus();
     this.ready = this.loadStars();
     this.ready.catch((err) => {
@@ -238,6 +240,7 @@ export class App {
     // between galaxies there is nothing for a long way
     const gap = this.galaxies && d > 30_000 ? Math.max(0, this.galaxies.nearestPc - this.galaxies.nearest.radiusPc) : 0;
     this.controls.minSpeed = 6 + 0.04 * gap;
+    this.controls.cloud = outside ? null : (this.objects?.cloud ?? null);
   }
 
   private async prepareSearch(): Promise<void> {
@@ -334,11 +337,27 @@ export class App {
     await this.loadSystems().catch((err) => console.error('systems.json failed to load', err));
     // the sky there is a picture of the galaxy: wait until all of it is there
     await this.glow?.ready;
-    this.local ??= new SystemView({ renderer: this.renderer, canvas: this.el.canvas, galaxyControls: this.controls, drawGalaxy: this.drawGalaxy, post: this.post, skyFrom: this.skyFrom, loadSky: this.loadSky });
-    if (!this.local.isOpen) this.openRef = ref;
-    if (object) return this.local.openObject(object);
-    this.refPosition(ref, this.local.site);
-    await this.local.open(systemModelFor(ref, this.starContext), opts);
+    const local = this.localView();
+    if (!local.isOpen) this.openRef = ref;
+    if (object) return local.openObject(object);
+    this.refPosition(ref, local.site);
+    await local.open(systemModelFor(ref, this.starContext), opts);
+  }
+
+  /** Watch how a star will end. */
+  async openDeath(ref: StarRef, star: DyingStar): Promise<void> {
+    await this.glow?.ready;
+    const local = this.localView();
+    if (!local.isOpen) this.openRef = ref;
+    this.refPosition(ref, local.site);
+    await local.openDeath(star);
+  }
+
+  /** an exploding star, seen from far away */
+  readonly nova = new Nova();
+
+  private localView(): SystemView {
+    return (this.local ??= new SystemView({ renderer: this.renderer, canvas: this.el.canvas, galaxyControls: this.controls, drawGalaxy: this.drawGalaxy, post: this.post, skyFrom: this.skyFrom, loadSky: this.loadSky }));
   }
 
   private updateStatus(): void {
@@ -415,7 +434,8 @@ export class App {
       this.walking = walking;
       this.resize();
     }
-    if (this.speed.tick(dt)) {
+    const clouds = !this.local?.active && this.objects?.keepUp(dt);
+    if (!clouds && this.speed.tick(dt)) {
       this.gaia.maxStars = this.quality.current.maxStars;
       this.resize();
     }
@@ -430,6 +450,8 @@ export class App {
     }
     this.controls.update(dt);
     this.warp.update(this.camera, FOV / this.lens, this.controls.warp, dt);
+    this.liftView(dt);
+    this.nova.update(this.camera, dt);
     this.drawGalaxy();
     this.leaveOrEnter();
     // stars and nebulae have no names out here
@@ -439,6 +461,18 @@ export class App {
     this.galaxyLabels.update(this.camera, this.width, this.height);
     if (this.objects) this.objects.shown = this.labels.shownObjects;
     this.onFrame?.(this.camera, this.width, this.height);
+  }
+
+  private lift = 0;
+  /** Up a little while a tour has its words below. */
+  private liftView(dt: number): void {
+    const goal = document.body.hasAttribute('data-tour') ? TOUR_LIFT : 0;
+    if (!this.lift && !goal) return;
+    this.lift += (goal - this.lift) * (1 - Math.exp(-dt * 3));
+    if (!goal && this.lift < 0.001) {
+      this.lift = 0;
+      this.camera.clearViewOffset();
+    } else this.camera.setViewOffset(this.width, this.height, 0, this.lift * this.height, this.width, this.height);
   }
 
   private lens = 1;
@@ -547,6 +581,7 @@ export class App {
     this.constellations?.update(this.camera.position);
     this.post.view('galaxy', () => {
       this.glow?.render(this.renderer, this.camera);
+      this.objects?.render(this.renderer, this.camera);
       this.renderer.render(this.scene, this.camera);
     });
   };
@@ -572,7 +607,7 @@ export class App {
     const rings = this.systemLayer?.points;
     if (rings) rings.visible = false;
     this.constellations?.update(null);
-    this.warp.lines.visible = false;
+    this.warp.lines.visible = this.nova.mesh.visible = false;
     // the glow is drawn at the size of a face, or its points would come out too big and too bright
     this.glow?.setSize(size, size, 1);
     try {
@@ -587,7 +622,7 @@ export class App {
           this.gaia.update(cam, size);
         }
         this.field?.update(cam, this.realFade);
-        this.objects?.update(cam, size);
+        this.objects?.update(cam, size, true);
         this.galaxies?.update(cam, size);
         this.glow?.update(cam, size);
         this.glow?.render(r, cam);

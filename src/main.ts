@@ -3,15 +3,17 @@ import './style.css';
 import { Vector3 } from 'three';
 import { App } from './render/scene';
 import { equatorialToScene, GALACTIC_CENTER_SCENE } from './core/coords';
-import { describeStar, InfoPanel, starName } from './ui/infoPanel';
+import { describeStar, InfoPanel, starName, type StarInfo } from './ui/infoPanel';
 import { Picker } from './ui/picking';
+import { flyThrough, joinFrom } from './render/flyThrough';
 import { StarMarker } from './ui/marker';
 import { systemModelFor } from './render/systemView';
 import { refKey, SearchBox, type StarRef } from './ui/search';
 import { MOONS } from './data/moons';
-import { arrivalPc, OBJECT_KIND, objectById } from './data/objects';
+import { arrivalPc, hasCloseUp, OBJECT_KIND, objectById } from './data/objects';
 import { SMALL_BODIES } from './data/smallBodies';
 import { generateSector } from './gen/sectors';
+import { hashString } from './gen/rng';
 import { generatePlanets } from './gen/planets';
 import { classifyPlanet } from './core/planetClass';
 import { looksLikePlace, type Place, placeFromHash, placeToHash } from './ui/shareLink';
@@ -22,6 +24,9 @@ import { Logbook, placeId, type Visit } from './data/logbook';
 import { saveFile, syncLog } from './data/host';
 import { encodeTiff } from './data/tiff';
 import { PhotoMode } from './ui/photo';
+import { buttonNames, Gamepads } from './ui/gamepad';
+import { TourBar } from './ui/tourBar';
+import type { TourStop } from './data/tours';
 import { TimePanel } from './ui/timePanel';
 import { galaxyArrival } from './render/galaxyLayer';
 import { KIND_WORDS } from './data/galaxies';
@@ -131,13 +136,20 @@ const hoverMarker = new StarMarker(labelRoot, 'hovered', false);
 const selectedMarker = new StarMarker(labelRoot, 'selected', true);
 app.onFrame = (camera, w, h) => {
   document.body.toggleAttribute('data-jump', app.controls.warp > 0.05);
+  app.controls.drift = tours.running ? DRIFT : 0;
   hoverMarker.update(camera, w, h);
   selectedMarker.update(camera, w, h);
+  // zoomed right in to a black hole or neutron star
+  const o = selected?.kind === 'object' && !opening ? objectById(selected.id) : undefined;
+  if (o && hasCloseUp(o) && !app.local?.isOpen && !app.controls.travelling && app.refPosition(selected!, near).distanceTo(camera.position) < 0.006) void app.openSystem(selected!);
 };
+const near = new Vector3();
 
 const panel = new InfoPanel(document.getElementById('info') as HTMLElement, {
   onFly: (ref) => void flyTo(ref),
   onOpenSystem: (ref, planet) => void openFrom(ref, planet),
+  onThrough: (ref) => void through(ref),
+  onDeath: (ref, info) => void watchEnd(ref, info),
   onClose: () => {
     selected = null;
     showSelection();
@@ -151,7 +163,8 @@ const markerName = (ref: StarRef): string =>
 /** star under the pointer, so that its marker is only reset when it changes */
 let hoverKey = '';
 
-const radiusOf = (ref: StarRef | null): number => (ref?.kind === 'galaxy' ? (app.galaxy(ref.id)?.radiusPc ?? 0) : 0);
+const hasCloud = (id: string): boolean => ['nebula', 'globular'].includes(objectById(id)?.type ?? '');
+const radiusOf = (ref: StarRef | null): number => ref?.kind === 'galaxy' ? (app.galaxy(ref.id)?.radiusPc ?? 0) : ref?.kind === 'object' && hasCloud(ref.id) ? objectById(ref.id)!.radiusPc! : 0;
 
 function showSelection(): void {
   const at = selected && app.refPosition(selected);
@@ -193,6 +206,33 @@ function flyTo(ref: StarRef): Promise<void> {
   if (![p.x, p.y, p.z].every(Number.isFinite)) return Promise.resolve();
   const stop = stopAt(ref);
   return calm.matches ? app.controls.flyTo(p, stop) : app.controls.warpTo(p, stop);
+}
+
+/** Fly to a nebula and right through it. False when it was stopped on the way. */
+async function through(ref: StarRef, ms = 26_000): Promise<boolean> {
+  const o = objectById((ref as { id: string }).id)!;
+  const { controls, camera } = app;
+  const at = app.refPosition(ref);
+  if (camera.position.distanceTo(at) > 6 * o.radiusPc!) await flyTo(ref);
+  if (camera.position.distanceTo(at) > 6 * o.radiusPc!) return false;
+  return controls.follow(joinFrom(flyThrough(o), camera.position.clone(), controls.focus.clone()), ms);
+}
+
+/** Fly to a star and watch how it ends. */
+async function watchEnd(ref: StarRef, info: StarInfo): Promise<void> {
+  const at = app.refPosition(ref);
+  if (app.camera.position.distanceTo(at) > 1) {
+    await flyTo(ref);
+    if (app.camera.position.distanceTo(at) > 1 || !selected || refKey(selected) !== refKey(ref)) return;
+  }
+  await app.openDeath(ref, { name: called(info.title), teff: info.teff!, distPc: at.length(), seed: hashString(refKey(ref)), fate: info.fate! });
+  app.local!.deathView.onBoom = () => sound.boom();
+  app.local!.deathView.onStage = (title, text) => tours.say(title, text);
+  app.local!.onFromEarth = () => {
+    app.controls.setView(new Vector3(), HOME_DISTANCE, at);
+    panel.hide();
+    app.nova.light(at);
+  };
 }
 
 /** Opens a star's system; from far away there is a jump to the star first. */
@@ -257,7 +297,10 @@ app.onSearchReady = () => {
 
 window.addEventListener('keydown', (e) => {
   // in the system/planet view Escape goes back (handled there)
-  if (e.key === 'Escape' && !(e.target instanceof HTMLInputElement) && !app.local?.isOpen) panel.hide();
+  if (e.key === 'Escape' && !(e.target instanceof HTMLInputElement) && !app.local?.isOpen) {
+    if (tours.running) tours.stop();
+    else panel.hide();
+  }
 });
 
 // --- hide and show the menus ------------------------------------------------------------------
@@ -275,9 +318,10 @@ menuButton.addEventListener('click', () => {
 });
 window.addEventListener('keydown', (e) => {
   const key = e.key.toLowerCase();
-  if (!'hmlt'.includes(key) || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (!'hmltg'.includes(key) || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.target instanceof HTMLInputElement && e.target.type !== 'range') return;
   if (key === 'h') toggleMenus();
+  else if (key === 'g') tours.toggle();
   else if (key === 'l') logPanel.toggle();
   else if (key === 't') {
     if (!app.local?.isOpen) timePanel.toggle();
@@ -353,6 +397,7 @@ window.addEventListener('hashchange', () => {
 });
 setInterval(() => {
   const h = opening ? null : placeHash();
+  if (app.local?.camControls) app.local.camControls.drift = tours.running ? 1.5 * DRIFT : 0;
   if (!opening) writeDown();
   // a named starting view stays in the address until something is selected
   if (h === null || h === written || (h === '' && !looksLikePlace(written))) return;
@@ -488,6 +533,156 @@ const timePanel = new TimePanel(document.getElementById('time') as HTMLElement, 
   },
 });
 
+// --- guided tours -------------------------------------------------------------------------------
+const DRIFT = 0.022;
+const starNamed = (name: string): StarRef | null => {
+  for (const [index, n] of app.hygNames ?? []) if (n.name === name) return { kind: 'hyg', index };
+  return null;
+};
+/** Out of any close-up, into the galaxy. */
+async function toGalaxy(): Promise<void> {
+  if (!app.local?.isOpen) return;
+  await app.local.settled();
+  if (app.local.viewing === 'surface') {
+    app.local.back();
+    await app.local.settled();
+  }
+  await app.local.close();
+}
+async function visit({ place }: TourStop, wanted: () => boolean): Promise<void> {
+  await app.loadNames();
+  const sol: StarRef = { kind: 'hyg', index: 0 };
+  if (place.kind === 'body' || place.kind === 'system') {
+    const name = place.kind === 'body' ? place.name : '';
+    if (!(app.local?.isOpen && (await app.local.goToBody(name)))) {
+      await toGalaxy();
+      if (!wanted()) return;
+      select(sol);
+      await openFrom(sol, name || undefined);
+    }
+    return;
+  }
+  await toGalaxy();
+  if (!wanted()) return;
+  const ref: StarRef | null = place.kind === 'star' ? starNamed(place.name) : place.kind === 'end' ? starNamed(place.star) : place.kind === 'galaxy' ? { kind: 'galaxy', id: place.id } : { kind: 'object', id: place.id };
+  if (!ref) return;
+  if (place.kind === 'galaxy') {
+    await app.loadGalaxies();
+    if (!wanted()) return;
+    // nothing is marked: at these sizes the name in the bar is enough
+    panel.hide();
+    const g = app.galaxy(place.id)!;
+    const at = new Vector3(...g.pos);
+    if (!place.radii) return flyTo(ref);
+    await app.controls.flyTo(at, place.radii * g.radiusPc, 5500, place.dir && new Vector3(...place.dir));
+    return;
+  }
+  select(ref);
+  if (place.kind === 'close') return openFrom(ref);
+  if (place.kind === 'end') return watchEnd(ref, describeStar(ref, app.starContext));
+  if (place.kind === 'through') {
+    await through(ref, 24_000);
+    return;
+  }
+  await flyTo(ref);
+}
+const tours = new TourBar(document.getElementById('tour') as HTMLElement, document.getElementById('tour-open') as HTMLButtonElement, {
+  visit,
+  halt: () => app.controls.cancelFlight(),
+  changed(on) {
+    document.body.toggleAttribute('data-tour', on);
+    if (on) {
+      logPanel.toggle(false);
+      timePanel.toggle(false);
+    }
+    showSelection();
+  },
+  home: () => void toGalaxy().then(() => {
+    panel.hide();
+    return app.controls.flyTo(new Vector3(), HOME_DISTANCE, 5000, GC_DIR);
+  }),
+});
+// whoever takes the controls wants to stay a while
+const linger = (e: Event): void => {
+  if (!tours.running || e.target instanceof HTMLInputElement) return;
+  if (e.type === 'wheel' || /^Key[WASDJK]$/.test((e as KeyboardEvent).code)) tours.pause(true);
+};
+window.addEventListener('keydown', linger);
+app.renderer.domElement.addEventListener('wheel', linger, { passive: true });
+
+// --- game controllers ----------------------------------------------------------------------------
+const aim = document.getElementById('aim') as HTMLElement;
+let padUsed = 0;
+/** Buttons on screen that the cross can step through. */
+const onScreen = (): HTMLElement[] =>
+  [...document.querySelectorAll<HTMLElement>('.hole-dark button, #tour button, #log button, #info button, .planet-panel button, .planet-panel summary, .sys-ui button, #time button')].filter((b) => b.offsetParent !== null && !b.classList.contains('close') && !(b as HTMLButtonElement).disabled && b.checkVisibility());
+let chosen: HTMLElement | null = null;
+function choose(b: HTMLElement | null): void {
+  chosen?.classList.remove('chosen');
+  chosen = b;
+  b?.classList.add('chosen');
+  b?.scrollIntoView({ block: 'nearest' });
+}
+new Gamepads({
+  found(id) {
+    const [a, b, , y] = buttonNames(id);
+    statusLine.textContent = `Controller connected. ${a} selects, ${b} goes back, ${y} does the main thing, and the arrow buttons pick from the panels.`;
+    const said = statusLine.textContent;
+    setTimeout(() => statusLine.textContent === said && (statusLine.textContent = ''), 9000);
+  },
+  gone() {
+    aim.hidden = true;
+    choose(null);
+    for (const c of [app.controls, app.local?.camControls]) if (c) Object.assign(c.pad, { x: 0, y: 0, up: 0, roll: 0, lookX: 0, lookY: 0, zoom: 0, boost: false });
+  },
+  use(p, dt) {
+    const { local } = app;
+    const view = local?.active ? local.viewing : 'galaxy';
+    const touched = [...p.move, ...p.look, p.lt, p.rt].some((v) => v !== 0) || Array.from({ length: 16 }, (_, i) => i).some(p.hit);
+    if (touched) padUsed = performance.now();
+    if (tours.running && view === 'galaxy' && (p.move[0] || p.move[1])) tours.pause(true);
+    if (view === 'surface') {
+      if (!chosen) local!.surface.usePad(p, dt);
+    }
+    const c = local?.isOpen ? local.camControls : app.controls;
+    if (c) {
+      const open = view === 'galaxy';
+      const still = view === 'surface';
+      Object.assign(c.pad, still
+        ? { x: 0, y: 0, up: 0, roll: 0, lookX: 0, lookY: 0, zoom: 0, boost: false }
+        : { x: p.move[0], y: -p.move[1], up: 0, roll: (p.down(4) ? 1 : 0) - (p.down(5) ? 1 : 0), lookX: p.look[0], lookY: p.look[1], zoom: open ? -p.lt : p.rt - p.lt, boost: open && (p.rt > 0.3 || p.down(10)) });
+    }
+    // step through what is on screen
+    if (chosen && (!chosen.isConnected || chosen.offsetParent === null)) choose(null);
+    const step = (p.hit(13) || p.hit(15) ? 1 : 0) - (p.hit(12) || p.hit(14) ? 1 : 0);
+    if (step) {
+      const all = onScreen();
+      const i = chosen ? all.indexOf(chosen) : step > 0 ? -1 : 0;
+      if (all.length) choose(all[(i + step + all.length) % all.length]);
+    }
+    const pick = p.hit(0);
+    if (pick && chosen) {
+      const b = chosen;
+      choose(null);
+      b.click();
+    } else if (pick && view === 'galaxy') {
+      const ref = picker.pickAt(innerWidth / 2, innerHeight / 2);
+      if (ref) select(ref);
+    } else if (pick && view === 'system') local!.pickMiddle();
+    if (p.hit(3) && view !== 'surface') onScreen().find((b) => b.classList.contains('primary'))?.click();
+    if (p.hit(1)) {
+      if (chosen) choose(null);
+      else if (tours.running || !(document.getElementById('tour') as HTMLElement).hidden) tours.stop();
+      else if (logPanel.open) logPanel.toggle(false);
+      else if (local?.isOpen) local.back();
+      else panel.hide();
+    }
+    if (p.hit(9)) tours.toggle();
+    if (p.hit(8)) toggleMenus();
+    aim.hidden = !(view === 'galaxy' || view === 'system') || photo.on || tours.running || performance.now() - padUsed > 6000;
+  },
+});
+
 // --- photo mode --------------------------------------------------------------------------------
 const photo = new PhotoMode({
   place: () => {
@@ -518,7 +713,7 @@ document.getElementById('photo')!.addEventListener('click', (e) => {
 window.addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey || (e.target instanceof HTMLInputElement && e.target.type !== 'range')) return;
   if (e.code === 'KeyP' && !e.repeat) photo.toggle();
-  if (photo.on && (e.code === 'KeyH' || e.code === 'KeyL' || e.code === 'KeyT')) e.stopImmediatePropagation(); // no panels in the picture
+  if (photo.on && (e.code === 'KeyH' || e.code === 'KeyL' || e.code === 'KeyT' || e.code === 'KeyG')) e.stopImmediatePropagation(); // no panels in the picture
   if (e.code === 'Escape' && photo.on) {
     e.stopImmediatePropagation();
     photo.toggle(false);
@@ -534,4 +729,4 @@ app.renderer.domElement.addEventListener('webglcontextlost', () => {
 const w = window as unknown as Record<string, unknown>;
 w.app = app;
 // for scripts/screenshot.mjs and manual checks
-w.ui = { select, flyTo, panel, searchBox, picker, refKey };
+w.ui = { select, flyTo, panel, searchBox, picker, refKey, flyThrough, tours };

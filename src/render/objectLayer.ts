@@ -1,7 +1,7 @@
-import { Group, type PerspectiveCamera, type Points, type Ray, type ShaderMaterial, Vector3 } from 'three';
+import { Group, Vector3, type WebGLRenderer, type PerspectiveCamera, type Points, type Ray, type ShaderMaterial } from 'three';
 import { OBJECTS, type SkyObject } from '../data/objects';
 import { gaussian, mulberry32 } from '../gen/rng';
-import { Nebula } from './nebula';
+import { Nebula, NebulaPass, Specks } from './nebula';
 import { ConePick } from './pickCone';
 import { createStarPoints } from './starMaterial';
 
@@ -39,11 +39,16 @@ const quantColour = (c: number): number => Math.round(Math.min(254, Math.max(0, 
 export class ObjectLayer {
   readonly group = new Group();
   private readonly nebulae: Nebula[] = [];
+  private readonly pass = new NebulaPass();
+  private readonly specks = new Specks();
+  /** the nebula the camera is in or near */
+  cloud: { at: Vector3; radius: number } | null = null;
   private readonly clusters: { points: Points; at: Vector3; radius: number }[] = [];
   /** ids of the objects whose mark is on screen: only those can be picked */
   shown: ReadonlySet<string> = new Set();
 
   constructor(pixelRatio: number) {
+    this.group.add(this.pass.quad, this.specks.points);
     OBJECTS.forEach((o, i) => {
       if (o.type === 'nebula') {
         const n = new Nebula(o, i);
@@ -61,8 +66,33 @@ export class ObjectLayer {
     for (const c of this.clusters) (c.points.material as ShaderMaterial).uniforms.uPixelRatio.value = pr;
   }
 
-  update(camera: PerspectiveCamera, height: number): void {
-    for (const n of this.nebulae) n.update(camera, height);
+  /** Clouds fill much of the view. True when they took the blame for slow frames. */
+  keepUp(dt: number): boolean {
+    if (!this.group.visible || !this.pass.quad.visible) return false;
+    this.pass.keepUp(dt);
+    return true;
+  }
+
+  /** Before the scene is drawn. */
+  render(r: WebGLRenderer, camera: PerspectiveCamera): void {
+    if (this.group.visible) this.pass.render(r, camera);
+  }
+
+  /** `whole`: no short cuts, for a picture of the sky. */
+  update(camera: PerspectiveCamera, height: number, whole = false): void {
+    let inside: Nebula | null = null;
+    let least = 2.4;
+    for (const n of this.nebulae) {
+      n.update(camera, height);
+      const away = camera.position.distanceTo(n.mesh.position) / n.radius;
+      // the smallest one that you are in
+      if (away < least && (!inside || away < 1.6 || n.radius < inside.radius)) [inside, least] = [n, Math.max(1.6, away)];
+    }
+    this.pass.sort(whole ? [] : this.nebulae);
+    if (whole) this.pass.release();
+    this.cloud = inside && { at: inside.mesh.position, radius: inside.radius };
+    const away = inside ? camera.position.distanceTo(inside.mesh.position) / inside.radius : 9;
+    this.specks.update(camera, inside?.mesh.position ?? camera.position, whole ? 0 : (inside?.radius ?? 0), inside?.tint ?? [0, 0, 0], Math.min(1, Math.max(0, (1.5 - away) / 0.5)), height);
     for (const c of this.clusters) {
       const px = (c.radius / Math.max(1e-9, camera.position.distanceTo(c.at))) * height;
       c.points.visible = px > 1.5;

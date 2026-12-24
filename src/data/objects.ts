@@ -9,10 +9,12 @@ export type RGB = [number, number, number];
 
 /** How a nebula is drawn. Only its place, size and main colours are real. */
 export interface NebulaLook {
-  shape: 'cloud' | 'hollow' | 'shell' | 'filaments' | 'bipolar';
+  shape: 'cloud' | 'hollow' | 'shell' | 'filaments' | 'bipolar' | 'pillars' | 'horse' | 'blast';
   inner: RGB;
   outer: RGB;
   dust?: number;
+  /** way through it: where you are and what you look at, in radii (x right, y up, z toward the Sun) */
+  way?: [RGB, RGB][];
 }
 
 export interface SkyObject {
@@ -104,8 +106,18 @@ const ROWS: Row[] = [
     found: '1779, by Antoine Darquier', about: 'A dying star like the Sun puffed its outer layers into this ring.' },
   { id: 'helix', name: 'Helix Nebula', alt: ['NGC 7293', 'Eye of God'], type: 'nebula', ra: 337.41, dec: -20.837, distPc: 200, radiusPc: 0.47, look: { shape: 'shell', inner: TEAL, outer: RED },
     found: 'before 1824, by Karl Ludwig Harding', about: 'One of the nearest dying stars of this kind. The Sun should end like this in about 5 billion years.' },
-  { id: 'eagle', name: 'Eagle Nebula', alt: ['M16', 'NGC 6611', 'Pillars of Creation'], type: 'nebula', ra: 274.7, dec: -13.807, distPc: 1740, radiusPc: 9, look: { shape: 'hollow', inner: [0.6, 0.8, 0.75], outer: RED, dust: 1 },
+  { id: 'eagle', name: 'Eagle Nebula', alt: ['M16', 'NGC 6611'], type: 'nebula', ra: 274.7, dec: -13.807, distPc: 1740, radiusPc: 9, look: { shape: 'hollow', inner: [0.6, 0.8, 0.75], outer: RED, dust: 1 },
     found: '1745, by Jean-Philippe Loys de Chéseaux', about: 'Home of the Pillars of Creation, the towers of dust in the famous Hubble picture.' },
+  { id: 'pillars', name: 'Pillars of Creation', type: 'nebula', ra: 274.712, dec: -13.84, distPc: 1740, radiusPc: 0.9,
+    look: { shape: 'pillars', inner: [0.26, 0.56, 0.66], outer: [1, 0.66, 0.36], way: [
+      [[0.1, 0.05, 2.7], [-0.05, 0, 0]], [[-0.3, 0.2, 1.5], [-0.1, 0.05, 0]], [[-0.14, 0.12, 0.62], [-0.13, 0.12, -0.6]], [[-0.14, 0.2, 0.0], [-0.1, 0.25, -1]], [[0.1, 0.42, -0.62], [-0.6, 0.35, -1.2]], [[0.75, 0.62, -0.9], [-0.2, 0.2, -0.4]], [[1.35, 0.6, -0.15], [-0.05, 0, 0]],
+    ] },
+    found: 'made famous by the Hubble telescope in 1995', about: 'Three towers of dust inside the Eagle Nebula, the tallest about 4 light-years high. New stars are forming in their tips.' },
+  { id: 'horsehead', name: 'Horsehead Nebula', alt: ['Barnard 33', 'B33', 'IC 434'], type: 'nebula', ra: 85.2458, dec: -2.4583, distPc: 400, radiusPc: 0.9,
+    look: { shape: 'horse', inner: [1, 0.55, 0.5], outer: [0.95, 0.2, 0.27], way: [
+      [[0, 0.05, 2.7], [0, 0, 0]], [[0.45, 0.1, 1.5], [0, 0, 0]], [[0.62, 0.22, 0.55], [-0.02, 0.08, 0]], [[0.6, 0.3, 0.02], [-0.05, 0.1, 0.05]], [[0.25, 0.62, 0.1], [-0.05, 0.12, 0]], [[-0.55, 0.5, 0.45], [0, 0.08, 0]], [[-0.6, 0.2, 1.5], [0, 0, 0]],
+    ] },
+    found: '1888, by Williamina Fleming', about: 'A cloud of dark dust shaped like a horse’s head. It only shows because gas glows red behind it.' },
   { id: 'carina', name: 'Carina Nebula', alt: ['NGC 3372', 'Eta Carinae Nebula'], type: 'nebula', ra: 161.265, dec: -59.867, distPc: 2300, radiusPc: 40, look: { shape: 'cloud', inner: [0.72, 0.8, 1], outer: [1, 0.42, 0.34], dust: 1 },
     found: '1752, by Nicolas-Louis de Lacaille', about: 'Four times as wide as the Orion Nebula in our sky, and far bigger in truth. Eta Carinae, a star on the edge of exploding, is inside.' },
   { id: 'lagoon', name: 'Lagoon Nebula', alt: ['M8', 'NGC 6523'], type: 'nebula', ra: 270.92, dec: -24.38, distPc: 1250, radiusPc: 12, look: { shape: 'cloud', inner: CREAM, outer: PINK, dust: 0.9 },
@@ -164,7 +176,7 @@ export const OBJECT_KIND: Record<ObjectType, string> = {
 };
 
 /** Shown when the search box is opened empty. */
-export const PLACES = ['sgr-a', 'cyg-x1', 'gaia-bh1', 'crab', 'orion', 'veil', 'helix', 'carina', 'omega-cen', 'vela', 'sgr1806', 'pleiades'];
+export const PLACES = ['sgr-a', 'cyg-x1', 'gaia-bh1', 'pillars', 'orion', 'horsehead', 'crab', 'veil', 'helix', 'carina', 'omega-cen', 'vela', 'sgr1806', 'pleiades'];
 
 /** Objects with a close-up view of their own; nebulae and clusters are flown to instead. */
 export const hasCloseUp = (o: SkyObject): boolean => o.type === 'blackhole' || o.type === 'neutron';

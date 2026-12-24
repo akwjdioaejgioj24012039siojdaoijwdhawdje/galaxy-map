@@ -10,6 +10,7 @@
   <body>
     <canvas id="c"></canvas>
     <div id="labels"></div>
+    <i id="aim" hidden></i>
     <header id="top" class="hud">
       <h1>Galaxy Map</h1>
       <input id="search" type="search" placeholder="Find a star, planet or galaxy" aria-label="Find a star, planet or object" autocomplete="off" spellcheck="false" />
@@ -19,6 +20,7 @@
       <button id="log-open" type="button" aria-expanded="false" title="Or press L">Log</button>
       <button id="sound" type="button" title="Or press M">Mute</button>
       <button id="time-open" type="button" aria-expanded="false" title="Or press T">Time</button>
+      <button id="tour-open" type="button" aria-expanded="false" title="Or press G">Tours</button>
       <button id="photo" type="button" title="Or press P">Photo</button>
       <button id="share" type="button">Copy link</button>
       <button id="menus" type="button" aria-pressed="false" title="Or press H">Hide menus</button>
@@ -26,6 +28,7 @@
     <aside id="info" class="hud" aria-label="Selected star" hidden></aside>
     <aside id="log" class="hud" aria-label="Places you've been" hidden></aside>
     <section id="time" class="hud" aria-label="Move through time" hidden></section>
+    <section id="tour" class="hud" aria-label="Guided tour" hidden></section>
     <div id="note" class="hud" role="status" hidden></div>
     <footer id="legend" class="hud">
       <span id="legend-real">Loading stars…</span>
@@ -35,9 +38,11 @@
         <div class="about">
           <p>Near the Sun, every star is real. Farther out, surveys can’t see most stars, so a model of the Milky Way fills them in. Those are called invented here. The faintest specks of light are only a backdrop and can’t be selected.</p>
           <p>Black holes, nebulae and clusters are real and in their real places. Up close, their finer detail is invented.</p>
+          <p>Black holes bend the real sky around them by Einstein’s equations. How a star ends is worked out from its brightness and heat; the shape of the explosion is invented. The Pillars of Creation and the Horsehead are modelled on how they look.</p>
           <p>Under “Time”, each star moves in a straight line at the speed measured today. Where Gaia couldn’t measure how fast a star is coming or going, it drifts like its neighbours. Black holes, nebulae and clusters stay put, and the distances in the panels are today’s.</p>
           <p>You can fly down to rocky planets, moons and asteroids and walk around. The ship, the ground’s shape, the plants and the weather are invented; the stars and the sun’s size in the sky are real.</p>
           <p>Fly out of the Milky Way and you reach other galaxies. About 10,000 of them can be visited: their places, sizes and kinds are real. About 50 famous ones, such as Andromeda and the Whirlpool, have their real shape, made from pictures of the sky. The other spirals borrow the pattern of a real one of the same kind. All single stars are invented. The 600,000 dots behind them are galaxies and quasars, each measured one by one. Blue ones still make many new stars, yellow and red ones are mostly old, and violet ones are quasars. The empty wedges are where the surveys haven’t looked, or where the Milky Way’s dust is in the way.</p>
+          <p>An Xbox or PlayStation controller works too. Move with the left stick and look with the right one. A selects what is in the middle, B goes back, Y presses the main button or gets you in and out of the ship, and Menu opens the tours. On the ground, the right trigger runs or speeds up the ship.</p>
           <p>Colours come from real measurements, but they are stronger here than your eyes would see them.</p>
           <p>Values that say “about” or “probably” are estimates.</p>
           <p>Stars: <a href="https://www.cosmos.esa.int/gaia">ESA/Gaia/DPAC</a> and <a href="https://github.com/astronexus/HYG-Database">HYG</a> (CC BY-SA 4.0). Galaxies: <a href="https://github.com/mattiaverga/OpenNGC">OpenNGC</a> (CC BY-SA 4.0), <a href="https://data.desi.lbl.gov/doc/">DESI DR1</a> (CC BY 4.0) and <a href="https://www.sdss.org/">SDSS</a>. Planets: <a href="https://github.com/OpenExoplanetCatalogue/open_exoplanet_catalogue">Open Exoplanet Catalogue</a>. Maps of the planets and our Moon: <a href="https://www.solarsystemscope.com/textures">Solar System Scope</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, adapted). Maps of Pluto, Ceres, Vesta and the other moons: <a href="https://astrogeology.usgs.gov/">USGS Astrogeology</a>.</p>

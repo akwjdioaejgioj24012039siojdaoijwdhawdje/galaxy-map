@@ -1,6 +1,22 @@
 import { describe, expect, it } from 'vitest';
+import { distanceWords, holeSuns, shadowAngle, slowWords } from '../render/objectView';
 import { OBJECTS, objectById, PLACES, spinText, widthText } from './objects';
 import { periodDays, SMALL_BODIES, smallBody, smallBodyAt, smallBodyPath, VISITOR_EDGE_AU } from './smallBodies';
+
+describe('near a black hole', () => {
+  it('fills half the sky at one and a half times its size', () => {
+    expect(shadowAngle(1.5)).toBeCloseTo(Math.PI / 2, 1);
+    expect(shadowAngle(1.001)).toBeGreaterThan(3);
+    expect(shadowAngle(30)).toBeCloseTo(0.085, 2);
+  });
+  it('tells how far the edge is and how time runs', () => {
+    expect(holeSuns(objectById('sgr-a')!)).toBeCloseTo(4.3e6);
+    expect(holeSuns(objectById('cyg-x1')!)).toBeCloseTo(17.5);
+    expect(distanceWords(12.7e6)).toBe('13 million km');
+    expect(slowWords(4 / 3)).toBe('One hour here is 2.0 hours back home.');
+    expect(slowWords(30)).toBe('One hour here is 61 minutes back home.');
+  });
+});
 
 describe('objects', () => {
   it('has unique ids and names, and places every object at its distance', () => {

@@ -149,6 +149,7 @@ const STAR_CORE_F = /* glsl */ `
 ${HEAD_F}
 uniform vec3 uColor;
 uniform float uTime;
+uniform float uPale; // how white its middle is
 varying vec3 vObj;
 varying vec3 vNormalW;
 varying vec3 vPosW;
@@ -158,7 +159,7 @@ void main() {
   float mu = max(dot(normalize(vNormalW), V), 0.0);
   float gran = fbm(vObj * 9.0 + vec3(0.0, uTime * 0.03, 0.0), 4);
   float spots = smoothstep(0.35, 0.6, fbm(vObj * 2.5 + 11.0 + uTime * 0.005, 3));
-  vec3 c = mix(uColor, vec3(1.0), 0.55 * mu) * (0.85 + 0.3 * gran) * (1.0 - 0.35 * spots);
+  vec3 c = mix(uColor, vec3(1.0), uPale * mu) * (0.85 + 0.3 * gran) * (1.0 - 0.35 * spots);
   c *= 0.55 + 0.45 * pow(mu, 0.5); // limb darkening
   gl_FragColor = vec4(min(c * 1.25, vec3(1.0)), 1.0);
   #include <logdepthbuf_fragment>
@@ -215,7 +216,7 @@ void main() {
 /** A star: limb-darkened granulated sphere plus a camera-facing corona glow. */
 export class StarGlow {
   readonly group = new Group();
-  private readonly uniforms = { uColor: { value: new Color() }, uTime: { value: 0 } };
+  private readonly uniforms = { uColor: { value: new Color() }, uTime: { value: 0 }, uPale: { value: 0.55 } };
   private readonly core: Mesh;
   private readonly corona: Mesh;
 
@@ -245,6 +246,16 @@ export class StarGlow {
 
   update(time: number): void {
     this.uniforms.uTime.value = time;
+  }
+
+  /** Change its colour and size. */
+  set(color: Color, coreRadius: number, coronaRadius: number, pale = 0.55): void {
+    this.uniforms.uPale.value = pale;
+    this.uniforms.uColor.value.copy(color);
+    this.core.scale.setScalar(coreRadius);
+    const u = (this.corona.material as ShaderMaterial).uniforms;
+    u.uSize.value = coronaRadius;
+    u.uCore.value = (coreRadius / coronaRadius) * 0.9;
   }
 
   dispose(): void {
