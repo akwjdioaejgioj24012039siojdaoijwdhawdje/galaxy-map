@@ -7,8 +7,10 @@ export interface FlightInput {
   turn: number;
   /** -1..1: nose down .. up */
   nose: number;
-  /** -1..1: sink .. rise */
-  lift: number;
+  /** straight up */
+  lift: boolean;
+  /** -1..1: dive .. climb, at 45 degrees */
+  climb: number;
   /** -1..1: roll to the right .. left */
   roll: number;
   boost: boolean;
@@ -24,7 +26,8 @@ export const STANCE = 1.65;
 const CLEAR = 7;
 /** Rolling by hand: once round in a bit over two seconds. */
 const ROLL_RATE = 2.9;
-const LEVEL = { roll: 0, lean: 0, hand: 0, spin: 0 };
+const LEVEL = { roll: 0, lean: 0, hand: 0, spin: 0, before: null };
+const CLIMB = Math.PI / 4;
 const wrap = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
 const clamp = (v: number, a: number, b: number): number => Math.min(b, Math.max(a, v));
 
@@ -41,6 +44,8 @@ export class Flight {
   private lean = 0;
   private hand = 0;
   private spin = 0;
+  /** where the nose was before a climb or dive by key */
+  private before: number | null = null;
   /** where the pilot looks: the ship follows */
   lookYaw = 0;
   lookPitch = 0;
@@ -111,6 +116,15 @@ export class Flight {
     if (i.boost && this.speed > 1) this.speed += (top - this.speed) * (1 - Math.exp(-dt * 0.8));
     this.lookYaw -= i.turn * 0.95 * dt;
     this.lookPitch = clamp(this.lookPitch + i.nose * 0.7 * dt, -1.35, 1.35);
+    if (i.climb) this.climb(dt, i.climb, h, top);
+    else if (this.before !== null) {
+      // back to how it was, unless you steer
+      if (i.nose) this.before = null;
+      else {
+        this.lookPitch += (this.before - this.lookPitch) * (1 - Math.exp(-dt * 2.5));
+        if (Math.abs(this.before - this.lookPitch) < 0.01) this.before = null;
+      }
+    }
     // the nose swings to where you look, and the ship leans into the turn
     const off = wrap(this.lookYaw - this.yaw);
     const swing = clamp(off * 2.2, -1.5, 1.5);
@@ -118,7 +132,7 @@ export class Flight {
     this.pitch += clamp((this.lookPitch - this.pitch) * 2.4, -1.2, 1.2) * dt;
     this.lean += (clamp(swing * 0.75, -0.95, 0.95) - this.lean) * (1 - Math.exp(-dt * 4));
     this.turnOver(dt, i.roll);
-    this.lift += (i.lift * (14 + top * 0.16) - this.lift) * (1 - Math.exp(-dt * 1.8));
+    this.lift += ((i.lift ? 14 + top * 0.16 : 0) - this.lift) * (1 - Math.exp(-dt * 1.8));
     const c = Math.cos(this.pitch);
     this.x -= Math.sin(this.yaw) * c * this.speed * dt;
     this.z -= Math.cos(this.yaw) * c * this.speed * dt;
@@ -135,6 +149,21 @@ export class Flight {
       this.y = Math.max(this.y, this.ground(this.x, this.z) + 2.5);
     }
     return false;
+  }
+
+  private climb(dt: number, way: number, height: number, top: number): void {
+    this.before ??= this.lookPitch;
+    // a dive flattens out near the ground
+    const goal = way > 0 ? CLIMB : -Math.min(CLIMB, Math.max(0, height - 10) / 150);
+    this.lookPitch += (goal - this.lookPitch) * (1 - Math.exp(-dt * 3.5));
+    this.speed = Math.max(this.speed, Math.min(top * 0.7, this.speed + top * 0.6 * dt)); // also from standing still
+  }
+
+  /** The pilot steers by hand: a climb or dive ends where it is. */
+  steer(yaw: number, pitch: number): void {
+    this.lookYaw += yaw;
+    this.lookPitch = clamp(this.lookPitch + pitch, -1.35, 1.35);
+    if (pitch) this.before = null;
   }
 
   /** Rolling by hand goes round and round while the key is held. Let go, and the ship comes upright the short way. */

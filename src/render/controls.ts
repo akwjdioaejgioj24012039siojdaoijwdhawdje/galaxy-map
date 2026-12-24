@@ -251,6 +251,8 @@ export class Controls {
     if (this.keys.has('a')) move.sub(this.right);
     if (this.keys.has('j')) move.add(this.up);
     if (this.keys.has('k')) move.sub(this.up);
+    // in open space, up or down alone means a climb or dive at 45 degrees
+    if (this.minSpeed > 0 && move.lengthSq() > 0 && !['w', 'a', 's', 'd'].some((k) => this.keys.has(k))) move.add(this.fwd);
     if (move.lengthSq() === 0) {
       this.held = 0; // only Shift, or opposite keys
       return;

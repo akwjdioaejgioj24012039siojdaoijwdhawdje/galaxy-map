@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Flight, STANCE, type FlightInput } from './flight';
 
-const none: FlightInput = { throttle: 0, turn: 0, nose: 0, lift: 0, roll: 0, boost: false };
+const none: FlightInput = { throttle: 0, turn: 0, nose: 0, lift: false, climb: 0, roll: 0, boost: false };
 const fly = (f: Flight, s: number, i: Partial<FlightInput> = {}): boolean => {
   let down = false;
   for (let t = 0; t < s; t += 1 / 60) down = f.step(1 / 60, { ...none, ...i }) || down;
@@ -30,7 +30,7 @@ describe('the ship', () => {
     const f = new Flight((x) => (x > 30 ? 5 : 0), 16000);
     f.park(0, 0, 0);
     f.takeOff();
-    fly(f, 2, { lift: 1 });
+    fly(f, 2, { lift: true });
     expect(f.land(() => 0, (x) => x < 30)).toBe('ok');
     expect(fly(f, 12)).toBe(true);
     expect(f.state).toBe('parked');
@@ -61,6 +61,23 @@ describe('the ship', () => {
     expect(turned).toBeGreaterThan(4 * Math.PI);
     fly(f, 4);
     expect(Math.abs(f.roll)).toBeLessThan(0.05);
+  });
+  it('climbs and dives at 45 degrees while the key is held, then goes on as before', () => {
+    const f = new Flight(() => 0, 16000);
+    f.park(0, 0, 0);
+    f.takeOff();
+    fly(f, 4, { climb: 1 });
+    const [y, z] = [f.y, f.z];
+    fly(f, 3, { climb: 1 });
+    expect((f.y - y) / (z - f.z)).toBeGreaterThan(0.93);
+    expect(f.y - y).toBeGreaterThan(120);
+    fly(f, 5);
+    expect(Math.abs(f.pitch - 0.06)).toBeLessThan(0.03);
+    const top = f.y;
+    fly(f, 4, { climb: -1 });
+    expect(f.y).toBeLessThan(top - 100);
+    fly(f, 30, { climb: -1 });
+    expect(f.height).toBeGreaterThan(2);
   });
   it('can leave for space within a minute', () => {
     const f = new Flight(() => 0, 16000);

@@ -746,7 +746,7 @@ export class SurfaceView {
     const on = (...c: string[]): number => (c.some((x) => k.has(x)) ? 1 : 0);
     const boost = !!on('ShiftLeft', 'ShiftRight');
     const go = on('KeyW') - on('KeyS') - this.push.y;
-    const down = f.step(dt, { throttle: go, turn: on('KeyD', 'ArrowRight') - on('KeyA', 'ArrowLeft') + this.push.x, nose: on('ArrowUp') - on('ArrowDown'), lift: on('Space', 'KeyJ') - on('KeyK'), roll: on('KeyQ') - on('KeyE'), boost });
+    const down = f.step(dt, { throttle: go, turn: on('KeyD', 'ArrowRight') - on('KeyA', 'ArrowLeft') + this.push.x, nose: on('ArrowUp') - on('ArrowDown'), lift: !!on('Space'), climb: on('KeyJ') - on('KeyK'), roll: on('KeyQ') - on('KeyE'), boost });
     const share = Math.min(1, f.speed / f.topSpeed());
     const push = f.state === 'landing' ? 0.25 : Math.min(1, 0.12 + 0.45 * share + 0.25 * Math.max(0, go) + (boost ? 0.3 : 0) + 0.2 * on('Space', 'KeyJ'));
     this.throttle += (push - this.throttle) * (1 - Math.exp(-dt * 4));
@@ -823,7 +823,7 @@ export class SurfaceView {
       this.lead.textContent = this.aboard
         ? touch
           ? 'Drag to steer. Push the round stick up to go faster, down to slow down.'
-          : 'Drag to steer. W faster, S slower, A and D to turn, Q and E to roll, J and K to go up and down, Shift to boost. Fly up out of the sky to get back to space.'
+          : 'Drag to steer. W faster, S slower, A and D to turn, Q and E to roll, J to climb, K to dive, Space to rise, Shift to boost. Fly up out of the sky to get back to space.'
         : touch
           ? 'Drag to look and pinch to zoom. Push the round stick to walk.'
           : 'Drag to look and scroll to zoom. WASD to walk, Shift to run, Space to jump.';
@@ -1152,8 +1152,7 @@ export class SurfaceView {
       if (e.pointerType === 'mouse' && !this.pull) k = -k;
       if (this.aboard && !this.frozen) {
         const f = this.flight!;
-        f.lookYaw += (e.clientX - t.x) * k;
-        f.lookPitch = Math.min(1.35, Math.max(-1.35, f.lookPitch + (e.clientY - t.y) * k));
+        f.steer((e.clientX - t.x) * k, (e.clientY - t.y) * k);
       } else {
         this.yaw += (e.clientX - t.x) * k;
         this.pitch = Math.min(1.5, Math.max(-1.5, this.pitch + (e.clientY - t.y) * k));
