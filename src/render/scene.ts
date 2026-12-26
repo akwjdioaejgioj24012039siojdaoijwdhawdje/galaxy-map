@@ -15,6 +15,7 @@ import { absMagFromQ, type DecodedStars } from '../data/decode';
 import { GalaxyGlow } from './galaxyGlow';
 import { Nova } from './nova';
 import type { DyingStar } from './deathView';
+import type { MakeShow } from './showView';
 import { Post } from './post';
 import { AdaptiveQuality, starCeiling } from './quality';
 import { StarField } from './starField';
@@ -351,6 +352,21 @@ export class App {
     if (!local.isOpen) this.openRef = ref;
     this.refPosition(ref, local.site);
     await local.openDeath(star);
+  }
+
+  /** Play a show, with the sky as it is at `at` behind it. */
+  async openShow(make: MakeShow, at: readonly [number, number, number]): Promise<void> {
+    await this.glow?.ready;
+    const local = this.localView();
+    this.openRef = null;
+    local.site.set(...at);
+    await local.openShow(make);
+  }
+
+  /** The Earth with everything that circles it. */
+  async satellites(open: () => Promise<void>): Promise<void> {
+    await this.localView().showSatellites();
+    await open();
   }
 
   /** an exploding star, seen from far away */

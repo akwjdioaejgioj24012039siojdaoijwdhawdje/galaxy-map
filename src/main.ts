@@ -11,7 +11,7 @@ import { systemModelFor } from './render/systemView';
 import { refKey, SearchBox, type StarRef } from './ui/search';
 import { MOONS } from './data/moons';
 import { arrivalPc, hasCloseUp, OBJECT_KIND, objectById } from './data/objects';
-import { SMALL_BODIES } from './data/smallBodies';
+import { LITTLE_ONES } from './data/smallBodies';
 import { generateSector } from './gen/sectors';
 import { hashString } from './gen/rng';
 import { generatePlanets } from './gen/planets';
@@ -25,6 +25,7 @@ import { saveFile, syncLog } from './data/host';
 import { encodeTiff } from './data/tiff';
 import { PhotoMode } from './ui/photo';
 import { buttonNames, Gamepads } from './ui/gamepad';
+import { bigBangShow, holesShow, kilonovaShow, tornShow } from './render/shows';
 import { TourBar } from './ui/tourBar';
 import type { TourStop } from './data/tours';
 import { TimePanel } from './ui/timePanel';
@@ -121,6 +122,7 @@ const sound: Sound = new Sound(document.getElementById('sound') as HTMLButtonEle
   const view = local?.active ? local.viewing : 'galaxy';
   if (local) {
     local.surface.onStep = onStep;
+    local.onFeed = () => void watch('torn');
     local.surface.onLightning = (s) => sound.thunder(s);
   }
   return {
@@ -128,6 +130,7 @@ const sound: Sound = new Sound(document.getElementById('sound') as HTMLButtonEle
     warp: view === 'galaxy' ? controls.warp : 0,
     wind: view === 'surface' ? local!.surface.wind : 0,
     rain: view === 'surface' ? local!.surface.rain : 0,
+    tone: view === 'object' ? local!.showView.tone : null,
     view: view === 'surface' ? 'ground' : view === 'object' ? 'hole' : view === 'galaxy' ? 'galaxy' : 'system',
   };
 });
@@ -235,6 +238,38 @@ async function watchEnd(ref: StarRef, info: StarInfo): Promise<void> {
   };
 }
 
+/** Play one of the shows; the part after a colon picks a version of it. */
+async function watch(id: string): Promise<void> {
+  const sgr = objectById('sgr-a')!;
+  await app.ready;
+  const [kind, version] = id.split(':');
+  if (kind === 'satellites') {
+    const sol: StarRef = { kind: 'hyg', index: 0 };
+    await app.loadNames();
+    await app.satellites(async () => {
+      if (app.local?.isOpen && (await app.local.goToBody('Earth'))) return;
+      await toGalaxy();
+      select(sol);
+      await openFrom(sol, 'Earth');
+    });
+    return;
+  }
+  // a show can take over from another close-up; from anywhere else the way leads through the galaxy
+  if (app.local?.isOpen && app.local.viewing !== 'object') await toGalaxy();
+  panel.hide();
+  const make = kind === 'holes' ? holesShow(version) : kind === 'torn' ? tornShow(() => void app.local?.toRemnant(sgr)) : kind === 'kilonova' ? kilonovaShow : bigBangShow({
+    map: () => void visit({ title: '', text: '', place: { kind: 'galaxy', id: 'milky-way', radii: 3.1, dir: [0.45, -0.85, -0.25] } }, () => true),
+    web: () => void visit({ title: '', text: '', place: { kind: 'galaxy', id: 'milky-way', radii: 160_000, dir: [0.2, -0.5, 0.6] } }, () => true),
+  });
+  const [x, y, z] = sgr.pos;
+  const at = kind === 'torn' ? sgr.pos : ([x * 0.72, y * 0.72, z * 0.72] as const);
+  await app.openShow(make, at);
+  const s = app.local!.showView;
+  s.onBang = () => sound.boom();
+  s.onStage = (title, text) => tours.say(title, text);
+  s.onChoice = (other) => void watch(other);
+}
+
 /** Opens a star's system; from far away there is a jump to the star first. */
 async function openFrom(ref: StarRef, planet?: string): Promise<void> {
   const at = app.refPosition(ref);
@@ -280,12 +315,17 @@ const searchBox = new SearchBox(document.getElementById('search') as HTMLInputEl
   index: () => app.searchIndex,
   findGaia: (id) => app.findGaia(id),
   onChoose(r) {
+    if (r.ref.kind === 'object' && r.ref.id.startsWith('show:')) {
+      searchBox.clear();
+      void watch(r.ref.id.slice(5));
+      return;
+    }
     select(r.ref);
     // a planet or moon by name: go straight to it
     const i = r.ref.kind === 'hyg' ? app.hygSystem?.get(r.ref.index) : r.ref.kind === 'system' ? r.ref.index : undefined;
-    const isBody = i !== undefined && (app.systems?.[i].planets.some((p) => p.name === r.match) || (i === 0 && (MOONS.some((m) => m.name === r.match) || SMALL_BODIES.some((b) => b.name === r.label))));
+    const isBody = i !== undefined && (app.systems?.[i].planets.some((p) => p.name === r.match) || (i === 0 && (MOONS.some((m) => m.name === r.match) || LITTLE_ONES.some((b) => b.name === r.label))));
     if (isBody) {
-      void openFrom(r.ref, SMALL_BODIES.some((b) => b.name === r.label) ? r.label : r.match);
+      void openFrom(r.ref, LITTLE_ONES.some((b) => b.name === r.label) ? r.label : r.match);
       return;
     }
     void flyTo(r.ref);
@@ -341,7 +381,7 @@ let opening = 0;
 function bodiesOf(ref: StarRef): string[] {
   if (ref.kind === 'object' || ref.kind === 'galaxy') return [];
   const m = systemModelFor(ref, app.starContext);
-  return [...m.planets.map((p) => p.name), ...(m.solar ? [...MOONS, ...SMALL_BODIES].map((b) => b.name) : [])];
+  return [...m.planets.map((p) => p.name), ...(m.solar ? [...MOONS, ...LITTLE_ONES].map((b) => b.name) : [])];
 }
 
 /** What is being looked at; undefined while on the way somewhere. */
@@ -430,9 +470,9 @@ function describePlace(place: Place): Pick<Visit, 'name' | 'what' | 'invented'> 
   const invented = place.ref.kind === 'gen';
   if (place.body) {
     const moon = MOONS.find((m) => m.name === place.body);
-    const small = SMALL_BODIES.find((b) => b.name === place.body);
+    const small = LITTLE_ONES.find((b) => b.name === place.body);
     const solar = place.ref.kind === 'hyg' && place.ref.index === 0;
-    const what = solar && moon ? `Moon of ${moon.planet}` : solar && small ? 'Small world of the Sun' : `${invented ? 'Invented planet' : 'Planet'} of ${solar ? 'the Sun' : star}`;
+    const what = solar && moon ? `Moon of ${moon.planet}` : solar && small ? (small.craft ? 'Spacecraft' : 'Small world of the Sun') : `${invented ? 'Invented planet' : 'Planet'} of ${solar ? 'the Sun' : star}`;
     return { name: place.body, what, invented };
   }
   if (place.ref.kind === 'object') return { name: star, what: OBJECT_KIND[objectById(place.ref.id)!.type], invented };
@@ -586,7 +626,7 @@ async function visit({ place }: TourStop, wanted: () => boolean): Promise<void> 
   }
   await flyTo(ref);
 }
-const tours = new TourBar(document.getElementById('tour') as HTMLElement, document.getElementById('tour-open') as HTMLButtonElement, {
+const tours: TourBar = new TourBar(document.getElementById('tour') as HTMLElement, document.getElementById('tour-open') as HTMLButtonElement, {
   visit,
   halt: () => app.controls.cancelFlight(),
   changed(on) {
@@ -597,6 +637,7 @@ const tours = new TourBar(document.getElementById('tour') as HTMLElement, docume
     }
     showSelection();
   },
+  watch: (id) => void watch(id),
   home: () => void toGalaxy().then(() => {
     panel.hide();
     return app.controls.flyTo(new Vector3(), HOME_DISTANCE, 5000, GC_DIR);
@@ -729,4 +770,4 @@ app.renderer.domElement.addEventListener('webglcontextlost', () => {
 const w = window as unknown as Record<string, unknown>;
 w.app = app;
 // for scripts/screenshot.mjs and manual checks
-w.ui = { select, flyTo, panel, searchBox, picker, refKey, flyThrough, tours };
+w.ui = { select, flyTo, panel, searchBox, picker, refKey, flyThrough, tours, watch };

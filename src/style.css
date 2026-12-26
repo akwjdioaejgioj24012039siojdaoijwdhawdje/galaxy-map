@@ -299,3 +299,37 @@ body:has(#tour:not([hidden])) :is(#intro, #note) { display: none; }
 /* with a game controller: what is aimed at, and the button that is picked */
 #aim { position: fixed; z-index: 1; left: 50%; top: 50%; width: 18px; height: 18px; margin: -9px; border: 1.5px solid rgba(241, 239, 234, 0.7); border-radius: 50%; pointer-events: none; }
 .chosen { outline: 2px solid var(--text); outline-offset: 2px; }
+
+/* satellites and landing sites */
+.orbit-clock { margin-top: 18px; font-variant-numeric: tabular-nums; }
+.orbit-clock + .time { margin-top: 6px; }
+.orbit-find { width: 100%; margin-top: 16px; padding: 8px 12px; border: 1px solid var(--rule); border-radius: 8px; background: var(--raised); outline: none; appearance: none; }
+.orbit-find:focus { border-color: var(--quiet); }
+.orbit-find::placeholder { color: var(--quiet); opacity: 1; }
+.orbit-chosen h3 { margin-top: 18px; color: var(--pick); }
+.orbit-groups { display: grid; gap: 7px; margin-top: 20px; font-size: 14px; }
+.orbit-groups .tick { display: grid; grid-template-columns: auto 9px 1fr auto; gap: 9px; align-items: center; margin: 0; cursor: pointer; }
+.orbit-groups input { margin: 0; accent-color: var(--text); }
+.orbit-groups i { width: 9px; height: 9px; border-radius: 50%; }
+.orbit-groups .type { font-variant-numeric: tabular-nums; }
+.sites { position: fixed; inset: 0; z-index: 1; pointer-events: none; overflow: hidden; }
+.site { position: absolute; left: 0; top: 0; padding: 0; border: 0; background: none; pointer-events: auto; font-size: 13.5px; color: var(--text); text-shadow: 0 0 3px #000, 0 0 7px #000; white-space: nowrap; cursor: pointer; }
+.site i { position: absolute; left: -5px; top: -5px; width: 10px; height: 10px; border-radius: 50%; background: var(--text); box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.55); }
+.site span { position: absolute; left: 11px; top: -10px; }
+.site.bare:not(:hover, .selected) span { display: none; }
+.site.selected { color: var(--pick); font-weight: 650; z-index: 1; }
+.site.selected i { background: var(--pick); }
+.site-words { margin-top: 10px; }
+body[data-photo] .sites, body[data-view='surface'] .sites, body[data-menus='off'] .sites { display: none; }
+
+/* shows */
+.show-clock { margin-top: 6px; color: var(--quiet); font-variant-numeric: tabular-nums; }
+.show-choices { display: grid; gap: 6px; margin-top: 10px; }
+.show-choices button { padding: 8px 12px; border: 0; border-radius: 8px; background: var(--raised); text-align: left; }
+.show-choices button:hover { background: rgba(255, 255, 255, 0.17); }
+.show-choices [aria-pressed] { background: var(--text); color: #161719; }
+.trace { margin: 18px 0 0; }
+.trace canvas { display: block; width: 100%; height: 65px; border-bottom: 1px solid var(--rule); }
+.trace figcaption { margin-top: 6px; color: var(--quiet); font-size: 13px; }
+#tour .second { margin-top: 20px; }
+#tour:has(.tour-list) { max-height: calc(100vh - 100px); overflow: auto; }

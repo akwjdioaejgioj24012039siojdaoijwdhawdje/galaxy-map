@@ -106,7 +106,7 @@ export function bodyFacts(p: SysPlanet, moon?: Moon): { name: string; radiusKm: 
 }
 
 /** Does this body have ground to stand on? */
-export const canLand = (p: SysPlanet, moon?: Moon, solarName?: string): boolean => !!moon || !!p.small || planetLook(p.cls, p.seed, solarName).mode === 0;
+export const canLand = (p: SysPlanet, moon?: Moon, solarName?: string): boolean => !!moon || (!!p.small && !p.small.craft) || (!p.small && planetLook(p.cls, p.seed, solarName).mode === 0);
 
 /** Average colour of a real map around a spot on the body (unit vector in its own frame), 0..1. */
 function mapColour(map: Texture, water: Texture | undefined, at: Vector3): { colour: RGB; wet: number } {

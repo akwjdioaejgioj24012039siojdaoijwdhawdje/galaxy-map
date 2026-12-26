@@ -12,6 +12,8 @@ export interface Scene {
   rain: number;
   /** the place decides the mood of the music */
   view: 'galaxy' | 'system' | 'ground' | 'hole';
+  /** a note that is held: pitch (Hz) and loudness 0..1 */
+  tone?: { hz: number; gain: number } | null;
 }
 
 /** Chords as semitones above A1 (55 Hz): open, slow and never in a hurry. */
@@ -60,6 +62,7 @@ export class Synth {
   private readonly rush: { gain: GainNode; band: BiquadFilterNode; whine: OscillatorNode; whineGain: GainNode };
   private readonly wind: { gain: GainNode; band: BiquadFilterNode };
   private readonly rain: GainNode;
+  private readonly held: { gain: GainNode; oscs: OscillatorNode[] };
   private nextChord = 0;
   private chord = 0;
   private wasWarping = false;
@@ -139,6 +142,23 @@ export class Synth {
     windBand.connect(windGain).connect(this.out);
     this.wind = { gain: windGain, band: windBand };
 
+    // a held note, with a little of the octave above so that small speakers have something to play
+    const heldGain = ctx.createGain();
+    heldGain.gain.value = 0;
+    const heldOscs = [1, 2].map((k) => {
+      const o = ctx.createOscillator();
+      o.type = k === 1 ? 'triangle' : 'sine';
+      o.frequency.value = 40 * k;
+      const g = ctx.createGain();
+      g.gain.value = k === 1 ? 0.7 : 0.3;
+      o.connect(g).connect(heldGain);
+      o.start(t);
+      return o;
+    });
+    heldGain.connect(this.out);
+    heldGain.connect(this.wet);
+    this.held = { gain: heldGain, oscs: heldOscs };
+
     // rain: the soft upper part of noise
     this.rain = ctx.createGain();
     this.rain.gain.value = 0;
@@ -175,6 +195,8 @@ export class Synth {
     wind.gain.gain.setTargetAtTime(0.5 * s.wind * gust, now, 0.7);
     wind.band.frequency.setTargetAtTime(220 + 330 * gust, now, 0.7);
     this.rain.gain.setTargetAtTime(0.16 * s.rain, now, 0.8);
+    this.held.gain.gain.setTargetAtTime(0.42 * (s.tone?.gain ?? 0), now, 0.03);
+    if (s.tone) this.held.oscs.forEach((o, i) => o.frequency.setTargetAtTime(s.tone!.hz * (i + 1), now, 0.025));
     if (s.warp > 0.5) this.wasWarping = true;
     else if (this.wasWarping && s.warp < 0.25) {
       this.wasWarping = false;

@@ -1,3 +1,4 @@
+import { SHOWS } from '../data/shows';
 import { stay, TOURS, type Tour, type TourStop } from '../data/tours';
 import { el } from './plain';
 
@@ -9,6 +10,8 @@ export interface TourHost {
   /** the tour began (true) or ended */
   changed(on: boolean): void;
   home(): void;
+  /** play one of the shows */
+  watch(id: string): void;
 }
 
 /** Guided tours: a strip at the foot of the page that says where you are, and moves on by itself. */
@@ -71,10 +74,22 @@ export class TourBar {
       li.append(b);
       list.append(li);
     }
-    this.root.replaceChildren(close, el('h2', '', 'Guided tours'), el('p', 'lead', 'Sit back, and the map flies you there.'), list);
+    const shows = el('ul', 'tour-list');
+    for (const s of SHOWS) {
+      const b = el('button');
+      b.append(el('span', 'place', s.name), el('span', 'type', s.about));
+      b.addEventListener('click', () => {
+        this.stop();
+        this.host.watch(s.id);
+      });
+      const li = el('li');
+      li.append(b);
+      shows.append(li);
+    }
+    this.root.replaceChildren(close, el('h2', '', 'Watch'), shows, el('h2', 'second', 'Guided tours'), el('p', 'lead', 'Sit back, and the map flies you there.'), list);
     this.root.hidden = false;
     this.button.setAttribute('aria-expanded', 'true');
-    list.querySelector('button')!.focus({ preventScroll: true });
+    shows.querySelector('button')!.focus({ preventScroll: true });
   }
 
   private closer(label: string): HTMLElement {

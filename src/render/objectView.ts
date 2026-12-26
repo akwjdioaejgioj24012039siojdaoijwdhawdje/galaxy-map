@@ -1,13 +1,13 @@
 import {
-  AdditiveBlending, BufferGeometry, Color, ConeGeometry, DoubleSide, Float32BufferAttribute, GLSL3, Group, Line, LineBasicMaterial, Matrix4, Mesh, PlaneGeometry, Scene,
+  AdditiveBlending, BufferGeometry, Color, ConeGeometry, DoubleSide, Float32BufferAttribute, Group, Line, LineBasicMaterial, Mesh, Scene,
   ShaderMaterial, Vector3, type CubeTexture, type PerspectiveCamera, type WebGLRenderer,
 } from 'three';
 import { spinText, widthText, type SkyObject } from '../data/objects';
 import { LY_PER_PC } from '../core/starPhysics';
 import { el, factNodes } from '../ui/plain';
 import type { InfoRow } from '../ui/infoPanel';
-import { disposeTree, StarGlow, teffColor } from './localSky';
-import { noiseVolume } from './noiseTexture';
+import { disposeTree, StarGlow } from './localSky';
+import { HoleMesh } from './blackHole';
 
 const lyText = (pc: number): string => `${Number((pc * LY_PER_PC).toPrecision(3)).toLocaleString('en-US')} light-years`;
 
@@ -27,140 +27,7 @@ export function objectRows(o: SkyObject): InfoRow[] {
   ];
 }
 
-const FULLSCREEN_V = /* glsl */ `
-out vec2 vUv;
-void main() {
-  vUv = position.xy;
-  gl_Position = vec4(position.xy, 0.0, 1.0);
-}
-`;
-
-/** Light rays traced backward from the camera past a black hole of radius 1 (Schwarzschild), through a disc of hot
- *  gas, out to the sky and the companion star. */
-const HOLE_F = /* glsl */ `
-#include <common>
-precision highp sampler3D;
-uniform sampler3D uNoise;
-uniform mat4 uInvProj;
-uniform mat4 uCamWorld;
-uniform vec3 uCamPos;
-uniform vec3 uStarDir;    // toward the companion star
-uniform vec3 uStarColor;
-uniform float uStarSize;  // its apparent radius (rad), 0: none
-uniform float uDisc;      // 0: none, else brightness
-uniform vec3 uHot, uCool;
-uniform float uTime;
-uniform samplerCube uSky;
-in vec2 vUv;
-out vec4 fragColor;
-
-const float R_IN = 3.0;
-const float R_OUT = 13.0;
-
-// the real sky around the hole
-vec3 sky(vec3 d) {
-  vec3 c = textureLod(uSky, d, 0.0).rgb;
-  return c * 1.15;
-}
-
-vec3 companion(vec3 d) {
-  if (uStarSize <= 0.0) return vec3(0.0);
-  float a = acos(clamp(dot(d, uStarDir), -1.0, 1.0)) / uStarSize;
-  float body = 1.0 - smoothstep(0.96, 1.02, a);
-  float limb = sqrt(max(0.0, 1.0 - a * a));
-  vec3 c = mix(uStarColor, vec3(1.0), 0.6 * limb) * (0.65 + 0.35 * limb) * body;
-  return c * 1.3 + uStarColor * (0.5 * exp(-max(a - 1.0, 0.0) * 1.6) + 0.1 / (1.0 + a * a * 0.4)) * (1.0 - body);
-}
-
-// gas crossing the disc plane at p, seen along v
-vec4 disc(vec3 p, vec3 v) {
-  float r = length(p.xz);
-  float a = atan(p.z, p.x);
-  float omega = 2.4 * pow(r, -1.5);
-  float glow = 0.0;
-  // two copies of the swirl fade in and out in turn, so that it never winds up
-  for (int k = 0; k < 2; k++) {
-    float ph = fract(uTime * 0.045 + 0.5 * float(k));
-    float turn = a - omega * (ph - 0.5) * 22.0;
-    vec3 q = vec3(cos(turn) * 0.3, sin(turn) * 0.3, r * 0.24 + float(k) * 0.37);
-    float s = texture(uNoise, q).r * 0.6 + texture(uNoise, vec3(q.xy * 0.8, r * 0.9)).g * 0.4;
-    glow += (1.0 - abs(2.0 * ph - 1.0)) * smoothstep(0.22, 0.95, s);
-  }
-  float inner = smoothstep(R_IN, R_IN + 0.5, r);
-  float outer = 1.0 - smoothstep(R_OUT * 0.55, R_OUT, r);
-  float heat = pow(R_IN / r, 1.6);
-  // brighter where the gas comes toward us, dimmer where it moves away
-  float beta = sqrt(0.5 / max(r - 1.0, 0.5));
-  vec3 flow = normalize(vec3(-p.z, 0.0, p.x));
-  float g = sqrt(max(0.05, 1.0 - 1.5 / r)) / (1.0 + beta * dot(flow, v));
-  float shine = g * g * g;
-  vec3 c = mix(uCool, uHot, clamp(heat * g * 1.25, 0.0, 1.0));
-  float dens = inner * outer * (0.18 + 1.25 * glow);
-  return vec4(c * dens * heat * shine * 3.4 * uDisc, clamp(dens * 0.95, 0.0, 0.96) * min(1.0, uDisc * 1.5));
-}
-
-void main() {
-  vec4 e = uInvProj * vec4(vUv, 1.0, 1.0);
-  vec3 v = normalize(mat3(uCamWorld) * (e.xyz / e.w));
-  vec3 p = uCamPos;
-  // someone hovering here sees space squeezed: close to the edge the whole sky shrinks to a disc overhead
-  float r0 = length(p);
-  float hold = sqrt(max(1e-4, 1.0 - 1.0 / r0)); // how much slower time runs here
-  vec3 up = p / r0;
-  float rad = dot(v, up);
-  v = normalize(up * rad + (v - up * rad) / hold);
-  // far away space is flat: jump to where it matters
-  float far = 34.0;
-  float b = dot(p, v);
-  float c0 = dot(p, p) - far * far;
-  vec3 col = vec3(0.0);
-  float clear = 1.0;
-  bool lost = false;
-  bool near = true;
-  if (c0 > 0.0) {
-    float q = b * b - c0;
-    if (q <= 0.0 || b > 0.0) near = false;
-    else p += v * (-b - sqrt(q));
-  }
-  if (near) {
-    vec3 L = cross(p, v);
-    float h2 = dot(L, L);
-    for (int i = 0; i < 190; i++) {
-      float r2 = dot(p, p);
-      float r = sqrt(r2);
-      if (r < 1.0) { lost = true; break; }
-      if (r > far * 1.01 && dot(p, v) > 0.0) break;
-      float dt = clamp((r - 0.9) * 0.13, 0.025, 2.2);
-      // land on the disc rather than step over its thin inner edge
-      vec3 a1 = -1.5 * h2 * p / (r2 * r2 * r);
-      vec3 vm = v + a1 * dt * 0.5;
-      vec3 pn = p + vm * dt;
-      float rn2 = dot(pn, pn);
-      v = vm - 1.5 * h2 * pn / (rn2 * rn2 * sqrt(rn2)) * dt * 0.5;
-      if (uDisc > 0.0 && p.y * pn.y < 0.0) {
-        vec3 hit = mix(p, pn, p.y / (p.y - pn.y));
-        float rh = length(hit);
-        if (rh > R_IN && rh < R_OUT) {
-          vec4 g = disc(hit, normalize(vm));
-          col += clear * g.rgb;
-          clear *= 1.0 - g.a;
-          if (clear < 0.02) break;
-        }
-      }
-      p = pn;
-    }
-  }
-  if (!lost) {
-    v = normalize(v);
-    vec3 s = companion(v);
-    col += clear * (s + sky(v) * min(2.5, 1.0 / hold) * (1.0 - clamp(max(s.r, s.b), 0.0, 1.0)));
-  }
-  col = col / (1.0 + 0.35 * max(col.r, max(col.g, col.b)));
-  fragColor = vec4(min(col * 1.18, vec3(1.0)), 1.0);
-}
-`;
-
-const BEAM_V = /* glsl */ `
+export const BEAM_V = /* glsl */ `
 #include <common>
 #include <logdepthbuf_pars_vertex>
 varying float vT;
@@ -175,7 +42,7 @@ void main() {
   #include <logdepthbuf_vertex>
 }
 `;
-const BEAM_F = /* glsl */ `
+export const BEAM_F = /* glsl */ `
 #include <common>
 #include <logdepthbuf_pars_fragment>
 uniform vec3 uColor;
@@ -219,6 +86,9 @@ export function slowWords(r: number): string {
   return `One hour here is ${text} back home.`;
 }
 
+/** How long a meal lasts, seconds. */
+const MEAL_S = 45;
+
 /** One thing seen up close, with a panel beside it. */
 export interface CloseUp {
   readonly viewDistance: number;
@@ -239,8 +109,14 @@ export class ObjectView implements CloseUp {
   private readonly dark = el('div', 'hole-dark');
   private readout: HTMLElement | null = null;
   private fallButton: HTMLButtonElement | null = null;
+  private feedButton: HTMLButtonElement | null = null;
   private readonly scene = new Scene();
-  private hole: Mesh | null = null;
+  private hole: HoleMesh | null = null;
+  private discWas = 0;
+  /** seconds since gas was poured on, 0: not fed */
+  private fed = 0;
+  /** "Feed it a star" was pressed */
+  onFeed: ((o: SkyObject) => void) | null = null;
   private star: { root: Group; spin: Group; glow: StarGlow } | null = null;
   private object: SkyObject | null = null;
   private readonly panel: HTMLElement;
@@ -271,32 +147,10 @@ export class ObjectView implements CloseUp {
     this.viewDistance = disc ? 27 : 17;
     this.minDistance = 1.04;
     this.maxDistance = 90;
-    this.hole = new Mesh(
-      new PlaneGeometry(2, 2),
-      new ShaderMaterial({
-        glslVersion: GLSL3,
-        vertexShader: FULLSCREEN_V,
-        fragmentShader: HOLE_F,
-        depthTest: false,
-        depthWrite: false,
-        uniforms: {
-          uNoise: { value: noiseVolume() },
-          uInvProj: { value: new Matrix4() },
-          uCamWorld: { value: new Matrix4() },
-          uCamPos: { value: new Vector3() },
-          uStarDir: { value: new Vector3(0, 0, -1) },
-          uStarColor: { value: teffColor(o.companionK ?? null) },
-          uStarSize: { value: o.companionK ? (o.companionK > 20000 ? 0.16 : 0.1) : 0 },
-          uDisc: { value: disc },
-          uHot: { value: giant ? new Color(1, 0.82, 0.5) : new Color(0.92, 0.95, 1) },
-          uCool: { value: giant ? new Color(0.85, 0.24, 0.05) : new Color(1, 0.4, 0.12) },
-          uTime: { value: 0 },
-          uSky: { value: stars },
-        },
-      }),
-    );
-    this.hole.frustumCulled = false;
-    this.scene.add(this.hole);
+    this.hole = new HoleMesh(stars, { giant, disc, companionK: o.companionK });
+    this.discWas = disc;
+    this.fed = 0;
+    this.scene.add(this.hole.mesh);
   }
 
   private buildStar(o: SkyObject, stars: CubeTexture): void {
@@ -384,7 +238,7 @@ export class ObjectView implements CloseUp {
     this.fallButton!.textContent = this.falling ? 'Stop falling' : 'Fall in';
   }
 
-  frame(time: number): void {
+  frame(time: number, dt: number): void {
     const cam = this.camera;
     this.tell();
     if (this.hole) {
@@ -392,12 +246,18 @@ export class ObjectView implements CloseUp {
       const wide = shadowAngle(cam.position.length());
       const t = Math.min(1, Math.max(0, (wide - 0.35) / 0.65));
       cam.rotateX(t * t * (3 - 2 * t) * (wide - 0.12));
-      cam.updateMatrixWorld();
-      const u = (this.hole.material as ShaderMaterial).uniforms;
-      (u.uInvProj.value as Matrix4).copy(cam.projectionMatrixInverse);
-      (u.uCamWorld.value as Matrix4).copy(cam.matrixWorld);
-      (u.uCamPos.value as Vector3).copy(cam.position);
-      u.uTime.value = time;
+      const u = this.hole.uniforms;
+      this.hole.update(cam, time);
+      if (this.fed) {
+        // a meal: the disc flares up, beams shoot out, and it all dies down again
+        this.fed += dt;
+        const f = Math.min(1, this.fed / 5) * Math.min(1, Math.max(0, (MEAL_S - this.fed) / 9));
+        u.uDisc.value = this.discWas + (1.7 - this.discWas) * f * f;
+        u.uJet.value = Math.max(0, f * 1.5 - 0.5);
+        if (this.fed > MEAL_S) this.fed = 0;
+        this.feedButton!.disabled = this.fed > 0;
+        this.feedButton!.textContent = this.fed ? (this.fed < 6 ? 'Gas is pouring in' : this.fed < MEAL_S - 9 ? 'Eating as fast as it can' : 'Nearly gone') : 'Feed it';
+      }
       const a = time * 0.11 + 2.2;
       (u.uStarDir.value as Vector3).set(Math.cos(a), 0.12 * Math.sin(a), Math.sin(a)).normalize();
     }
@@ -418,7 +278,12 @@ export class ObjectView implements CloseUp {
       const actions = el('div', 'actions');
       this.fallButton = el('button', 'primary', 'Fall in') as HTMLButtonElement;
       this.fallButton.addEventListener('click', () => this.fall());
-      actions.append(this.fallButton);
+      this.feedButton = el('button', '', o.id === 'sgr-a' ? 'Feed it a star' : 'Feed it') as HTMLButtonElement;
+      this.feedButton.addEventListener('click', () => {
+        if (o.id === 'sgr-a') this.onFeed?.(o);
+        else this.fed ||= 1e-3;
+      });
+      actions.append(this.fallButton, this.feedButton);
       this.readout = el('p', 'flight');
       nodes.push(actions, this.readout);
       if (!matchMedia('(pointer: coarse)').matches) nodes.push(el('p', 'hint', 'W to go closer, S to back off, A, D, J and K to circle it.'));
@@ -434,9 +299,8 @@ export class ObjectView implements CloseUp {
     this.object = null;
     this.falling = 0;
     if (this.hole) {
-      this.scene.remove(this.hole);
-      this.hole.geometry.dispose();
-      (this.hole.material as ShaderMaterial).dispose();
+      this.scene.remove(this.hole.mesh);
+      this.hole.dispose();
       this.hole = null;
     }
     if (this.star) {

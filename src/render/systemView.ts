@@ -22,7 +22,7 @@ import { MOONS, moonOrbits, moonsOf, type MoonOrbit } from '../data/moons';
 import { bpRpFromQ } from '../data/decode';
 import type { Post } from './post';
 import type { SkyObject } from '../data/objects';
-import { hasTail, periodDays, SMALL_BODIES, smallBodyAt, smallBodyPath, type SmallBody, type SmallKind } from '../data/smallBodies';
+import { hasTail, LITTLE_ONES, periodDays, smallBodyAt, smallBodyPath, type SmallBody, type SmallKind } from '../data/smallBodies';
 import type { SystemPlanet, SystemRecord } from '../data/systems';
 import { generatePlanets } from '../gen/planets';
 import { describeStar, matchSystemByPosition, type StarContext } from '../ui/infoPanel';
@@ -36,6 +36,8 @@ import { Crossfade } from './crossfade';
 import { ObjectView, type CloseUp } from './objectView';
 import { DEATH_VIEW, DeathView, type DyingStar } from './deathView';
 import { PlanetView } from './planetView';
+import { ShowView, type MakeShow } from './showView';
+import { CraftObject } from './craft';
 import { Belts, CometTail, RockObject } from './smallBodyObjects';
 import { loadSolarMaps, solarMap } from './solarMaps';
 import { canLand, moonSite, SurfaceView, type Landing } from './surfaceView';
@@ -131,11 +133,12 @@ export function squeeze(p: readonly [number, number, number], out = new Vector3(
   return out.set(...p).multiplyScalar(orbitDisplayRadius(r) / Math.max(r, 1e-9));
 }
 
-const SMALL_SIZE: Record<SmallKind, number> = { dwarf: 0.075, asteroid: 0.05, comet: 0.05, visitor: 0.05 };
+const SMALL_SIZE: Record<SmallKind, number> = { dwarf: 0.075, asteroid: 0.05, comet: 0.05, visitor: 0.05, craft: 0.04 };
 const SMALL_GROUPS: [string, SmallKind[]][] = [
   ['Asteroids and dwarf planets', ['dwarf', 'asteroid']],
   ['Comets', ['comet']],
   ['Visitors from other stars', ['visitor']],
+  ['Spacecraft', ['craft']],
 ];
 
 /** What the system view shows for a star reference. Real stars without a systems.json entry get no
@@ -245,7 +248,7 @@ export function speedText(daysPerSec: number): string {
 export const SCALE_NOTE = 'Not to scale. Planets are enlarged and wide orbits pulled in so everything fits.';
 
 /** How strongly an orbit is drawn when it is not selected; the asteroids' would only make a tangle. */
-const orbitOpacity = (p: SysPlanet): number => (p.small ? (p.small.kind === 'visitor' ? 0.2 : p.small.kind === 'comet' ? 0.13 : 0) : p.orbitKnown ? 0.3 : 0.14);
+const orbitOpacity = (p: SysPlanet): number => (p.small ? (p.small.kind === 'visitor' ? 0.2 : p.small.kind === 'comet' ? 0.13 : p.small.craft?.away ? 0.16 : 0) : p.orbitKnown ? 0.3 : 0.14);
 
 /** Phones: width (px) up to which panels are bottom sheets and the view is centred above them. */
 const PHONE_WIDTH = 720;
@@ -269,7 +272,7 @@ export interface LocalViewHost {
 
 interface PlanetSlot {
   p: SysPlanet;
-  obj: PlanetObject | RockObject;
+  obj: PlanetObject | RockObject | CraftObject;
   orbit: LineLoop | Line;
   tail: CometTail | null;
   A: number;
@@ -340,6 +343,10 @@ export class SystemView {
   private readonly fade: Crossfade;
   private readonly objectView: ObjectView;
   readonly deathView: DeathView;
+  readonly showView: ShowView;
+  /** "Feed it a star" */
+  onFeed: (() => void) | null = null;
+
   /** what 'object' shows */
   private closeUp: CloseUp;
   /** a star has exploded, and the view goes back to Earth to see it */
@@ -383,6 +390,11 @@ export class SystemView {
       onBack: () => this.back(),
       onLand: () => void this.land(),
       onFlyDown: () => void this.land(true),
+      onVisit: (name) => void this.goToBody(name),
+      onStandBack: (d, look) => {
+        const c = this.controls;
+        if (c && (look || c.distance < d)) void c.flyTo(new Vector3(), Math.max(d, c.distance), 1200, look);
+      },
     });
     this.surface = new SurfaceView(host.renderer, host.canvas, () => this.back());
     this.objectView = new ObjectView(host.renderer, this.camera, () => this.back());
@@ -394,6 +406,8 @@ export class SystemView {
         if (!this.busy) void this.close().then(() => this.onFromEarth?.());
       },
     });
+    this.showView = new ShowView(host.renderer, this.camera, () => this.back());
+    this.objectView.onFeed = () => this.onFeed?.();
     this.objectView.onLost = () => {
       this.controls?.setView(new Vector3(), this.objectView.viewDistance, new Vector3(-0.2, -0.16, -1));
       this.moveIn();
@@ -409,7 +423,7 @@ export class SystemView {
       this.leaveGalaxy();
       // real maps for our own planets; if they are slow or fail, the generated looks are shown. The galaxy stays on
       // screen meanwhile.
-      if (model.solar) await this.loadMaps([...model.planets.map((p) => p.name), ...SMALL_BODIES.map((b) => b.name)]);
+      if (model.solar) await this.loadMaps([...model.planets.map((p) => p.name), ...LITTLE_ONES.map((b) => b.name)]);
       this.build(model);
       await this.compile(this.scene);
       const moon = model.solar ? MOONS.find((m) => m.name === opts.planet)?.name : undefined;
@@ -439,6 +453,12 @@ export class SystemView {
   pickMiddle(): void {
     const i = this.pickPlanet(innerWidth / 2, innerHeight / 2);
     if (i >= 0) void this.openPlanet(i);
+  }
+
+  /** The Earth will have its satellites when it is opened, or gets them now. */
+  async showSatellites(): Promise<void> {
+    this.planetView.wantSatellites = true;
+    if (this.mode === 'planet' && this.slots[this.selected]?.p.name === 'Earth' && !this.selectedMoon) await this.planetView.showSatellites();
   }
 
   /** Resolves when nothing is being opened or closed. */
@@ -515,8 +535,42 @@ export class SystemView {
     }
   }
 
+  /** Play something, seen from around `site`. From another close-up it melts straight into it. */
+  async openShow(make: MakeShow): Promise<void> {
+    if (this.busy || (this.isOpen && this.mode !== 'object')) return;
+    const inside = this.isOpen;
+    this.busy = true;
+    try {
+      if (!inside) this.leaveGalaxy();
+      const sky = await this.starsHere();
+      if (inside && this.closeUp === this.showView) {
+        // the old one has to go first: both use the same panel
+        await this.swap(1.3, async () => {
+          const s = this.showView.open(make, sky);
+          await this.compile(s.scene);
+          this.show(this.showView, s.from);
+        });
+        return;
+      }
+      const s = this.showView.open(make, sky);
+      await this.compile(s.scene);
+      await this.swap(1.5, () => {
+        if (inside) {
+          this.objectView.close();
+          this.deathView.close();
+        } else this.enter();
+        this.show(this.showView, s.from);
+      });
+    } catch (err) {
+      await this.recover();
+      throw err;
+    } finally {
+      this.busy = false;
+    }
+  }
+
   /** From the wreck to the black hole or neutron star in it. */
-  private async toRemnant(o: SkyObject): Promise<void> {
+  async toRemnant(o: SkyObject): Promise<void> {
     if (this.busy || this.mode !== 'object') return;
     this.busy = true;
     try {
@@ -524,6 +578,7 @@ export class SystemView {
       await this.compile(this.objectView.open(o, sky));
       await this.swap(2.2, () => {
         this.deathView.close();
+        this.showView.close();
         this.show(this.objectView, new Vector3(-0.2, -0.16, -1));
       });
       this.moveIn();
@@ -550,6 +605,7 @@ export class SystemView {
   /** What is being looked at, for share links; null while on the way somewhere. */
   get visiting(): { body?: string; ground: boolean } | null {
     if (this.busy || this.mode === 'galaxy') return null;
+    if (this.mode === 'object' && this.closeUp === this.showView) return null; // not a place
     if (this.mode === 'system' || this.mode === 'object') return { ground: false };
     return { body: this.selectedMoon || this.slots[this.selected]?.p.name, ground: this.mode === 'surface' && this.surface.onFoot };
   }
@@ -835,7 +891,7 @@ export class SystemView {
     if (this.mode === 'planet' || this.mode === 'object') {
       if (c) {
         c.focus.set(0, 0, 0);
-        c.distance = this.mode === 'planet' ? Math.min(40, Math.max(this.planetView.minDistance, c.distance)) : this.closeUp.steer(dt, c.distance);
+        c.distance = this.mode === 'planet' ? Math.min(this.planetView.maxDistance, Math.max(this.planetView.minDistance, c.distance)) : this.closeUp.steer(dt, c.distance);
         c.update(0);
       }
       if (this.mode === 'planet') this.planetView.frame(dt, this.time);
@@ -863,7 +919,7 @@ export class SystemView {
     const sizes = planetDisplayRadii(model.planets);
     let outer = 3;
     this.labels.hidden = true;
-    const small = model.solar ? SMALL_BODIES.map(smallToSys) : [];
+    const small = model.solar ? LITTLE_ONES.map(smallToSys) : [];
     this.slots = [...model.planets, ...small].map((p, i) => {
       if (p.small) return this.smallSlot(p, p.small, i);
       const A = orbitDisplayRadius(p.drawA);
@@ -914,7 +970,9 @@ export class SystemView {
 
   private smallSlot(p: SysPlanet, b: SmallBody, i: number): PlanetSlot {
     const size = SMALL_SIZE[b.kind];
-    const obj = b.round
+    const obj = b.craft
+      ? new CraftObject(b, false)
+      : b.round
       ? new PlanetObject(p.cls, p.seed, { solarName: b.name, segments: 32, detail: 0, moon: true })
       : new RockObject(b, 32);
     if (b.round && b.shape) obj.body.scale.set(...b.shape);
@@ -960,9 +1018,15 @@ export class SystemView {
 
   private placePlanets(dt: number): void {
     this.belts?.update(this.simDays);
+    const earth = this.slots.find((s) => s.p.name === 'Earth')?.obj.group.position;
     for (const s of this.slots) {
       const at = s.obj.group.position;
-      if (s.p.small) {
+      const near = s.p.small?.craft?.nearEarthKm;
+      if (near && earth) {
+        // the planets come first, so the Earth is where it belongs already
+        at.copy(earth).multiplyScalar(near > 1e5 ? 1.09 : 1.001);
+        s.obj.group.visible = near > 1e5;
+      } else if (s.p.small) {
         const au = smallBodyAt(s.p.small, this.simDays);
         squeeze(au, at);
         if (s.tail) {
@@ -1005,7 +1069,8 @@ export class SystemView {
       s.screen = { x, y, r: (s.size * pxPerUnit) / Math.max(dist, 1e-6), front };
       const clash = placed.some(([px, py]) => Math.abs(px - x) < 70 && Math.abs(py - y) < 16);
       // from far out only the planets, comets and visitors are named
-      const minor = s.p.small && !near && s.p.small.kind !== 'visitor' && s.p.small.kind !== 'comet';
+      const low = (s.p.small?.craft?.nearEarthKm ?? 1e9) < 1e5; // hidden by the Earth's own dot
+      const minor = low || (s.p.small && !near && !s.p.small.craft?.away && s.p.small.kind !== 'visitor' && s.p.small.kind !== 'comet');
       const show = front && (rank(i) < 0 || (!clash && !minor));
       s.label.style.display = show ? '' : 'none';
       if (show) {
@@ -1062,7 +1127,7 @@ export class SystemView {
     let best = -1;
     let bestD = Infinity;
     this.slots.forEach((s, i) => {
-      if (!s.screen.front) return;
+      if (!s.screen.front || (s.p.small?.craft?.nearEarthKm ?? 1e9) < 1e5) return;
       const d = Math.hypot(s.screen.x - x, s.screen.y - y);
       // a planet wins over a small body next to it
       if (d < Math.max(14, s.screen.r + 6) && d < bestD - (s.p.small ? 3 : 0)) {
@@ -1226,6 +1291,7 @@ export class SystemView {
     this.planetView.close();
     this.objectView.close();
     this.deathView.close();
+    this.showView.close();
     this.controls?.dispose();
     this.controls = null;
     this.scene.remove(this.root);
@@ -1274,6 +1340,8 @@ export class SystemView {
     if (this.mode === 'galaxy' || this.mode === 'object' || this.mode === 'surface' || e.button !== 0) return;
     if (!(Math.hypot(e.clientX - this.downX, e.clientY - this.downY) <= 4)) return;
     if (this.mode === 'planet') {
+      const rect = this.host.canvas.getBoundingClientRect();
+      if (this.planetView.clickSatellite(e.clientX - rect.left, e.clientY - rect.top)) return;
       const moon = this.pickMoon(e);
       if (moon !== null) {
         this.host.canvas.style.cursor = '';

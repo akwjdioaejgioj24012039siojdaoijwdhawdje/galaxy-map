@@ -9,8 +9,7 @@ import {
   ShaderMaterial,
   SphereGeometry,
   Vector3,
-  type IUniform,
-} from 'three';
+  type IUniform, type Quaternion } from 'three';
 import type { PlanetClass } from '../core/planetClass';
 import { mulberry32 } from '../gen/rng';
 import { solarMap, type SolarMap } from './solarMaps';
@@ -900,7 +899,9 @@ export class PlanetObject {
   private readonly ring: Mesh | null = null;
   private readonly shared: Uniforms;
   private readonly ringNormal = new Vector3();
-  private spin = 0;
+  spin = 0;
+  /** how far the clouds have got ahead of the ground */
+  private drift = 0;
 
   constructor(
     cls: PlanetClass,
@@ -996,6 +997,12 @@ export class PlanetObject {
     this.spin = Math.atan2(viewDir.z, -viewDir.x) - 0.4;
   }
 
+  /** Stand exactly like this: the axis along `q`, the middle of the map turned by `turn` (rad). */
+  hold(q: Quaternion, turn: number): void {
+    this.group.quaternion.copy(q);
+    this.spin = turn;
+  }
+
   /** Direction toward the star (world) and its colour. */
   setLight(dirWorld: Vector3, color: Color): void {
     (this.shared.uLightDir.value as Vector3).copy(dirWorld).normalize();
@@ -1005,8 +1012,9 @@ export class PlanetObject {
   /** Advance spin and animation; call once per frame after positioning the group. */
   update(dt: number, time: number, spinRate = 0.05): void {
     this.spin += dt * spinRate;
+    this.drift += dt * spinRate * 0.15;
     this.body.rotation.y = this.spin;
-    if (this.clouds) this.clouds.rotation.y = this.spin * 1.15;
+    if (this.clouds) this.clouds.rotation.y = this.spin + this.drift;
     this.shared.uTime.value = time;
     if (this.ring) {
       this.group.updateMatrixWorld();

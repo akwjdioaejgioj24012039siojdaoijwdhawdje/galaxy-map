@@ -8,6 +8,11 @@ import { createLocalSky, disposeTree, StarGlow, teffColor } from './localSky';
 import { hasTail, periodDays, SMALL_KIND, type SmallBody } from '../data/smallBodies';
 import { planetLook, PlanetObject } from './planetMaterial';
 import { CometTail, RockObject } from './smallBodyObjects';
+import { CraftObject, mirrorSpace } from './craft';
+import { EarthOrbit, goesRound } from './earthOrbit';
+import { loadSatellites, type Satellites } from '../data/satellites';
+import { CRAFT_DAY, SITES } from '../data/spacecraft';
+import { LandingSites } from './landingSites';
 import { solarMap } from './solarMaps';
 import { canLand } from './surfaceView';
 import type { SysPlanet, SystemModel } from './systemView';
@@ -101,6 +106,7 @@ export function describeMoon(m: Moon, mapped: boolean): PlanetInfo {
 
 /** Panel content for an asteroid, comet, dwarf planet or interstellar visitor. */
 export function describeSmall(b: SmallBody, mapped: boolean): PlanetInfo {
+  if (b.craft) return describeCraft(b, b.craft);
   const row = (label: string, value: string, more = false): InfoRow => ({ label, value, gen: false, ...(more && { more }) });
   const days = periodDays(b);
   const years = days === null ? null : days / 365.25;
@@ -121,6 +127,38 @@ export function describeSmall(b: SmallBody, mapped: boolean): PlanetInfo {
     note: mapped
       ? `Real surface map by the US Geological Survey, from Dawn spacecraft images. ${b.name === 'Vesta' ? 'The far north was in darkness and is filled in.' : 'They are black and white, with a slight tint added.'}`
       : `${b.name === 'ʻOumuamua' ? 'Its shape is a best guess' : 'Its overall shape and colour follow what is known'}; the surface detail is invented.`,
+  };
+}
+
+const LIGHT_HOURS_PER_AU = 0.138612;
+
+/** Panel content for a spacecraft. */
+function describeCraft(b: SmallBody, c: NonNullable<SmallBody['craft']>): PlanetInfo {
+  const row = (label: string, value: string, more = false): InfoRow => ({ label, value, gen: false, ...(more && { more }) });
+  const rows = [row('Launched', c.launched), row('Now', c.state)];
+  const away = c.away;
+  if (away) {
+    const h = away.au * LIGHT_HOURS_PER_AU;
+    const hours = Math.floor(h);
+    rows.push(
+      row('Distance from the Sun', `${(away.au * 0.1495979).toFixed(1)} billion km`),
+      row('Light needs', `${hours} hours ${Math.round((h - hours) * 60)} minutes`),
+      row('Leaving at', `${Math.round(away.kmS * 3600).toLocaleString('en-US')} km/h`),
+    );
+  } else if (c.nearEarthKm) {
+    const a = EARTH_KM + c.nearEarthKm;
+    if (c.nearEarthKm < 1e5) rows.push(row('Height', `about ${c.nearEarthKm.toLocaleString('en-US')} km`), row('Goes round the Earth in', b.name === 'Vanguard 1' ? '132 minutes' : goesRound((2 * Math.PI * Math.sqrt(a ** 3 / 398600.44)) / 86400)));
+    else rows.push(row('Distance from the Earth', '1.5 million km, away from the Sun'));
+  } else {
+    rows.push(row('Goes round the Sun in', `${Math.round(periodDays(b)!)} days`), row('Closest to the Sun', `${Number((b.q * 149.6).toPrecision(3))} million km`));
+  }
+  rows.push(row('Size', b.size), ...(c.more ?? []).map(([l, v]) => row(l, v)));
+  return {
+    title: b.name,
+    source: b.about,
+    generated: false,
+    rows,
+    note: `Built from drawings and photos; the small parts are simplified${away ? `. Distance and direction are those of ${CRAFT_DAY}` : ''}`,
   };
 }
 
@@ -158,9 +196,19 @@ export class PlanetView {
   viewDistance = 3.2;
   /** closest the camera may come */
   minDistance = 1.15;
+  /** and the farthest */
+  maxDistance = 40;
+  /** show the satellites as soon as the Earth is there */
+  wantSatellites = false;
+  private satellites: Satellites | null = null;
+  private orbit: EarthOrbit | null = null;
+  private sites: LandingSites | null = null;
+  private readonly toStar = new Vector3();
+  private name = '';
+  private small: SmallBody | null = null;
   readonly scene = new Scene();
   private readonly sky: Group;
-  private planet: PlanetObject | RockObject | null = null;
+  private planet: PlanetObject | RockObject | CraftObject | null = null;
   private tail: CometTail | null = null;
   private readonly away = new Vector3();
   private readonly along = new Vector3();
@@ -186,7 +234,7 @@ export class PlanetView {
   constructor(
     private readonly renderer: WebGLRenderer,
     private readonly camera: PerspectiveCamera,
-    private readonly handlers: { onBack(): void; onLand(): void; onFlyDown(): void },
+    private readonly handlers: { onBack(): void; onLand(): void; onFlyDown(): void; onVisit(name: string): void; onStandBack(distance: number, from?: Vector3): void },
   ) {
     this.sky = createLocalSky(1500, renderer.getPixelRatio());
     this.scene.add(this.sky);
@@ -201,7 +249,10 @@ export class PlanetView {
   open(model: SystemModel, p: SysPlanet, toStar: Vector3, light: Color, viewDir: Vector3, moon?: Moon): Scene {
     this.close();
     const small = p.small;
-    const planet = small
+    if (small?.craft) mirrorSpace(this.renderer);
+    const planet = small?.craft
+      ? new CraftObject(small, true)
+      : small
       ? small.round
         ? new PlanetObject(p.cls, p.seed, { solarName: p.name, segments: 128, detail: 1, moon: true })
         : new RockObject(small, 200)
@@ -215,6 +266,28 @@ export class PlanetView {
       this.along.crossVectors(toStar, new Vector3(0, 1, 0)).normalize();
       this.scene.add(this.tail.points);
     }
+    this.toStar.copy(toStar).normalize();
+    this.name = moon?.name ?? p.name;
+    this.small = small ?? null;
+    this.maxDistance = 40;
+    this.minDistance = 1.15;
+    const near = small?.craft?.nearEarthKm;
+    if (near) {
+      // the Earth: right below, or for Webb a small ball next to the Sun
+      const low = near < 1e5;
+      const parent = new PlanetObject('temperate-rocky', planetSeed('Earth'), { solarName: 'Earth', segments: low ? 256 : 48, detail: 1 });
+      parent.group.scale.setScalar(low ? PARENT_DIST : (PARENT_DIST * EARTH_KM) / near);
+      if (low) parent.group.position.set(viewDir.x, 0, viewDir.z).normalize().multiplyScalar(0.34).setY(-1).normalize().multiplyScalar((PARENT_DIST * (EARTH_KM + near)) / EARTH_KM);
+      else parent.group.position.copy(toStar).applyAxisAngle(new Vector3(0, 1, 0), 0.2).normalize().multiplyScalar(PARENT_DIST);
+      this.toStar.y += low ? 0.55 : 0;
+      this.toStar.normalize();
+      parent.setLight(this.toStar, light);
+      this.parent = parent;
+      this.scene.add(parent.group);
+      if (low) this.maxDistance = 12;
+      else this.addSpot('', 'Earth', parent, parent.group.scale.x, null);
+    }
+    toStar = this.toStar;
     if (moon) {
       if (moon.shape) planet.body.scale.set(...moon.shape);
       const parent = new PlanetObject(p.cls, p.seed, { solarName: p.name, segments: 96, detail: 1 });
@@ -227,6 +300,12 @@ export class PlanetView {
     }
     planet.setLight(toStar, light);
     if (planet.mapped) planet.showMapCentre(viewDir);
+    const sites = model.solar || moon ? SITES[this.name] : undefined;
+    if (sites && planet.mapped) {
+      this.sites = new LandingSites(sites, planet, toStar.clone().normalize(), this.camera, this.renderer);
+      this.sites.onTurn = (dir) => this.handlers.onStandBack(0, dir.negate());
+    }
+    if (planet instanceof CraftObject) planet.face(viewDir);
     this.planet = planet;
     this.scene.add(planet.group);
     this.viewDistance = this.distanceFor(model, p, moon);
@@ -249,12 +328,14 @@ export class PlanetView {
       moons: this.spots.length > 0 && !moon,
       land: canLand(p, moon, model.solar ? p.name : undefined),
     };
+    if (this.name === 'Earth' && model.solar && this.wantSatellites) void this.showSatellites();
     return this.scene;
   }
 
   /** Camera distance on arrival (in radii of the body): far enough for its rings and moons. */
   distanceFor(model: Pick<SystemModel, 'solar'>, p: SysPlanet, moon?: Moon): number {
     if (moon) return 3.2;
+    if (p.small?.craft) return 3.3 * Math.min(1.5, Math.max(1, 1.2 / this.camera.aspect));
     if (p.small) return hasTail(p.small) ? 6.5 : p.small.shape && p.small.shape[0] > 1.3 ? 4.6 : 3.8;
     const rings = planetLook(p.cls, p.seed, model.solar ? p.name : undefined).rings;
     const base = rings ? 5.4 : 3.2;
@@ -300,8 +381,54 @@ export class PlanetView {
     this.spots.push({ moon, obj, size, orbit, label, screen: { x: 0, y: 0, r: 0, seen: false } });
   }
 
+  /** Put up the satellites; the Moon steps aside. */
+  async showSatellites(): Promise<void> {
+    this.wantSatellites = true;
+    const { planet } = this;
+    try {
+      this.satellites ??= await loadSatellites();
+    } catch (err) {
+      console.error('satellites did not load', err);
+      this.wantSatellites = false;
+      return;
+    }
+    if (!this.wantSatellites || this.planet !== planet || !(planet instanceof PlanetObject) || this.orbit) return;
+    this.moonRoot.visible = false;
+    for (const s of this.spots) s.label.style.display = 'none';
+    this.orbit = new EarthOrbit(this.renderer, this.camera, this.scene, planet, this.toStar, this.labels, this.satellites, {
+      onVisit: (name) => this.handlers.onVisit(name),
+      onHide: () => this.hideSatellites(),
+      onFace: (dir) => this.handlers.onStandBack(0, dir.applyAxisAngle(new Vector3(0, 1, 0), 0.35).negate()),
+    });
+    if (!this.panel.hidden) {
+      this.showPanel();
+      this.handlers.onStandBack(4.2);
+    }
+  }
+
+  hideSatellites(): void {
+    this.wantSatellites = false;
+    this.orbit?.dispose();
+    this.orbit = null;
+    this.moonRoot.visible = true;
+    this.showPanel();
+  }
+
+  /** The satellites that are up, if any. */
+  get satellitesUp(): EarthOrbit | null {
+    return this.orbit;
+  }
+
+  /** A click at these canvas coordinates while the satellites are up. True: it was dealt with. */
+  clickSatellite(x: number, y: number): boolean {
+    if (!this.orbit) return false;
+    this.orbit.click(x, y);
+    return true;
+  }
+
   /** The moon ('' for the planet) at these canvas coordinates, or null. Also marks it as hovered. */
   pick(x: number, y: number): string | null {
+    if (this.orbit) return this.orbit.hover(x, y) ? '' : null;
     let bestD = Infinity;
     this.hovered = -1;
     const onDisc = Math.hypot(this.disc.x - x, this.disc.y - y) < this.disc.r;
@@ -318,6 +445,7 @@ export class PlanetView {
 
   clearHover(): void {
     this.hovered = -1;
+    this.orbit?.clearHover();
   }
 
   private placeLabels(): void {
@@ -356,6 +484,10 @@ export class PlanetView {
 
   close(): void {
     this.info = null;
+    this.orbit?.dispose();
+    this.orbit = null;
+    this.sites?.dispose();
+    this.sites = null;
     if (this.tail) {
       this.scene.remove(this.tail.points);
       this.tail.dispose();
@@ -388,8 +520,10 @@ export class PlanetView {
   }
 
   frame(dt: number, time: number): void {
-    this.planet?.update(dt, time, 0.035);
-    this.parent?.update(dt, time, 0.01);
+    this.orbit?.frame(dt);
+    this.planet?.update(dt, time, this.orbit ? 0 : this.sites?.open ? 0 : 0.035);
+    this.parent?.update(dt, time, this.small?.craft ? 0.004 : 0.01);
+    if (this.small?.craft?.nearEarthKm && this.small.craft.nearEarthKm < 1e5 && this.parent) this.parent.group.rotation.x += dt * 0.004;
     this.star?.update(time);
     this.tail?.update(this.away, this.along, 1, time, this.renderer.domElement.height / 2 / Math.tan((this.camera.fov * Math.PI) / 360));
     this.moonTime += dt;
@@ -400,11 +534,26 @@ export class PlanetView {
       s.obj.update(dt, time, 0);
     }
     this.renderer.render(this.scene, this.camera);
-    this.placeLabels();
+    if (this.orbit) this.ring.hidden = true;
+    else this.placeLabels();
+    this.sites?.frame(dt);
   }
 
   private renderPanel(info: PlanetInfo, moons: boolean, land: boolean): void {
+    this.panel.classList.toggle('orbit', !!this.orbit);
+    if (this.orbit) {
+      this.panel.replaceChildren(...this.orbit.panel());
+      this.panel.scrollTop = 0;
+      this.panel.hidden = false;
+      return;
+    }
+    const craft = this.small?.craft;
     const actions = el('div', 'actions');
+    const extra = (text: string, act: () => void): void => {
+      const b = el('button', '', text);
+      b.addEventListener('click', act);
+      actions.append(b);
+    };
     if (land) {
       const fly = el('button', 'primary', 'Fly down');
       fly.addEventListener('click', () => this.handlers.onFlyDown());
@@ -412,15 +561,22 @@ export class PlanetView {
       b.addEventListener('click', () => this.handlers.onLand());
       actions.append(fly, b);
     }
+    if (this.name === 'Earth' && this.info?.panel.title === 'Earth' && !info.generated && info.source === 'In our Solar System') extra('Show satellites', () => void this.showSatellites());
+    if (craft?.nearEarthKm && craft.nearEarthKm < 1e5) extra('See all the satellites', () => {
+      this.wantSatellites = true;
+      this.handlers.onVisit('Earth');
+    });
+    const { sites } = this;
     const back = el('button', 'back phone-only', 'Back to system');
     back.addEventListener('click', () => this.handlers.onBack());
     this.panel.replaceChildren(
       back,
       nameEl('h2', '', info.title),
       el('p', 'lead', info.source),
-      ...(land ? [actions] : []),
+      ...(actions.childElementCount ? [actions] : []),
       ...factNodes(info.rows),
-      ...(land ? [] : [el('p', 'note', 'There is no ground to land on: it is gas and cloud all the way down.')]),
+      ...(sites ? [sites.list()] : []),
+      ...(land || craft ? [] : [el('p', 'note', 'There is no ground to land on: it is gas and cloud all the way down.')]),
       ...(moons ? [el('p', 'note', 'Click a moon to visit it. Moons are drawn larger and closer than they are.')] : []),
       el('p', 'note', `${info.note}.`.replace('..', '.')),
     );

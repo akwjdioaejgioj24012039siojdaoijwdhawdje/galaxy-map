@@ -13,6 +13,9 @@
 | `src/assets/solar/`: Ceres, Vesta | [USGS Astrogeology Science Center](https://astrogeology.usgs.gov/) mosaics from NASA's Dawn spacecraft (NASA, JPL-Caltech, UCLA, MPS, DLR, IDA) | Public domain, as for the maps above | Reduced; tinted; Vesta's dark north filled in |
 | `src/data/objects.ts` (black holes, neutron stars, nebulae, clusters) | Values as published for each object; positions of nebulae and clusters checked against [OpenNGC](https://github.com/mattiaverga/OpenNGC) | Facts | Written by hand |
 | `src/data/smallBodies.ts` (asteroids, comets, visitors) | Orbits from the JPL Small-Body Database, partly through [Stellarium](https://github.com/Stellarium/stellarium)'s copy | Facts | Written by hand |
+| `public/data/satellites.json` (19,712 satellites and pieces of junk) | [CelesTrak](https://celestrak.org/) by Dr. T.S. Kelso: orbits and catalogue, read from public copies on GitHub | Free to use with credit | Working satellites and the best-known junk only; all orbits carried forward to 26 December 2026; sorted into groups |
+| `src/data/spacecraft.ts` (spacecraft and landing sites) | Positions of the ones leaving the Solar System from [Heavens-Above](https://www.heavens-above.com/), 26 December 2026; landing sites as published | Facts | Written by hand; models made in code |
+| `src/core/collision.ts` (masses of colliding black holes and neutron stars) | Published by the [LIGO, Virgo and KAGRA](https://gwosc.org/) collaborations | Facts | Written by hand; the waves are a simplified formula |
 | Interface typeface | [Atkinson Hyperlegible Next](https://www.brailleinstitute.org/freefont/), Braille Institute | SIL Open Font License 1.1 | None |
 | Noise function in the shaders | Ashima Arts and Stefan Gustavson | MIT | None |
 

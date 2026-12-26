@@ -1,8 +1,12 @@
 /** Dwarf planets, asteroids, comets and interstellar visitors shown in the Solar System view.
  *  Orbits: osculating elements (JPL, as collected in Stellarium's minor-body file), ecliptic J2000. */
-export type SmallKind = 'dwarf' | 'asteroid' | 'comet' | 'visitor';
+export type SmallKind = 'dwarf' | 'asteroid' | 'comet' | 'visitor' | 'craft';
+
+import { SPACECRAFT, type CraftFacts } from './spacecraft';
 
 export interface SmallBody {
+  /** made by people */
+  craft?: CraftFacts;
   name: string;
   alt?: string[];
   kind: SmallKind;
@@ -69,9 +73,12 @@ export const SMALL_BODIES: readonly SmallBody[] = [
     about: 'The third visitor, and the fastest: over 210,000 km/h relative to the Sun. It may be older than the Solar System.' },
 ];
 
-export const smallBody = (name: string): SmallBody | undefined => SMALL_BODIES.find((b) => b.name === name);
+/** Everything round the Sun that isn't a planet or a moon, spacecraft too. */
+export const LITTLE_ONES: readonly SmallBody[] = [...SMALL_BODIES, ...SPACECRAFT];
 
-export const SMALL_KIND: Record<SmallKind, string> = { dwarf: 'Dwarf planet', asteroid: 'Asteroid', comet: 'Comet', visitor: 'Visitor from another star' };
+export const smallBody = (name: string): SmallBody | undefined => LITTLE_ONES.find((b) => b.name === name);
+
+export const SMALL_KIND: Record<SmallKind, string> = { dwarf: 'Dwarf planet', asteroid: 'Asteroid', comet: 'Comet', visitor: 'Visitor from another star', craft: 'Spacecraft' };
 
 /** Has a tail near the Sun. */
 export const hasTail = (b: SmallBody): boolean => b.kind === 'comet' || (b.kind === 'visitor' && b.name !== 'ʻOumuamua');
@@ -119,8 +126,19 @@ function at(b: SmallBody, E: number): [number, number, number] {
 
 const edge = (b: SmallBody): number => Math.acosh((VISITOR_EDGE_AU / semiMajor(b) + 1) / b.e);
 
+/** A place `au` away toward this point of the sky, in the axes of `at`. */
+function heading(ra: number, dec: number, au: number): [number, number, number] {
+  const [a, d, o] = [ra, dec, 23.4393].map((v) => (v * Math.PI) / 180);
+  const [x, y, z] = [Math.cos(d) * Math.cos(a), Math.cos(d) * Math.sin(a), Math.sin(d)];
+  return [x * au, (z * Math.cos(o) - y * Math.sin(o)) * au, -(y * Math.cos(o) + z * Math.sin(o)) * au];
+}
+
 /** Position (AU) `days` after the view was opened. A visitor that has left comes in again. */
 export function smallBodyAt(b: SmallBody, days: number): [number, number, number] {
+  if (b.craft?.away) {
+    const { ra, dec, au, kmS } = b.craft.away;
+    return heading(ra, dec, au + days * kmS * (86400 / 149_597_870.7));
+  }
   const n = K / semiMajor(b) ** 1.5;
   const half = b.e < 1 ? Math.PI : b.e * Math.sinh(edge(b)) - edge(b);
   let M = n * (b.t0 + days) + half;
@@ -130,6 +148,8 @@ export function smallBodyAt(b: SmallBody, days: number): [number, number, number
 
 /** The whole path as points (AU), closely spaced near the Sun. */
 export function smallBodyPath(b: SmallBody, n = 300): [number, number, number][] {
+  if (b.craft?.away) return Array.from({ length: 41 }, (_, i) => heading(b.craft!.away!.ra, b.craft!.away!.dec, (b.craft!.away!.au * (i + 0.5)) / 40));
+  if (b.craft?.nearEarthKm) return [];
   const max = b.e < 1 ? Math.PI : edge(b);
   return Array.from({ length: n + 1 }, (_, i) => {
     const t = (i / n) * 2 - 1;

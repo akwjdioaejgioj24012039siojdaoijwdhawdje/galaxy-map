@@ -11,6 +11,9 @@ A 3D map of the Milky Way, and of the galaxies around it, that runs in the brows
 | ~5,100 planets in ~3,800 systems | Open Exoplanet Catalogue, plus the Solar System |
 | 11 black holes, 9 neutron stars, 17 nebulae, 8 star clusters | Published positions, distances, sizes and masses; close-up detail **generated** |
 | 18 asteroids, dwarf planets, comets and interstellar visitors | Real orbits (JPL); real maps of Ceres and Vesta, other surfaces **generated** |
+| 19,712 satellites, stations and famous pieces of junk around the Earth | Real orbits (CelesTrak, December 2026) |
+| 13 spacecraft up close, from Voyager 1 to a Tesla | Real places for the ones leaving the Solar System; simplified models |
+| Landing sites on the Moon and Mars | Real places |
 | Stars far from the Sun, and their planets | **Generated** from a Milky Way density model, the same every visit |
 | The glowing galaxy: arms, bar, dust, and the specks of background stars | **Generated** from the same model |
 | 10,238 other galaxies you can fly to | OpenNGC: real places, sizes, tilts and types; spirals borrow the pattern of a real one of the same type, single stars **generated** |
@@ -25,6 +28,9 @@ Fly a ship down through the clouds to any rocky world, land, walk around and tak
 Things to try:
 
 - **Tours** fly you around by themselves: from Earth to the edge of the map, the most violent places, or through nebulae.
+- **Things to watch**, also under "Tours": the Big Bang to today, black holes colliding, a star torn apart, neutron stars merging. Dates and masses are measured; the pictures are simple models.
+- **Satellites:** open the Earth and press "Show satellites". Click a dot, or search for one.
+- **Voyager**, the space station, Hubble and others are in the search box and under "Spacecraft" in the Solar System.
 - **Black holes** up close bend the real sky around them. "Fall in" does what it says.
 - **Nebulae** can be flown through, by hand or with "Fly through it".
 - **"Blow it up"** or **"See how it ends"** on a star plays the end of its life and shows what is left. How it ends follows from its brightness and heat; the look of the explosion is invented.
@@ -67,6 +73,8 @@ python3 pipeline/fetch_shapes.py raw/shapes && python3 -m pipeline.shapes raw/sh
 python3 pipeline/solar_maps.py SRC_DIR USGS_DIR   # planet and moon maps; sources in the script
 ```
 
+The satellites come from CelesTrak's catalogue and element sets: `python3 -m pipeline.satellites SATCAT.csv public/data/satellites.json DIR...`
+
 The build turns each `.bin` data file into base64 `.bin.json` (`scripts/bin_json.mjs`), because one web host
 answered `.bin` requests with HTTP 415 when checked.
 
@@ -81,7 +89,7 @@ answered `.bin` requests with HTTP 415 when checked.
 - Distances of most galaxies come from how fast they move away from us, so they say “about”. Which side of a disc faces us is a guess.
 - The far galaxies fill only the parts of the sky that the surveys have looked at.
 - Colours of stars and galaxies come from measurements but are drawn stronger than the eye would see them. Among the far galaxies, blue ones still make many stars, yellow and red ones are mostly old, and violet ones are quasars.
-- Asteroids and comets follow their real paths, but nothing is where it is today.
+- Asteroids and comets follow their real paths, but nothing is where it is today. Satellites are, but less exactly the older the tracking data gets.
 
 ## Credits
 

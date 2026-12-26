@@ -1,6 +1,7 @@
 import { MOONS } from '../data/moons';
 import { OBJECT_KIND, objectById, OBJECTS, PLACES } from '../data/objects';
-import { SMALL_BODIES } from '../data/smallBodies';
+import { SHOWS } from '../data/shows';
+import { LITTLE_ONES } from '../data/smallBodies';
 import type { GenStar } from '../gen/sectors';
 import type { HygNameEntry } from '../data/hyg';
 import type { SystemRecord } from '../data/systems';
@@ -230,13 +231,17 @@ export function search(index: SearchIndex, q: string, limit = 12): Result[] {
   const nx = expandQuery(q);
   // the plain key first (names such as "Alphard" start with a Greek word), then the prefix/split reading
   runSearch(index, nq, limit, out, new Set());
-  if (nx && nx !== nq && out.length < limit) runSearch(index, nx, limit, out, new Set(out.map((r) => refKey(r.ref))));
+  if (nx && nx !== nq && out.length < limit) runSearch(index, nx, limit, out, new Set(out.map((r) => resultKey(r.ref, r.label))));
   return out;
 }
 
+/** Asteroids, comets and spacecraft all belong to the Sun, but each one is a result of its own. */
+const LITTLE_NAMES = new Set(LITTLE_ONES.map((b) => b.name));
+const resultKey = (ref: StarRef, label: string): string => refKey(ref) + (LITTLE_NAMES.has(label) ? `/${label}` : '');
+
 function runSearch(index: SearchIndex, nq: string, limit: number, out: Result[], seen: Set<string>): Result[] {
   const add = (i: number): boolean => {
-    const k = refKey(index.refs[i]);
+    const k = resultKey(index.refs[i], index.labels[i]);
     if (!seen.has(k)) {
       seen.add(k);
       out.push({ label: index.labels[i], ref: index.refs[i], match: index.raw[i] });
@@ -278,6 +283,7 @@ function runSearch(index: SearchIndex, nq: string, limit: number, out: Result[],
 /** Search sources: HYG display + catalog names, system names + alt names, planet names (incl. the Solar System's). */
 export function searchEntries(names: Map<number, HygNameEntry>, systems: readonly SystemRecord[], galaxies: readonly Galaxy[] = []): IndexEntry[] {
   const out: IndexEntry[] = [];
+  for (const s of SHOWS) for (const key of [s.name, ...s.alt]) out.push({ key, label: s.name, ref: { kind: 'object', id: `show:${s.id}` }, rank: 0 });
   // objects first, so that they win over a star of the same name
   for (const o of OBJECTS) for (const key of [o.name, ...o.alt]) out.push({ key, label: o.name, ref: { kind: 'object', id: o.id }, rank: 0 });
   for (const g of galaxies) for (const key of [g.name, ...g.alt]) out.push({ key, label: g.name, ref: { kind: 'galaxy', id: g.id }, rank: /^(PGC|IC|NGC)/.test(key) ? 1 : 0 });
@@ -294,13 +300,14 @@ export function searchEntries(names: Map<number, HygNameEntry>, systems: readonl
     for (const p of s.planets) if (p.name) out.push({ key: p.name, label, ref, rank: 0 });
     if (i !== 0) return;
     for (const m of MOONS) out.push({ key: m.name, label, ref, rank: 0 });
-    for (const b of SMALL_BODIES) for (const key of [b.name, ...(b.alt ?? [])]) out.push({ key, label: b.name, ref, rank: 0 });
+    for (const b of LITTLE_ONES) for (const key of [b.name, ...(b.alt ?? [])]) out.push({ key, label: b.name, ref, rank: 0 });
   });
   return out;
 }
 
 /** Places to go, listed while the search box is empty. */
 export const suggestions = (): Result[] => [
+  ...SHOWS.map((s): Result => ({ label: s.name, ref: { kind: 'object', id: `show:${s.id}` }, match: 'Watch it' })),
   ...PLACES.map((id) => objectById(id)!).map((o): Result => ({ label: o.name, ref: { kind: 'object', id: o.id }, match: OBJECT_KIND[o.type] })),
   ...FAMOUS.map((name): Result => ({ label: name, ref: { kind: 'galaxy', id: galaxyId(name) }, match: 'Galaxy' })),
 ];
