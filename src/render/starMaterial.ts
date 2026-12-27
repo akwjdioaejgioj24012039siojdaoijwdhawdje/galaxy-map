@@ -54,11 +54,15 @@ export function realStarFade(distPc: number): number {
 /** Absolute magnitude assumed when the catalog has none (roughly Sun-like). */
 export const FALLBACK_ABS_MAG = 5;
 
+/** Stars closer to the camera than this (pc) are left out: in a system's own view, its star is there already. */
+export const HIDE = { value: 0 };
+
 const vertexShader = /* glsl */ `
 #include <common>
 /* colour, and the absolute magnitude as (M + 10) / 25.5 */
 attribute vec4 look;
 ${DRIFT_GLSL}uniform float uMagLimit;
+uniform float uHide;
 uniform float uMinAlpha;
 uniform float uPixelRatio;
 uniform float uFade;
@@ -70,10 +74,12 @@ void main() {
   // apparent magnitude: m = M + 5 log10(d / 10 pc)
   float m = look.a * 25.5 - 10.0 + 5.0 * (log2(d) * 0.30103 - 1.0);
   float b = uMagLimit - m;
-  gl_PointSize = clamp(1.2 + b * 1.5, 1.0, 12.0) * uPixelRatio;
+  // a star that you're about to reach grows from a point into a small sun
+  float near = 1.0 - smoothstep(0.012, 0.35, d);
+  gl_PointSize = (clamp(1.2 + b * 1.5, 1.0, 12.0) + 30.0 * near * near) * uPixelRatio;
   vAlpha = clamp(0.35 + b * 0.22, uMinAlpha, 1.0) * uFade;
   vColor = look.rgb;
-  gl_Position = projectionMatrix * mvPosition;
+  gl_Position = d < uHide ? vec4(2.0, 2.0, 2.0, 1.0) : projectionMatrix * mvPosition;
 }
 `;
 
@@ -144,6 +150,7 @@ export function starMaterial(opts: StarPointsOptions = {}): ShaderMaterial {
       // layer opacity (far-view fade of the real-star layers, see realStarFade)
       uFade: { value: 1 },
       uDrift: DRIFT,
+      uHide: HIDE,
     },
     blending: AdditiveBlending,
     transparent: true,

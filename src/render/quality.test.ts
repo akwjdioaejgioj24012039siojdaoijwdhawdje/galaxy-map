@@ -13,8 +13,8 @@ const run = (q: AdaptiveQuality, fps: number | ((level: number) => number), seco
 };
 
 describe('AdaptiveQuality', () => {
-  it('draws about half a million real stars, and the finest picture only at 60 fps', () => {
-    expect(Math.max(...QUALITY_LEVELS.map((l) => l.maxStars))).toBe(400_000);
+  it('draws at most 100,000 real stars, and the finest picture only at 60 fps', () => {
+    expect(Math.max(...QUALITY_LEVELS.map((l) => l.maxStars))).toBe(100_000);
     const q = new AdaptiveQuality();
     expect(q.level).toBe(1);
     expect(run(q, 60, 120)).toBe(1);

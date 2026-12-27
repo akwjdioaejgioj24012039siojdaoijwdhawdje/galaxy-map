@@ -229,6 +229,7 @@ describe('OctreeLayer packs', () => {
     expect(pending.map((p) => p.url)).toEqual(['data/gaia/p_0.bin.json']);
     await flushAll();
     expect(layer.loadedNodeCount).toBe(2);
+    layer.update(cam(10, 10, 10));
     expect(layer.shownStarCount).toBe(3);
     const id = layer.idOf('r7', 1);
     expect(pending.map((p) => p.url)).toEqual(['data/gaia/n_0.bin.json']);

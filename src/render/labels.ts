@@ -57,6 +57,8 @@ export class LabelLayer {
 
   /** faintest that is labelled */
   limit = LABEL_MAG_LIMIT;
+  /** places that are taken by something else: left edge, middle height, width */
+  blocked: readonly [number, number, number][] = [];
   /** no labels at all */
   off = false;
 
@@ -76,7 +78,7 @@ export class LabelLayer {
     // rank a few extra so labels behind the camera / off-screen don't eat the budget
     const ranked = this.off ? [] : rankLabels(this.cands, cam, MAX_LABELS * 3, this.limit);
     let used = 0;
-    const placed: [number, number, number][] = [];
+    const placed = [...this.blocked];
     this.placeObjects(camera, width, height, placed);
     for (const c of ranked) {
       if (used >= MAX_LABELS) break;

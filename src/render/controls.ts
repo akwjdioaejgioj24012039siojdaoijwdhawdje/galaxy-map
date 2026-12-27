@@ -47,6 +47,11 @@ const NEAR_RATE = 0.6;
 /** Flight stops this close (pc) to the selected star. */
 const NEAREST = 0.01;
 
+/** Zooming glides: this part of what is left is done per second (as an exponent). */
+const ZOOM_RATE = 9;
+/** Most that can be left to do (in ordinary steps, natural log of the distance): a hard spin of the wheel doesn't run on for long. */
+const MAX_PENDING = 1.1;
+
 /** How many ordinary zoom steps one step is worth in open space. Between a star and its neighbours (below about
  *  1 pc) there is nothing to see, so that gap is crossed quickly. */
 export function zoomGain(distance: number): number {
@@ -113,12 +118,22 @@ export class Controls {
   readonly pad = { x: 0, y: 0, up: 0, roll: 0, lookX: 0, lookY: 0, zoom: 0, boost: false };
   /** told of every zoom by wheel, fingers or controller: the factor (< 1: closer) and where on screen */
   onZoom: ((factor: number, x: number, y: number) => void) | null = null;
-  /** zooming waits until then: a swipe that led to a new view should not run on in it */
-  restUntil = 0;
+  /** what is still to be zoomed, in ordinary steps, as the natural log of the distance; below 0: closer */
+  pending = 0;
+  /** where on screen the last zoom was */
+  private readonly zoomAt = { x: 0, y: 0 };
+  /** zooming in stops here for now, e.g. while what comes next is being made ready */
+  floor = 0;
+  /** in the small scenes: how many ordinary zoom steps one step is worth at this distance */
+  gain: ((distance: number) => number) | null = null;
+  /** when the view was last turned by hand */
+  turnedAt = -Infinity;
   private readonly keys = new Set<string>();
   private flight: Flight | null = null;
   /** Pointers currently down (id -> last position): one drags the view, two pinch-zoom. */
   private readonly pointers = new Map<number, { x: number; y: number }>();
+  /** fingers that rest on a button or panel: together with one on the view they still pinch */
+  private readonly strays = new Map<number, { x: number; y: number }>();
   private pinchDist = 0;
   private readonly tmp = new Vector3();
   private readonly fwd = new Vector3();
@@ -130,6 +145,7 @@ export class Controls {
     private readonly dom: HTMLElement,
   ) {
     dom.addEventListener('pointerdown', this.onDown);
+    window.addEventListener('pointerdown', this.onStray, true);
     window.addEventListener('pointermove', this.onMove);
     window.addEventListener('pointerup', this.onUp);
     window.addEventListener('pointercancel', this.onUp);
@@ -144,6 +160,7 @@ export class Controls {
   setView(focus: Vector3, distance: number, dir: Vector3): void {
     this.cancelFlight();
     this.turn = null;
+    this.pending = 0;
     this.roll = 0;
     this.flying = false;
     this.focus.copy(focus);
@@ -152,6 +169,22 @@ export class Controls {
     this.pitch = Math.asin(Math.max(-1, Math.min(1, d.y)));
     this.yaw = Math.atan2(d.x, d.z);
     this.clampPitch();
+    this.apply();
+  }
+
+  /** Carry on from another camera's controls: the same direction, the zoom that is under way, the fingers that are down. */
+  takeOver(o: Controls, focus: Vector3, distance: number): void {
+    this.cancelFlight();
+    this.turn = null;
+    this.flying = false;
+    this.focus.copy(focus);
+    this.distance = clampDist(distance);
+    Object.assign(this, { yaw: o.yaw, pitch: o.pitch, roll: o.roll, pending: o.pending, turnedAt: o.turnedAt, pinchDist: o.pinchDist });
+    Object.assign(this.zoomAt, o.zoomAt);
+    this.pointers.clear();
+    for (const [id, p] of o.pointers) this.pointers.set(id, { ...p });
+    o.pointers.clear();
+    o.pending = 0;
     this.apply();
   }
 
@@ -229,6 +262,7 @@ export class Controls {
   update(dtSec: number): void {
     const f = this.flight;
     this.usePad(dtSec);
+    this.glide(dtSec);
     const roll = this.axis('q', 'e', this.pad.roll);
     this.spin += (roll * ROLL_RATE - this.spin) * (1 - Math.exp(-dtSec * 6));
     this.roll = Math.atan2(Math.sin(this.roll + this.spin * dtSec), Math.cos(this.roll + this.spin * dtSec));
@@ -263,6 +297,7 @@ export class Controls {
 
   dispose(): void {
     this.dom.removeEventListener('pointerdown', this.onDown);
+    window.removeEventListener('pointerdown', this.onStray, true);
     window.removeEventListener('pointermove', this.onMove);
     window.removeEventListener('pointerup', this.onUp);
     window.removeEventListener('pointercancel', this.onUp);
@@ -307,13 +342,13 @@ export class Controls {
     if ((x || y || up || zoom) && this.flight) this.cancelFlight();
     if ((lookX || lookY) && !this.flight?.warp) this.look(lookX * dt * 1.9, lookY * dt * 1.5);
     if (zoom) {
-      this.zoom(Math.exp(-zoom * dt * 1.6));
-      this.onZoom?.(Math.exp(-zoom * dt * 1.6), innerWidth / 2, innerHeight / 2);
+      this.zoom(Math.exp(-zoom * dt * 1.6), innerWidth / 2, innerHeight / 2);
     }
   }
 
   /** Swing the view, by radians on screen. */
   private look(dx: number, dy: number): void {
+    this.turnedAt = performance.now();
     const [c, s] = [Math.cos(this.roll), Math.sin(this.roll)];
     this.yaw -= dx * c + dy * s;
     this.pitch += dy * c - dx * s;
@@ -394,11 +429,30 @@ export class Controls {
     }
   }
 
+  /** Ask for a zoom; the next frames carry it out, so that it glides. */
+  private zoom(factor: number, x: number, y: number): void {
+    const by = Math.log(factor);
+    if (!Number.isFinite(by)) return;
+    if (by * this.pending < 0) this.pending = 0; // turning back starts at once
+    this.pending = Math.max(-MAX_PENDING, Math.min(MAX_PENDING, this.pending + by));
+    Object.assign(this.zoomAt, { x, y });
+  }
+
+  /** This frame's part of the zoom. */
+  private glide(dt: number): void {
+    if (!this.pending) return;
+    // a frame that took long doesn't leap
+    const part = Math.abs(this.pending) < 0.004 ? 1 : 1 - Math.exp(-Math.min(dt, 0.05) * ZOOM_RATE);
+    const by = this.pending * part;
+    this.pending -= by;
+    const factor = Math.exp(by * (this.minSpeed > 0 ? zoomGain(this.distance) : (this.gain?.(this.distance) ?? 1)));
+    this.zoomBy(factor);
+    this.onZoom?.(factor, this.zoomAt.x, this.zoomAt.y);
+  }
+
   /** Scale the orbit distance; zooming in with a star selected first makes that star the focus. The camera
    *  stays where it is and turns toward the star. */
-  private zoom(factor: number): void {
-    if (performance.now() < this.restUntil) return;
-    if (this.minSpeed > 0) factor = Math.max(0.3, Math.min(3.3, factor ** zoomGain(this.distance)));
+  private zoomBy(factor: number): void {
     const t = this.target;
     if (factor < 1 && this.flying && !(t && this.inView(t))) {
       // nothing to head for: move forward, faster than the (possibly tiny) orbit distance allows
@@ -419,7 +473,13 @@ export class Controls {
         this.clampPitch();
       }
     }
-    this.distance = clampDist(this.distance * factor);
+    const next = clampDist(this.distance * factor);
+    this.distance = factor < 1 ? Math.max(Math.min(this.floor, this.distance), next) : next;
+  }
+
+  /** From the focus to the camera. */
+  offset(out: Vector3): Vector3 {
+    return out.copy(this.camera.position).sub(this.focus);
   }
 
   /** Is this point on screen? */
@@ -455,13 +515,26 @@ export class Controls {
   private readonly onDown = (e: PointerEvent): void => {
     if (!this.enabled || e.button !== 0 || this.pointers.size >= 2) return;
     this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const [stray] = this.strays;
+    if (stray && this.pointers.size === 1) {
+      this.strays.delete(stray[0]);
+      this.pointers.set(...stray);
+    }
     if (this.pointers.size === 2) {
       this.pinchDist = this.pointerSpread();
       this.cancelFlight();
     }
   };
 
+  private readonly onStray = (e: PointerEvent): void => {
+    if (e.pointerType !== 'touch' || e.target === this.dom) return;
+    if (this.pointers.size === 1) this.onDown(e);
+    else this.strays.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  };
+
   private readonly onMove = (e: PointerEvent): void => {
+    const s = this.strays.get(e.pointerId);
+    if (s) Object.assign(s, { x: e.clientX, y: e.clientY });
     const p = this.pointers.get(e.pointerId);
     if (!p) return;
     if (this.pointers.size === 1 && !this.flight?.warp) {
@@ -473,15 +546,15 @@ export class Controls {
       // pinch: finger spread scales the orbit distance (spread x2 -> half as far)
       const d = this.pointerSpread();
       if (this.pinchDist > 0 && d > 0) {
-        this.zoom(this.pinchDist / d);
         const [a, b] = [...this.pointers.values()];
-        this.onZoom?.(this.pinchDist / d, (a.x + b.x) / 2, (a.y + b.y) / 2);
+        this.zoom(this.pinchDist / d, (a.x + b.x) / 2, (a.y + b.y) / 2);
       }
       this.pinchDist = d;
     }
   };
 
   private readonly onUp = (e: PointerEvent): void => {
+    this.strays.delete(e.pointerId);
     this.pointers.delete(e.pointerId);
     this.pinchDist = 0;
   };
@@ -496,9 +569,9 @@ export class Controls {
     if (!this.enabled) return;
     this.cancelFlight();
     const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY;
-    const factor = Math.exp(Math.max(-1, Math.min(1, dy * 0.0015)));
-    this.zoom(factor);
-    this.onZoom?.(factor, e.clientX, e.clientY);
+    // two fingers on a touchpad arrive as small steps with Ctrl held
+    const by = e.ctrlKey ? Math.max(-0.3, Math.min(0.3, dy * 0.01)) : Math.max(-1, Math.min(1, dy * 0.0016));
+    this.zoom(Math.exp(by), e.clientX, e.clientY);
   };
 
   private readonly onKeyDown = (e: KeyboardEvent): void => {

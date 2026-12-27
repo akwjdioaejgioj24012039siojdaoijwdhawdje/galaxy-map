@@ -1511,8 +1511,25 @@ export class SurfaceView {
     this.zoom(Math.exp(Math.max(-120, Math.min(120, e.deltaY)) * 0.0016));
   };
   private zoom(k: number): void {
+    if (k > 1 && this.fovGoal >= FOV - 0.01) {
+      // keep zooming out to leave
+      const now = performance.now();
+      if (now - this.outAt > 1500) this.outBy = 0;
+      this.outAt = now;
+      if (!this.outBy) this.onHint?.('Keep zooming out to go back to space');
+      this.outBy += Math.log(k);
+      if (this.outBy > 0.8) {
+        this.outBy = 0;
+        queueMicrotask(this.onBack);
+      }
+      return;
+    }
+    this.outBy = 0;
     this.fovGoal = Math.min(FOV, Math.max(3, this.fovGoal * k));
   }
+  private outBy = 0;
+  private outAt = 0;
+  onHint: ((text: string) => void) | null = null;
 
   // --- panel -------------------------------------------------------------------------------------
 

@@ -1,0 +1,38 @@
+import { describe, expect, it } from 'vitest';
+import { between, ENTER_PC, FAR_OUT, sideways, toGalaxy, toSystem, turnShare } from './journey';
+
+describe('from the galaxy to a system and back', () => {
+  it('meets at the same place both ways', () => {
+    expect(toSystem(ENTER_PC)).toBeCloseTo(FAR_OUT);
+    expect(toGalaxy(toSystem(0.0051))).toBeCloseTo(0.0051);
+  });
+});
+
+describe('sideways', () => {
+  it('keeps the goal on screen all the way in', () => {
+    // a planet 20 units from its star, first seen from 40: 27 degrees to the side at most
+    for (let d = 40; d > 0.3; d *= 0.97) expect((20 * sideways(d, 0.5, 40)) / d).toBeLessThanOrEqual(0.5 + 1e-9);
+    expect(sideways(0.5, 0.5, 40)).toBe(0);
+    expect(sideways(90, 0.5, 40)).toBe(1);
+  });
+  it('has no leaps', () => {
+    for (let d = 45; d > 0.3; d *= 0.99) expect(Math.abs(sideways(d, 0.5, 40) - sideways(d * 0.99, 0.5, 40))).toBeLessThan(0.025);
+  });
+});
+
+it('between goes from 0 to 1', () => {
+  expect(between(1, 2, 8)).toBe(0);
+  expect(between(4, 2, 8)).toBeCloseTo(0.5);
+  expect(between(9, 2, 8)).toBe(1);
+});
+
+it('a turn is finished on arrival, however it is cut up', () => {
+  let [left, d] = [1, 30];
+  for (const step of [0.9, 0.5, 0.8, 0.7, 0.6]) {
+    const next = Math.max(2, d * step);
+    left *= 1 - turnShare(d, next, 2);
+    d = next;
+  }
+  for (; d > 2; d = Math.max(2, d * 0.8)) left *= 1 - turnShare(d, Math.max(2, d * 0.8), 2);
+  expect(left).toBeCloseTo(0);
+});

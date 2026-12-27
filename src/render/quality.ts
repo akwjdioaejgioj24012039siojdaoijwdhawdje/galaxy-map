@@ -1,7 +1,7 @@
 export interface QualityLevel {
   /** upper bound on the device pixel ratio */
   maxPixelRatio: number;
-  /** Gaia stars drawn at once, besides the 109,000 of the bright-star catalogue */
+  /** real stars drawn at once: always those that look brightest from where you are */
   maxStars: number;
   /** 0..1: share of the invented background stars that is drawn */
   density: number;
@@ -11,14 +11,17 @@ export interface QualityLevel {
   finish: number;
 }
 
-/** From the finest picture down. About half a million real stars at once already fill the sky; the other millions load
+/** The part of them that comes from the bright-star catalogue; the rest is from Gaia. */
+export const BRIGHT_SHARE = 0.4;
+
+/** From the finest picture down. The hundred thousand brightest stars fill the sky; the other millions take their place
  *  as you fly to them. On a sharp screen the number of pixels costs more than the stars do. */
 export const QUALITY_LEVELS: readonly QualityLevel[] = [
-  { maxPixelRatio: 2, maxStars: 400_000, density: 1, growth: 1, finish: 2 },
-  { maxPixelRatio: 1.5, maxStars: 400_000, density: 0.8, growth: 0.7, finish: 2 },
-  { maxPixelRatio: 1.25, maxStars: 300_000, density: 0.6, growth: 0.45, finish: 1 },
-  { maxPixelRatio: 1, maxStars: 220_000, density: 0.45, growth: 0.3, finish: 0 },
-  { maxPixelRatio: 0.75, maxStars: 150_000, density: 0.3, growth: 0.12, finish: 0 },
+  { maxPixelRatio: 2, maxStars: 100_000, density: 1, growth: 1, finish: 2 },
+  { maxPixelRatio: 1.5, maxStars: 100_000, density: 1, growth: 0.7, finish: 2 },
+  { maxPixelRatio: 1.25, maxStars: 80_000, density: 0.8, growth: 0.45, finish: 1 },
+  { maxPixelRatio: 1, maxStars: 60_000, density: 0.6, growth: 0.3, finish: 0 },
+  { maxPixelRatio: 0.75, maxStars: 40_000, density: 0.4, growth: 0.12, finish: 0 },
 ];
 const START_LEVEL = 1;
 export const START = QUALITY_LEVELS[START_LEVEL];

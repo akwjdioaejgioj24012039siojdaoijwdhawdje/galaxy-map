@@ -35,6 +35,16 @@ export interface Merger {
   one: number | null;
 }
 
+type Vec = [number, number, number];
+/** The ways the two discs are tipped: which way is up, and two directions within each. */
+export const TIPS: { up: Vec; a: Vec; b: Vec }[] = [[0.35, 0.9, 0.26], [-0.62, 0.5, 0.6]].map((n) => {
+  const l = Math.hypot(...n);
+  const up = n.map((k) => k / l);
+  const a = [up[1], -up[0], 0].map((k) => k / Math.hypot(up[0], up[1]));
+  const b = [up[1] * a[2] - up[2] * a[1], up[2] * a[0] - up[0] * a[2], up[0] * a[1] - up[1] * a[0]];
+  return { up, a, b } as { up: Vec; a: Vec; b: Vec };
+});
+
 export function merge(count: number, side: number): Merger {
   const KMS = 1.0227; // km/s in kpc per billion years
   const total = M[0] + M[1];
@@ -47,14 +57,6 @@ export function merge(count: number, side: number): Merger {
   const w = new Float64Array(count * 3);
   const kind = new Float32Array(count);
   const r = mulberry32(4000);
-  // the ways the two discs are tipped
-  const tips = [[0.35, 0.9, 0.26], [-0.62, 0.5, 0.6]].map((n) => {
-    const l = Math.hypot(...n);
-    const up = n.map((k) => k / l);
-    const a = [up[1], -up[0], 0].map((k) => k / Math.hypot(up[0], up[1]));
-    const b = [up[1] * a[2] - up[2] * a[1], up[2] * a[0] - up[0] * a[2], up[0] * a[1] - up[1] * a[0]];
-    return { up, a, b };
-  });
   for (let i = 0; i < count; i++) {
     const g = i % 5 < 2 ? 0 : 1;
     const big = g ? 7.5 : 5;
@@ -63,7 +65,7 @@ export function merge(count: number, side: number): Merger {
     if (i === 0) R = 8.2; // the Sun
     const a = r() * 2 * Math.PI;
     const h = (r() + r() - 1) * (bulge ? 1.8 : 0.45);
-    const { up, a: A, b: B } = tips[g];
+    const { up, a: A, b: B } = TIPS[g];
     const speed = Math.sqrt(R * pull(M[g], SOFT[g], R));
     const [ca, sa] = [Math.cos(a), Math.sin(a)];
     for (let k = 0; k < 3; k++) {

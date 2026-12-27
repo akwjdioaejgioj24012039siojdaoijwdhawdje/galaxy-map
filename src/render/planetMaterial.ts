@@ -59,6 +59,8 @@ export interface PlanetLook {
   rings: { inner: number; outer: number; color: RGB } | null;
   /** axial tilt (rad) */
   tilt: number;
+  /** real map: tint, and how much of its colour is kept. Many published maps are coloured far too strongly. */
+  mapTone?: [number, number, number, number];
   /** domain-warp strength and base noise frequency of the surface */
   warp: number;
   freq: number;
@@ -193,13 +195,13 @@ export function planetLook(cls: PlanetClass, seed: number, solarName?: string): 
       break;
     case 'ice-giant':
       L.mode = 1;
-      L.palette = [j([0.52, 0.78, 0.88], 0.1), j([0.42, 0.68, 0.84], 0.1), j([0.6, 0.85, 0.92], 0.1), j([0.36, 0.6, 0.8], 0.1)];
+      L.palette = [j([0.58, 0.77, 0.84], 0.1), j([0.5, 0.69, 0.8], 0.1), j([0.66, 0.83, 0.88], 0.1), j([0.45, 0.62, 0.76], 0.1)];
       L.bandFreq = 9 + r() * 6;
       L.bandContrast = 0.35;
       L.turbulence = 0.4;
       L.storm = r() < 0.3 ? 0.6 : 0;
-      L.stormColor = [0.15, 0.25, 0.45];
-      L.atmosphere = [0.5, 0.82, 1.0];
+      L.stormColor = [0.28, 0.38, 0.52];
+      L.atmosphere = [0.58, 0.8, 0.95];
       L.atmStrength = 0.9;
       L.haze = 0.3;
       if (r() < 0.2) L.rings = { inner: 1.6, outer: 2.0, color: [0.45, 0.48, 0.52] };
@@ -237,6 +239,7 @@ function nudgeSolar(L: PlanetLook, name: string): void {
       L.tilt = 0.0006;
       break;
     case 'Venus':
+      L.mapTone = [1, 0.98, 0.98, 0.62];
       L.clouds = 1;
       L.cloudColor = [0.95, 0.85, 0.62];
       L.haze = 0.8;
@@ -247,6 +250,7 @@ function nudgeSolar(L: PlanetLook, name: string): void {
       L.tilt = 0.05;
       break;
     case 'Earth':
+      L.mapTone = [1.06, 1.02, 0.98, 0.74];
       L.palette = [
         [0.12, 0.3, 0.1],
         [0.42, 0.38, 0.22],
@@ -261,6 +265,7 @@ function nudgeSolar(L: PlanetLook, name: string): void {
       L.tilt = 0.409;
       break;
     case 'Mars':
+      L.mapTone = [1.16, 1.14, 1.12, 0.82];
       L.palette = [
         [0.45, 0.2, 0.1],
         [0.66, 0.33, 0.17],
@@ -302,6 +307,7 @@ function nudgeSolar(L: PlanetLook, name: string): void {
       L.tilt = 0.466;
       break;
     case 'Uranus':
+      L.mapTone = [0.96, 1.02, 1.02, 0.7];
       L.palette = [
         [0.62, 0.86, 0.9],
         [0.58, 0.83, 0.88],
@@ -314,16 +320,18 @@ function nudgeSolar(L: PlanetLook, name: string): void {
       L.tilt = 1.706;
       break;
     case 'Neptune':
+      // Voyager's famous deep blue was a strengthened picture: it is a pale greenish blue
+      L.mapTone = [1.12, 1.3, 1.3, 0.36];
       L.palette = [
-        [0.24, 0.42, 0.85],
-        [0.2, 0.35, 0.78],
-        [0.35, 0.55, 0.92],
-        [0.18, 0.3, 0.7],
+        [0.52, 0.71, 0.84],
+        [0.48, 0.67, 0.81],
+        [0.58, 0.76, 0.88],
+        [0.44, 0.62, 0.77],
       ];
       L.bandContrast = 0.45;
       L.storm = 0.7;
-      L.stormColor = [0.08, 0.14, 0.4];
-      L.atmosphere = [0.4, 0.6, 1.0];
+      L.stormColor = [0.3, 0.45, 0.62];
+      L.atmosphere = [0.55, 0.74, 0.95];
       L.rings = null;
       L.tilt = 0.494;
       break;
@@ -513,6 +521,7 @@ uniform vec3 uStormColor, uStormDir;
 uniform float uWarp, uFreq;
 uniform float uUseMap; // 1: real surface map, 2: also a water mask
 uniform sampler2D uMap, uCloudsWater;
+uniform vec4 uMapTone;
 varying vec2 vMapUv;
 uniform float uDetail; // 1 in the planet view, lower for small planets
 varying vec3 vObj;
@@ -557,6 +566,7 @@ void main() {
   if (uUseMap > 0.5) {
     // ---- real map; fine noise only stands in for detail below the map's resolution ----
     col = texture2D(uMap, vMapUv).rgb;
+    col = max(mix(vec3(dot(col, LUM)), col, uMapTone.a), 0.0) * uMapTone.rgb;
     vec2 off = vec2(0.0008, 0.0016) * mix(1.6, 1.0, uDetail);
     slope = relief(o, vSun, dot(col, LUM), dot(texture2D(uMap, vMapUv + vec2(off.x, 0.0)).rgb, LUM), dot(texture2D(uMap, vMapUv + vec2(0.0, off.y)).rgb, LUM));
     slope *= uMode == 0 ? (uUseMap > 1.5 ? 1.6 : 3.4) : 1.1;
@@ -929,6 +939,7 @@ export function planetMaterial(
     uniforms: {
       ...shared,
       ...mapUniforms(opts.map),
+      uMapTone: { value: L.mapTone ?? [1, 1, 1, 1] },
       ...ringUniforms(L, opts.map),
       uDrift: { value: 0 },
       uMode: { value: L.mode },

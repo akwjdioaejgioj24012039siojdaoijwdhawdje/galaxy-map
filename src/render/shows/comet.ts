@@ -131,12 +131,11 @@ function rideMap(): { root: HTMLElement; draw(ride: Ride, days: number, edge: nu
 }
 
 /** Ride along with a comet or a visitor from another star. */
-export const cometShow = (version?: string): MakeShow => (sky, renderer, camera) => {
+export const cometShow = (version?: string): MakeShow => (_sky, renderer, camera) => {
   const ride = RIDES.find((r) => r.id === version) ?? RIDES[0];
   const body = smallBody(ride.body)!;
   const scene = new Scene();
-  scene.background = sky;
-  scene.backgroundIntensity = 0.4;
+  const realSky = { turn: 0 };
   const rock = new RockObject(body, 160);
   const tail = hasTail(body) ? new CometTail(46, 2.6, 0.024, 700) : null;
   const sun = new StarGlow(new Color(1, 0.95, 0.84), 1.5, 14);
@@ -162,7 +161,7 @@ export const cometShow = (version?: string): MakeShow => (sky, renderer, camera)
   const [v, away, back, to] = [new Vector3(), new Vector3(), new Vector3(), new Vector3()];
   const light = new Color(1, 0.97, 0.92);
   return {
-    name: 'Riding along', seconds: SECONDS, scene, stages, from: new Vector3(0, -0.24, -1), extra: map.root,
+    name: 'Riding along', seconds: SECONDS, scene, realSky, stages, from: new Vector3(0, -0.24, -1), extra: map.root,
     distance: (t) => (innerWidth < 760 ? 1.4 : 1) * (4.6 + (tail ? 5.4 : 0.6) * out(t)),
     reach: [0.42, 14],
     clock: (t) => {
@@ -183,7 +182,7 @@ export const cometShow = (version?: string): MakeShow => (sky, renderer, camera)
       back.set(at[0] - later[0], at[1] - later[1], at[2] - later[2]).normalize();
       // the Sun goes to the left of straight ahead (-z)
       const turn = Math.atan2(-away.x, away.z) + sunYaw(t);
-      scene.backgroundRotation.set(0, turn, 0);
+      realSky.turn = turn;
       away.applyAxisAngle(up, turn);
       back.applyAxisAngle(up, turn);
       sun.group.position.copy(away).multiplyScalar(-FAR);

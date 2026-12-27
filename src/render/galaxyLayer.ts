@@ -305,6 +305,7 @@ void main() {
   // the middle keeps its colour instead of going white
   float most = max(max(c.r, c.g), max(c.b, 1e-4));
   c = mix(1.0 - exp(-c * 1.25), c * (1.0 - exp(-most * 1.25)) / most, 0.6);
+  c *= 1.0 - 0.3 * max(c.r, max(c.g, c.b)); // a bright middle shows its shape
   gl_FragColor = vec4(c, 1.0);
 }
 `;

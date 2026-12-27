@@ -32,6 +32,8 @@ export interface Show {
   reach?: [number, number];
   /** a line of text that goes with the moment: a clock, for instance */
   clock?(t: number): string;
+  /** Has the real stars behind it, drawn as points of light. The show may turn them about the vertical (radians). */
+  realSky?: { turn: number };
   /** something extra for the panel, kept up to date by `frame` */
   extra?: HTMLElement;
   /** a note that is held: pitch and loudness (0..1) */

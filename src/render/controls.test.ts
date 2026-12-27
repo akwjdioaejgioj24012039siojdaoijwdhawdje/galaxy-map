@@ -137,6 +137,7 @@ describe('Controls input', () => {
         dom.dispatchEvent(ev('wheel', { deltaY, deltaMode: 0, preventDefault() {} }));
         controls.update(0.016);
       }
+      for (let i = 0; i < 60; i++) controls.update(0.016);
     };
     const hold = (key: string, seconds: number): void => {
       win.dispatchEvent(ev('keydown', { key }));
@@ -224,12 +225,44 @@ describe('Controls input', () => {
     expect(controls.yaw).toBe(yaw);
   });
 
+  it('glides through a zoom, without a leap when a frame takes long, and turns back at once', () => {
+    const wheel = (deltaY: number): boolean => dom.dispatchEvent(ev('wheel', { deltaY, deltaMode: 0, clientX: 3, clientY: 4, preventDefault() {} }));
+    const steps: number[] = [];
+    controls.onZoom = (f, x, y) => (expect([x, y]).toEqual([3, 4]), steps.push(f));
+    wheel(-300);
+    expect(controls.distance).toBe(10);
+    controls.update(1);
+    expect(controls.distance).toBeGreaterThan(8);
+    for (let i = 0; i < 80; i++) controls.update(0.016);
+    expect(controls.distance).toBeCloseTo(10 * Math.exp(-0.48), 2);
+    expect(steps.reduce((a, b) => a * b)).toBeCloseTo(Math.exp(-0.48), 5);
+    wheel(-600);
+    controls.update(0.016);
+    const near = controls.distance;
+    wheel(100);
+    controls.update(0.016);
+    expect(controls.distance).toBeGreaterThan(near);
+  });
+
+  it('zooms in no farther than the floor, and out of it freely', () => {
+    controls.floor = 6;
+    for (let i = 0; i < 200; i++) {
+      dom.dispatchEvent(ev('wheel', { deltaY: -100, deltaMode: 0, preventDefault() {} }));
+      controls.update(0.016);
+    }
+    expect(controls.distance).toBe(6);
+    dom.dispatchEvent(ev('wheel', { deltaY: 300, deltaMode: 0, preventDefault() {} }));
+    for (let i = 0; i < 80; i++) controls.update(0.016);
+    expect(controls.distance).toBeGreaterThan(9);
+  });
+
   it('zooms with a two-finger pinch without rotating', () => {
     const { yaw, pitch } = controls;
     dom.dispatchEvent(ptr('pointerdown', 1, 100, 100));
     dom.dispatchEvent(ptr('pointerdown', 2, 200, 100));
     // fingers spread to twice the distance -> twice as close
     win.dispatchEvent(ptr('pointermove', 2, 300, 100));
+    for (let i = 0; i < 80; i++) controls.update(0.016);
     expect(controls.distance).toBeCloseTo(5);
     expect(controls.yaw).toBe(yaw);
     expect(controls.pitch).toBe(pitch);
@@ -238,6 +271,16 @@ describe('Controls input', () => {
     win.dispatchEvent(ptr('pointermove', 1, 100, 100));
     expect(controls.yaw).toBe(yaw);
     expect(Number.isFinite(controls.distance)).toBe(true);
+  });
+
+  it.each(['the button first', 'the view first'])('still pinches when one finger rests on a button: %s', (order) => {
+    const onButton = (): void => void win.dispatchEvent(Object.assign(ptr('pointerdown', 2, 200, 100), { pointerType: 'touch' }));
+    if (order === 'the button first') onButton();
+    dom.dispatchEvent(ptr('pointerdown', 1, 100, 100));
+    if (order === 'the view first') onButton();
+    win.dispatchEvent(ptr('pointermove', 2, 300, 100));
+    for (let i = 0; i < 80; i++) controls.update(0.016);
+    expect(controls.distance).toBeCloseTo(5);
   });
 
   it('zooming in heads for the selected star without a camera jump; zooming out keeps the pivot', () => {

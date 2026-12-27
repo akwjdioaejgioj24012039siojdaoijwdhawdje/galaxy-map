@@ -4,7 +4,7 @@ import { UNKNOWN, type InfoRow } from '../ui/infoPanel';
 import { el, factNodes } from '../ui/plain';
 import { nameEl } from '../ui/names';
 import { moonCountText, moonOrbits, type Moon, type MoonOrbit } from '../data/moons';
-import { createLocalSky, disposeTree, StarGlow, teffColor } from './localSky';
+import { disposeTree, StarGlow, teffColor } from './localSky';
 import { hasTail, periodDays, SMALL_KIND, type SmallBody } from '../data/smallBodies';
 import { planetLook, PlanetObject } from './planetMaterial';
 import { CometTail, RockObject } from './smallBodyObjects';
@@ -225,7 +225,6 @@ export class PlanetView {
   private name = '';
   private small: SmallBody | null = null;
   readonly scene = new Scene();
-  private readonly sky: Group;
   private planet: PlanetObject | RockObject | CraftObject | null = null;
   private tail: CometTail | null = null;
   private readonly away = new Vector3();
@@ -246,16 +245,17 @@ export class PlanetView {
   /** angle of the moons at the time of arrival, and seconds since then */
   private moonStart = 0;
   private moonTime = 0;
+  private moonPace = 1;
+  /** the moons stop where they are */
+  moonsHeld = false;
   private readonly v = new Vector3();
   private readonly size = new Vector2();
 
   constructor(
     private readonly renderer: WebGLRenderer,
     private readonly camera: PerspectiveCamera,
-    private readonly handlers: { onBack(): void; onLand(): void; onFlyDown(): void; onVisit(name: string): void; onStandBack(distance: number, from?: Vector3): void },
+    private readonly handlers: { onBack(): void; onLand(): void; onFlyDown(): void; onVisit(name: string): void; sky(): Texture; onStandBack(distance: number, from?: Vector3): void },
   ) {
-    this.sky = createLocalSky(1500, renderer.getPixelRatio());
-    this.scene.add(this.sky);
     this.panel = document.createElement('aside');
     this.panel.className = 'hud planet-panel';
     this.panel.hidden = true;
@@ -267,7 +267,7 @@ export class PlanetView {
   open(model: SystemModel, p: SysPlanet, toStar: Vector3, light: Color, viewDir: Vector3, moon?: Moon): Scene {
     this.close();
     const small = p.small;
-    if (small?.craft) mirrorSpace(this.renderer, this.scene.background as Texture | null);
+    if (small?.craft) mirrorSpace(this.renderer, this.handlers.sky);
     const planet = small?.craft
       ? new CraftObject(small, true)
       : small
@@ -333,6 +333,8 @@ export class PlanetView {
     // the first moon starts in front, to the right of the planet
     this.moonStart = Math.atan2(-viewDir.z, -viewDir.x) - 0.45;
     this.moonTime = 0;
+    this.moonsHeld = false;
+    this.satellitesOn = remembered('satellites') !== 'off';
     if (model.solar && !moon && !small) this.addMoons(p, planet.look.rings?.outer ?? 1, toStar, light);
     // the star at its (clamped) apparent size as seen from this planet
     const rStarAU = (model.star.radiusSun ?? 1) * AU_PER_RSUN;
@@ -503,11 +505,22 @@ export class PlanetView {
     return this.star ? out.copy(this.star.group.position) : null;
   }
 
-  /** The real sky from here instead of invented stars. */
-  setSky(sky: CubeTexture, strength: number): void {
-    this.sky.visible = false;
-    this.scene.background = sky;
-    this.scene.backgroundIntensity = strength;
+  /** A moon in this view: where it is and how large. */
+  moonPlace(name: string, out: Vector3): number {
+    const s = this.spots.find((q) => q.moon === name && q.orbit);
+    if (!s) return 0;
+    this.placeMoons();
+    this.moonRoot.updateMatrixWorld(true);
+    s.obj.group.getWorldPosition(out);
+    return s.size;
+  }
+
+  /** Turned like this body that it takes over from. */
+  matchTurn(spin: number): void {
+    if (this.planet instanceof PlanetObject) this.planet.spin = spin;
+  }
+  get turn(): number {
+    return this.planet instanceof PlanetObject ? this.planet.spin : 0;
   }
 
   /** The moon at these canvas coordinates ('' for the planet of the moon you are at), or null. */
@@ -561,6 +574,14 @@ export class PlanetView {
     }
   }
 
+  private placeMoons(): void {
+    for (const s of this.spots) {
+      if (!s.orbit) continue;
+      const a = this.moonStart + s.orbit.phase - this.moonTime * s.orbit.rate; // anticlockwise seen from the north, like the planets
+      s.obj.group.position.set(Math.cos(a) * s.orbit.orbit, 0, Math.sin(a) * s.orbit.orbit);
+    }
+  }
+
   close(): void {
     this.info = null;
     this.orbit?.dispose();
@@ -605,13 +626,11 @@ export class PlanetView {
     if (this.small?.craft?.nearEarthKm && this.small.craft.nearEarthKm < 1e5 && this.parent) this.parent.group.rotation.x += dt * 0.004;
     this.star?.update(time);
     this.tail?.update(this.away, this.along, 1, time, this.renderer.domElement.height / 2 / Math.tan((this.camera.fov * Math.PI) / 360));
-    this.moonTime += dt;
-    for (const s of this.spots) {
-      if (!s.orbit) continue;
-      const a = this.moonStart + s.orbit.phase - this.moonTime * s.orbit.rate; // anticlockwise seen from the north, like the planets
-      s.obj.group.position.set(Math.cos(a) * s.orbit.orbit, 0, Math.sin(a) * s.orbit.orbit);
-      s.obj.update(dt, time, 0);
-    }
+    // the moons stand still while one of them is being zoomed in on
+    this.moonPace += ((this.moonsHeld ? 0 : 1) - this.moonPace) * (1 - Math.exp(-dt * 6));
+    this.moonTime += dt * this.moonPace;
+    this.placeMoons();
+    for (const s of this.spots) if (s.orbit) s.obj.update(dt, time, 0);
     this.renderer.render(this.scene, this.camera);
     if (this.orbit?.open) this.ring.hidden = true;
     else this.placeLabels();

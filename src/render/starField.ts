@@ -1,7 +1,7 @@
 import { AdditiveBlending, BufferAttribute, BufferGeometry, Group, Points, ShaderMaterial, Vector2, Vector3, type PerspectiveCamera, type Texture } from 'three';
 import { GALACTIC_CENTER_SCENE } from '../core/coords';
 import { outside } from './galaxyLayer';
-import { ARM_PITCH_DEG, ARM_REF_R } from '../gen/galaxyModel';
+import { armInfo, ARM_PITCH_DEG, ARM_REF_R } from '../gen/galaxyModel';
 import { mulberry32 } from '../gen/rng';
 
 /** Invented background stars for the whole galaxy, so that every region looks as full of stars as the Sun's.
@@ -18,10 +18,10 @@ import { mulberry32 } from '../gen/rng';
  *  and the centre to the glow. */
 
 const LEVELS: { period: number; n: number; whole?: boolean }[] = [
-  { period: 1600, n: 90_000 },
-  { period: 6400, n: 130_000 },
-  { period: 25600, n: 170_000 },
-  { period: 44000, n: 260_000, whole: true },
+  { period: 1600, n: 7_000 },
+  { period: 6400, n: 8_000 },
+  { period: 25600, n: 9_000 },
+  { period: 44000, n: 10_000, whole: true },
 ];
 
 /** Around the Sun (pc), where the real stars are shown instead: none inside the first radius, all beyond the second. */
@@ -38,6 +38,8 @@ const THIN_FROM = 13000;
 /** Share of the whole-galaxy level that is kept with the camera `dist` from the galactic centre. It falls with the
  *  area the galaxy covers on screen, and a little faster so that the glow shows better the further out you go. */
 export const farThinning = (dist: number): number => Math.min(1, (THIN_FROM / Math.max(dist, 1)) ** 2.4);
+/** Where the disc is thin most candidates would be left out: this many times more are kept there. */
+export const fill = (R: number): number => Math.min(9, Math.max(1, (0.95 / (0.3 * Math.exp((8178 - R) / 2600))) ** 0.8));
 /** Remainder that is never negative. Worked out in doubles, so the shader only sees small numbers. */
 export const wrapped = (v: number, period: number): number => v - period * Math.floor(v / period);
 
@@ -52,6 +54,7 @@ uniform float uPeriod;
 uniform float uFade;
 uniform float uWhole; // 1: covers the galaxy and does not move with the camera
 uniform float uThin;   // share of the stars kept, for the level that covers the galaxy
+uniform float uFill;   // makes up for how thinly stars are spread where the camera is
 uniform float uReal;   // opacity of the real-star layers
 uniform sampler2D uThrough; // dust in front of what is far away
 uniform float uPixelRatio;
@@ -85,19 +88,18 @@ void main() {
   p *= 1.0 - uReal * (1.0 - smoothstep(${glsl(REAL_INNER)}, ${glsl(REAL_OUTER)}, sun));
   // each level covers a shell around the camera
   float shell = smoothstep(0.02, 0.09, d / uPeriod) * mix((1.0 - smoothstep(0.36, 0.5, length(rel) / uPeriod)) * uFade, 1.0, uWhole);
-  float keep = step(rnd.x, p);
-  if (uWhole > 0.5) {
-    // from outside, even out the crowded inner galaxy, and let stars fade rather than blink out
-    p = mix(p / (1.0 + 2.0 * p), min(p, 1.0), uThin) * uThin;
-    keep = 1.0 - smoothstep(0.7 * p, p, rnd.x);
-  }
-  vAlpha = keep * shell * (0.16 + 0.75 * rnd.z * rnd.z * rnd.z * rnd.z);
-  vColor = blue > 0.5 ? vec3(0.68, 0.8, 1.0) : mix(vec3(1.0, 0.7, 0.45), vec3(1.0, 0.95, 0.86), rnd.y / 0.8);
-  gl_PointSize = (1.1 + 1.3 * rnd.z * rnd.z * rnd.z * rnd.z) * uPixelRatio;
+  // in the disc none are wasted: as many as fit, spread as the galaxy is. Those of the whole galaxy were placed so
+  p = uWhole > 0.5 ? uThin * (1.0 - uReal * (1.0 - smoothstep(${glsl(REAL_INNER)}, ${glsl(REAL_OUTER)}, sun))) : p * uFill;
+  // they fade rather than blink out
+  float keep = 1.0 - smoothstep(0.8 * p, p, rnd.x);
+  float big = rnd.z * rnd.z * rnd.z * rnd.z;
+  vAlpha = keep * shell * (0.24 + 0.7 * big);
+  vColor = blue > 0.5 ? vec3(0.72, 0.82, 1.0) : mix(vec3(1.0, 0.76, 0.54), vec3(1.0, 0.95, 0.87), rnd.y / 0.8);
+  gl_PointSize = (1.35 + 1.6 * big) * uPixelRatio;
   vec4 mv = vec4(mat3(viewMatrix) * r3, 1.0);
   gl_Position = projectionMatrix * mv;
   if (mv.z < 0.0 && vAlpha > 0.004) {
-    float dust = texture2D(uThrough, gl_Position.xy / gl_Position.w * 0.5 + 0.5).g * 1.25;
+    float dust = texture2D(uThrough, gl_Position.xy / gl_Position.w * 0.5 + 0.5).a;
     vAlpha *= mix(1.0, min(1.0, dust), smoothstep(900.0, 3500.0, d));
   }
   if (vAlpha <= 0.004) gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
@@ -127,10 +129,21 @@ export class StarField {
       const rnd = new Float32Array(n * 3);
       for (let i = 0; i < n; i++) {
         pos[i * 3] = rand() * period;
+        const z = rand() * period;
+        if (whole) {
+          // no more than one try in a few would survive the shader, so sort them out here
+          const [x, y] = [pos[i * 3] - period / 2, -(z - period / 2)];
+          const R = Math.hypot(x, y);
+          const p = 0.3 * Math.exp((8178 - R) / 2600) * (0.55 + 1.3 * armInfo(R, Math.atan2(y, x)).arm);
+          if (rand() > (p / (1 + 2 * p)) * 2) {
+            i--;
+            continue;
+          }
+        }
         // height above the plane: thin disc, and one star in eight from the thick disc
         const h = -Math.log(1 - rand()) * (rand() < 0.875 ? 300 : 900);
         pos[i * 3 + 1] = rand() < 0.5 ? h : -h;
-        pos[i * 3 + 2] = rand() * period;
+        pos[i * 3 + 2] = z;
         for (let c = 0; c < 3; c++) rnd[i * 3 + c] = rand();
       }
       const geometry = new BufferGeometry();
@@ -146,6 +159,7 @@ export class StarField {
           uFade: { value: 1 },
           uWhole: { value: whole ? 1 : 0 },
           uThin: { value: 1 },
+          uFill: { value: 1 },
           uReal: { value: 1 },
           uThrough: { value: through },
           uPixelRatio: { value: pixelRatio },
@@ -187,6 +201,7 @@ export class StarField {
       (u.uCam.value as Vector3).copy(p);
       (u.uCamWrap.value as Vector2).set(wrapped(p.x, period), wrapped(p.z, period));
       u.uThin.value = thin;
+      u.uFill.value = fill(Math.hypot(p.x - gx, p.z - gz));
       u.uReal.value = realFade;
     }
   }

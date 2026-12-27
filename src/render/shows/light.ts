@@ -52,13 +52,12 @@ void main() {
 }`;
 
 /** Leave the Sun together with its light. */
-export const lightShow = (version?: string): MakeShow => (sky, renderer, camera) => {
+export const lightShow = (version?: string): MakeShow => (_sky, renderer, camera) => {
   const real = version === 'real';
   const seconds = real ? REAL_S : RIDE_S;
   const at = (t: number): number => (real ? SUN_LS + 1 + t : lightAt(t));
   const scene = new Scene();
-  scene.background = sky;
-  scene.backgroundIntensity = 0.4;
+  const realSky = { turn: 0 };
   const world = new Group();
   scene.add(world);
   const white = new Color(1, 0.96, 0.86);
@@ -106,7 +105,7 @@ export const lightShow = (version?: string): MakeShow => (sky, renderer, camera)
   let gone = 0;
   let last = -1;
   return {
-    name: 'Riding on light', seconds, scene, stages, from: new Vector3(0.12, -0.14, 1),
+    name: 'Riding on light', seconds, scene, realSky, stages, from: new Vector3(0.12, -0.14, 1),
     distance: () => 9, reach: [0.3, 5],
     clock: (t) => `${sinceText(at(t))} since you left the Sun`,
     facts: [
@@ -122,8 +121,8 @@ export const lightShow = (version?: string): MakeShow => (sky, renderer, camera)
     frame(t, time, dt) {
       const ls = at(t);
       const turn = facing(t);
+      realSky.turn = turn;
       world.rotation.y = turn;
-      scene.backgroundRotation.set(0, turn, 0);
       world.updateMatrixWorld();
       const fast = last < 0 || dt <= 0 ? 0 : Math.max(0, (ls - last) / dt);
       last = ls;

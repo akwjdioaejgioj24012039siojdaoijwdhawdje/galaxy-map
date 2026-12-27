@@ -1,4 +1,4 @@
-import { Group, type PerspectiveCamera, type Points, Ray, Vector3, type ShaderMaterial } from 'three';
+import { BufferAttribute, Group, type PerspectiveCamera, type Points, Ray, Vector3, type ShaderMaterial } from 'three';
 import { fetchBinary } from '../data/binary';
 import { absMagFromQ, decodeNode, NODE_MOTION_BYTES, NODE_STAR_BYTES, type DecodedStars } from '../data/decode';
 import { selectNodes, type OctreeManifest } from '../data/octree';
@@ -6,10 +6,13 @@ import { driftOf, MOST_DRIFT, years } from '../core/time';
 import { createStarPoints, setMotion, starMaterial, FALLBACK_ABS_MAG, STREAM_MAG_LIMIT } from './starMaterial';
 import { ConePick } from './pickCone';
 import { gaiaDirection, unpackIds } from '../core/healpix';
-import { START } from './quality';
+import { brighterThan, faintestFor, rank, type Ranked } from '../core/brightest';
+import { BRIGHT_SHARE, START } from './quality';
 
 const BASE = 'data/gaia/';
 const UPDATE_MS = 250;
+/** Stars to have ready around the camera; only the brightest of them are drawn. */
+const LOAD_STARS = 400_000;
 const MAX_CONCURRENT = 6;
 const LRU_FACTOR = 1.5;
 const RETRY_MS = 5000;
@@ -27,7 +30,7 @@ function anyInCone(pos: Float32Array, cone: ConePick): boolean {
 interface Loaded {
   stars: DecodedStars;
   points: Points;
-  n: number;
+  ranked: Ranked;
 }
 
 export interface OctreePick {
@@ -41,8 +44,10 @@ export interface OctreePick {
 export class OctreeLayer {
   readonly group = new Group();
   manifest: OctreeManifest | null = null;
-  /** Most stars to select at once. */
-  maxStars = START.maxStars;
+  /** Most stars to draw at once: those that look brightest from the camera. */
+  maxStars = Math.round(START.maxStars * (1 - BRIGHT_SHARE));
+  /** the faintest of them */
+  private faintest = STREAM_MAG_LIMIT;
   /** Called whenever the set of loaded nodes changes. */
   onChange: (() => void) | null = null;
 
@@ -78,7 +83,7 @@ export class OctreeLayer {
   /** Stars drawn now: nodes kept in memory for later are not. */
   get shownStarCount(): number {
     let t = 0;
-    for (const l of this.loaded.values()) if (l.points.visible) t += l.n;
+    for (const l of this.loaded.values()) if (l.points.visible) t += l.points.geometry.drawRange.count;
     return t;
   }
   get loadedNodeCount(): number {
@@ -101,6 +106,10 @@ export class OctreeLayer {
   /** Throttled (250 ms): reselect nodes for this camera and start fetching what is missing. */
   update(camera: PerspectiveCamera, screenH = 720): void {
     if (!this.manifest || this.disposed) return;
+    if (this.unshared) {
+      this.share(camera.position);
+      this.onChange?.();
+    }
     const t = this.now();
     if (t - this.lastUpdate < UPDATE_MS) return;
     this.lastUpdate = t;
@@ -108,7 +117,7 @@ export class OctreeLayer {
     this.wanted = selectNodes(this.manifest, [p.x, p.y, p.z], {
       fovY: (camera.fov * Math.PI) / 180,
       screenH,
-      maxStars: this.maxStars,
+      maxStars: LOAD_STARS,
     });
     this.wantedSet = new Set(this.wanted);
 
@@ -133,9 +142,22 @@ export class OctreeLayer {
       if (l.points.visible !== show) changed = true;
       l.points.visible = show;
     }
+    this.share(p);
     if (changed) this.onChange?.();
     this.pump();
     this.evict();
+  }
+
+  /** Give each node its part of the stars that can be drawn. */
+  private unshared = false;
+  private share(p: Vector3): void {
+    this.unshared = false;
+    const shown = [...this.loaded].filter(([, l]) => l.points.visible).map(([id, l]) => {
+      const { c, h } = this.manifest!.nodes[id];
+      return { l, ranked: l.ranked, d: Math.max(0.3 * h, Math.hypot(c[0] - p.x, c[1] - p.y, c[2] - p.z) - 0.3 * h) };
+    });
+    this.faintest = faintestFor(shown, this.maxStars);
+    for (const { l, ranked, d } of shown) l.points.geometry.setDrawRange(0, brighterThan(ranked, d, this.faintest));
   }
 
   private pump(): void {
@@ -189,8 +211,12 @@ export class OctreeLayer {
       radius: node.h * CUBE_TO_SPHERE,
       origin: node.c, // float64 subtraction: the GPU sees node-local coordinates only
     });
+    const ranked = rank(stars.absMagQ, (FALLBACK_ABS_MAG + 10) * 10);
+    points.geometry.setIndex(new BufferAttribute(ranked.order, 1));
     this.group.add(points);
-    this.loaded.set(id, { stars, points, n: stars.bpRpQ.length });
+    this.loaded.set(id, { stars, points, ranked });
+    points.geometry.setDrawRange(0, 0); // until the room is shared out, once a frame
+    this.unshared = true;
     if (this.moving) this.addMotion(id).catch((err) => console.error(`star movements of ${id} failed to load`, err));
     this.onChange?.();
   }
@@ -264,7 +290,7 @@ export class OctreeLayer {
       const { pos, absMagQ, vel } = stars;
       for (let i = 0, n = absMagQ.length; i < n; i++) {
         const M = absMagFromQ(absMagQ[i]) ?? FALLBACK_ABS_MAG;
-        if (cone.offer(pos[i * 3] + driftOf(vel, i * 3), pos[i * 3 + 1] + driftOf(vel, i * 3 + 1), pos[i * 3 + 2] + driftOf(vel, i * 3 + 2), M, STREAM_MAG_LIMIT)) best = { nodeId, index: i, mag: 0 };
+        if (cone.offer(pos[i * 3] + driftOf(vel, i * 3), pos[i * 3 + 1] + driftOf(vel, i * 3 + 1), pos[i * 3 + 2] + driftOf(vel, i * 3 + 2), M, Math.min(STREAM_MAG_LIMIT, this.faintest))) best = { nodeId, index: i, mag: 0 };
       }
     }
     if (best) best.mag = cone.bestMag;

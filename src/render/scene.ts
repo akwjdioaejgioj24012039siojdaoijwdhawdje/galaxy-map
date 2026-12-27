@@ -1,14 +1,15 @@
-import { CubeCamera, DataUtils, PerspectiveCamera, Quaternion, Scene, Vector3, WebGLCubeRenderTarget, WebGLRenderer, type CubeTexture, type Points, type ShaderMaterial } from 'three';
+import { BufferAttribute, CubeCamera, DynamicDrawUsage, DataUtils, PerspectiveCamera, Quaternion, Scene, type Object3D, Vector2, Vector3, WebGLCubeRenderTarget, WebGLRenderer, type CubeTexture, type Points, type ShaderMaterial } from 'three';
 import { loadSheet } from '../data/shapes';
 import { fromLight, toLight } from '../data/tiff';
 import { GALACTIC_CENTER_SCENE } from '../core/coords';
 import { Controls } from './controls';
-import { createStarPoints, FALLBACK_ABS_MAG, realStarFade, setMotion } from './starMaterial';
+import { SkyPicture } from './skyPicture';
+import { createStarPoints, FALLBACK_ABS_MAG, HIDE, realStarFade, setMotion } from './starMaterial';
 import { LabelLayer, type LabelCandidate } from './labels';
 import { HYG_FLAG_PROPER_NAME, loadHygMotion, loadHygNames, loadHygStars, type HygNameEntry } from '../data/hyg';
 import { loadSystems, type SystemRecord } from '../data/systems';
 import { SystemLayer } from './systemLayer';
-import { buildIndex, searchEntries, type Result, type SearchIndex, type StarRef } from '../ui/search';
+import { buildIndex, refKey, searchEntries, type Result, type SearchIndex, type StarRef } from '../ui/search';
 import { starName, type StarContext } from '../ui/infoPanel';
 import { OctreeLayer } from './octreeLayer';
 import { absMagFromQ, type DecodedStars } from '../data/decode';
@@ -17,7 +18,8 @@ import { Nova } from './nova';
 import type { DyingStar } from './deathView';
 import type { MakeShow } from './showView';
 import { Post } from './post';
-import { AdaptiveQuality, starCeiling } from './quality';
+import { pickBrightest } from '../core/brightest';
+import { AdaptiveQuality, BRIGHT_SHARE, starCeiling } from './quality';
 import { StarField } from './starField';
 import { driftOf, setYears, starAt, storeSpeed } from '../core/time';
 import { genVelocity } from '../gen/sectors';
@@ -337,18 +339,22 @@ export class App {
     if (ref.kind === 'galaxy' || (object && !hasCloseUp(object))) return;
     // HYG stars learn their planets from systems.json
     await this.loadSystems().catch((err) => console.error('systems.json failed to load', err));
-    // the sky there is a picture of the galaxy: wait until all of it is there
-    await this.glow?.ready;
     const local = this.localView();
     if (!local.isOpen) this.openRef = ref;
     if (object) return local.openObject(object);
     this.refPosition(ref, local.site);
-    await local.open(systemModelFor(ref, this.starContext), opts);
+    await local.open(refKey(ref), () => systemModelFor(ref, this.starContext), opts);
+  }
+
+  /** Build the system of the star that is being zoomed in on, so that it is there on arrival. */
+  async prepareSystem(ref: StarRef): Promise<void> {
+    if (ref.kind === 'object' || ref.kind === 'galaxy') return;
+    await this.loadSystems().catch(() => {});
+    await this.localView().prepare(refKey(ref), () => systemModelFor(ref, this.starContext));
   }
 
   /** Watch how a star will end. */
   async openDeath(ref: StarRef, star: DyingStar): Promise<void> {
-    await this.glow?.ready;
     const local = this.localView();
     if (!local.isOpen) this.openRef = ref;
     this.refPosition(ref, local.site);
@@ -357,7 +363,6 @@ export class App {
 
   /** Play a show, with the sky as it is at `at` behind it. */
   async openShow(make: MakeShow, at: readonly [number, number, number]): Promise<void> {
-    await this.glow?.ready;
     const local = this.localView();
     this.openRef = null;
     local.site.set(...at);
@@ -374,7 +379,7 @@ export class App {
   readonly nova = new Nova();
 
   private localView(): SystemView {
-    return (this.local ??= new SystemView({ renderer: this.renderer, canvas: this.el.canvas, galaxyControls: this.controls, drawGalaxy: this.drawGalaxy, post: this.post, skyFrom: this.skyFrom, guide: (at) => (this.hyg && this.hygNames ? nightSky([at.x, at.y, at.z], this.hyg, this.hygNames) : null), loadSky: this.loadSky }));
+    return (this.local ??= new SystemView({ renderer: this.renderer, canvas: this.el.canvas, galaxyControls: this.controls, drawGalaxy: this.drawGalaxy, post: this.post, skyFrom: this.skyFrom, guide: (at) => (this.hyg && this.hygNames ? nightSky([at.x, at.y, at.z], this.hyg, this.hygNames) : null), loadSky: this.loadSky, paintSky: this.paintSky }));
   }
 
   private updateStatus(): void {
@@ -388,6 +393,7 @@ export class App {
     // the bright-star catalogue is packed tightly round the Sun: from outside it would be one glaring dot
     const t = Math.min(1, Math.max(0, (d - 600) / 2400));
     const near = f * f * (1 - 0.88 * t * t * (3 - 2 * t));
+    if (f > 0.001) this.cutBright(at);
     if (f === this.realFade && near === this.hygFade) return;
     if (f !== this.realFade) this.gaia.setFade(f);
     this.realFade = f;
@@ -397,6 +403,29 @@ export class App {
       this.hygPoints.visible = f > 0.001;
     }
   }
+
+  /** Of the bright-star catalogue, only the stars that look brightest from here are drawn. */
+  private cutBright(at: Vector3): void {
+    if (!this.hygPoints || !this.hyg) return;
+    const now = performance.now();
+    if (at.distanceTo(this.cutFrom) < Math.max(1, 0.06 * at.length()) || now - this.cutAt < 300) return;
+    this.cutFrom.copy(at);
+    this.cutAt = now;
+    const g = this.hygPoints.geometry;
+    this.hygMags ??= Float32Array.from(this.hyg.absMagQ, (q) => absMagFromQ(q) ?? FALLBACK_ABS_MAG);
+    if (!g.index) g.setIndex(new BufferAttribute(new Uint32Array(this.hygMags.length), 1).setUsage(DynamicDrawUsage));
+    const index = g.index!;
+    const { n } = pickBrightest(this.hyg.pos, this.hygMags, [at.x, at.y, at.z], Math.round(this.quality.current.maxStars * BRIGHT_SHARE), index.array as Uint32Array);
+    index.clearUpdateRanges();
+    index.addUpdateRange(0, n);
+    index.needsUpdate = true;
+    g.setDrawRange(0, n);
+    this.hygCount = n;
+    this.updateStatus();
+  }
+  private hygMags: Float32Array | null = null;
+  private readonly cutFrom = new Vector3(NaN, NaN, NaN);
+  private cutAt = -Infinity;
 
   /** Scene position of HYG star `index` at the chosen time. */
   starPosition(index: number, out = new Vector3()): Vector3 {
@@ -453,7 +482,8 @@ export class App {
     }
     const clouds = !this.local?.active && this.objects?.keepUp(dt);
     if (!clouds && this.speed.tick(dt)) {
-      this.gaia.maxStars = this.quality.current.maxStars;
+      this.gaia.maxStars = Math.round(this.quality.current.maxStars * (1 - BRIGHT_SHARE));
+      this.cutFrom.setScalar(NaN);
       this.resize();
     }
     if (walking) this.local!.surface.growth = this.speed.current.growth;
@@ -591,7 +621,7 @@ export class App {
     this.generated.group.visible = !this.outside;
     if (!this.outside) this.generated.update(this.camera);
     this.galaxies?.update(this.camera, this.height);
-    this.glow?.update(this.camera, this.height);
+    this.glow?.update(this.camera);
     this.field?.update(this.camera, this.realFade);
     if (this.objects) this.objects.group.visible = !this.outside;
     if (!this.outside) this.objects?.update(this.camera, this.height);
@@ -611,6 +641,52 @@ export class App {
     this.skyCamera.updateMatrixWorld();
     this.gaia.update(this.skyCamera, 1024);
   };
+
+  /** The stars from inside a system, as points of light on what is being drawn. They only move when the view turns, so
+   *  until then the picture of last time is used again. */
+  private readonly paintSky = (camera: PerspectiveCamera, at: Vector3, off: Vector3, haze: number): void => {
+    const eye = this.eye;
+    eye.position.copy(at).add(off);
+    eye.quaternion.copy(camera.quaternion);
+    Object.assign(eye, { fov: camera.fov, aspect: camera.aspect, zoom: camera.zoom, view: camera.view && { ...camera.view } });
+    eye.updateProjectionMatrix();
+    eye.updateMatrixWorld();
+    this.updateRealFade(eye.position);
+    this.gaia.update(eye, this.height);
+    this.generated.update(eye);
+    const r = this.renderer;
+    const { x: w, y: h } = r.getDrawingBufferSize(this.sizeNow);
+    const view = [...eye.position.toArray(), ...eye.quaternion.toArray(), ...eye.projectionMatrix.elements, haze].map((v) => v.toPrecision(6)).join() + [w, h, this.gaia.shownStarCount, this.generated.shownStarCount, this.gaia.group.children.length].join();
+    const pic = (this.skyPicture ??= new SkyPicture());
+    if (view !== this.skySeen || pic.width !== w || pic.height !== h) {
+      this.skySeen = view;
+      const shown = [this.systemLayer?.points, this.warp.lines, this.nova.mesh, this.constellations?.group, this.craftPaths].filter((o) => o?.visible);
+      for (const o of shown) o!.visible = false;
+      const outer = r.getRenderTarget();
+      HIDE.value = 0.05;
+      try {
+        this.galaxies?.update(eye, this.height);
+        this.glow?.update(eye, haze);
+        this.field?.update(eye, this.realFade);
+        this.objects?.update(eye, this.height, true);
+        this.glow?.render(r, eye);
+        r.setRenderTarget(pic.sized(w, h));
+        r.clear();
+        r.render(this.scene, eye);
+      } finally {
+        HIDE.value = 0;
+        r.setRenderTarget(outer);
+        for (const o of shown) o!.visible = true;
+      }
+    }
+    pic.draw(r);
+  };
+  private readonly eye = new PerspectiveCamera(FOV, 1, 1e-7, FAR);
+  private readonly sizeNow = new Vector2();
+  private skyPicture: SkyPicture | null = null;
+  private skySeen = '';
+  /** the ways of the far spacecraft, drawn by the marks */
+  craftPaths: Object3D | null = null;
 
   /** A picture of the whole sky as seen from a place in the galaxy. */
   private readonly skyFrom = (at: Vector3): CubeTexture => {
@@ -643,7 +719,7 @@ export class App {
         this.field?.update(cam, this.realFade);
         this.objects?.update(cam, size, true);
         this.galaxies?.update(cam, size);
-        this.glow?.update(cam, size);
+        this.glow?.update(cam);
         this.glow?.render(r, cam);
         r.setRenderTarget(this.skyTarget, i);
         r.clear();

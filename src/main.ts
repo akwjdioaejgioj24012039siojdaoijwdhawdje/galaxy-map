@@ -35,6 +35,7 @@ import { TimePanel } from './ui/timePanel';
 import { galaxyArrival } from './render/galaxyLayer';
 import { KIND_WORDS } from './data/galaxies';
 import { SHAPES } from './data/constellationShapes';
+import { ENTER_PC } from './core/journey';
 import { starAt } from './core/time';
 import { LY_PER_PC } from './core/starPhysics';
 import { legendCounts, showIntroHint, startFpsCounter } from './ui/hud';
@@ -60,12 +61,13 @@ app.ready.catch(() => {});
 // Named starting views (URL hash), also used by scripts/screenshot.mjs.
 const GC_DIR = new Vector3(...GALACTIC_CENTER_SCENE).normalize();
 /** Orbit distance of the start view: just behind the Sun (pc), so the sky looks as from the Solar System. */
-const HOME_DISTANCE = 0.0001;
+const HOME_DISTANCE = 0.017;
 const ORION = new Vector3(...equatorialToScene(83.8, -1.2, 1));
 const views: Record<string, () => void> = {
   // default: at the Sun, looking toward the Galactic Centre (Sagittarius)
-  home: () => app.controls.setView(new Vector3(), HOME_DISTANCE, GC_DIR),
-  orion: () => app.controls.setView(new Vector3(), 0.0001, ORION), // naked-eye sky from the Sun
+  // a little to the side, so that the Sun doesn't sit right in front of it
+  home: () => app.controls.setView(new Vector3(), HOME_DISTANCE, GC_DIR.clone().add(new Vector3(0, -0.1, 0.16))),
+  orion: () => app.controls.setView(new Vector3(), HOME_DISTANCE, ORION), // naked-eye sky from the Sun
   local: () => app.controls.setView(new Vector3(), 40, new Vector3(1, -0.4, 0.3)),
   bubble: () => app.controls.setView(new Vector3(), 2500, new Vector3(1, -0.5, 0.4)),
   // whole Milky Way from ~45 kpc, high above the disc on the Sun's side, looking at the Galactic Centre
@@ -125,7 +127,7 @@ const sound: Sound = new Sound(document.getElementById('sound') as HTMLButtonEle
   const view = local?.active ? local.viewing : 'galaxy';
   if (local) {
     local.surface.onStep = onStep;
-    local.onHint = hint;
+    local.onHint = local.surface.onHint = hint;
     local.onFeed = () => void watch('torn');
     local.surface.onLightning = (s) => sound.thunder(s);
   }
@@ -141,11 +143,19 @@ const sound: Sound = new Sound(document.getElementById('sound') as HTMLButtonEle
 const labelRoot = document.getElementById('labels') as HTMLElement;
 const hoverMarker = new StarMarker(labelRoot, 'hovered', false);
 const selectedMarker = new StarMarker(labelRoot, 'selected', true);
-const craftMarks = new CraftMarks(labelRoot, (name) => {
+const craftMarks = new CraftMarks(labelRoot, app.renderer.domElement, (name) => {
   const sol: StarRef = { kind: 'hyg', index: 0 };
   select(sol);
   void openFrom(sol, name);
+}, (name) => {
+  if (name) sound.select();
 });
+app.scene.add(craftMarks.paths);
+app.craftPaths = craftMarks.paths;
+// zooming in from home is the first thing most people do: have the planets ready
+void app.ready.then(() => setTimeout(() => {
+  if (!app.local?.isOpen && !selected) void app.prepareSystem({ kind: 'hyg', index: 0 }).catch(() => {});
+}, 2500));
 const hint = (text: string): void => {
   const line = document.getElementById('hint')!;
   line.textContent = text;
@@ -157,20 +167,23 @@ app.onFrame = (camera, w, h) => {
   hoverMarker.update(camera, w, h);
   selectedMarker.update(camera, w, h);
   craftMarks.update(camera, w, h, app.outside);
+  app.labels.blocked = craftMarks.boxes;
   // zoomed right in to a black hole or neutron star
   const o = selected?.kind === 'object' && !opening ? objectById(selected.id) : undefined;
   if (o && hasCloseUp(o) && !app.local?.isOpen && !app.controls.travelling && app.refPosition(selected!, near).distanceTo(camera.position) < 0.006) void app.openSystem(selected!);
 };
 const near = new Vector3();
 
-/** Closer than this (pc), zooming in goes on into the star's own system. */
-const ENTER_PC = 0.012;
+/** Zooming in on a star from nearer than this (pc), its system is built, to be there on arrival. */
+const PREPARE_PC = 3;
 const isStar = (ref: StarRef | null): ref is StarRef => !!ref && ref.kind !== 'object' && ref.kind !== 'galaxy';
 let lookedFor = 0;
 app.controls.onZoom = (factor, x, y) => {
   if (factor >= 1 || opening || tours.running || app.local?.isOpen || app.controls.warp) return;
   const eye = app.camera.position;
-  const atSun = eye.length() < 3 * HOME_DISTANCE;
+  // only where a star's system can take over does the way in end
+  app.controls.floor = 0;
+  const atSun = app.controls.focus.lengthSq() < 1e-12 && app.controls.distance < 5;
   if (!selected && !atSun && app.controls.distance < 2 && performance.now() - lookedFor > 250) {
     // out in space with nothing selected: head for the star being pointed at
     lookedFor = performance.now();
@@ -178,9 +191,19 @@ app.controls.onZoom = (factor, x, y) => {
     if (isStar(ref)) select(ref);
   }
   const ref: StarRef | null = isStar(selected) ? selected : !selected && atSun ? { kind: 'hyg', index: 0 } : null;
-  if (!ref || !(app.refPosition(ref, near).distanceTo(eye) < ENTER_PC)) return;
-  void app.openSystem(ref, { along: app.camera.getWorldDirection(new Vector3()), at: { x, y } }).then(() => {
-    if (!selected && app.local?.isOpen) select(ref);
+  if (!ref) return;
+  app.controls.floor = ENTER_PC;
+  const away = app.refPosition(ref, near).distanceTo(eye);
+  if (!(away < PREPARE_PC)) return;
+  void app.prepareSystem(ref);
+  if (!(away < ENTER_PC * 1.02)) return;
+  // the galaxy can be turned and left again until the system is ready
+  const still = (): boolean => app.controls.distance <= ENTER_PC * 1.05 && app.refPosition(ref, near).distanceTo(app.camera.position) < ENTER_PC * 1.1;
+  void app.openSystem(ref, { still }).then(() => {
+    if (!app.local?.isOpen) return;
+    app.local.onOut = (name) => craftMarks.select(name);
+    if (craftMarks.selected) app.local.mark(craftMarks.selected);
+    if (!selected) select(ref);
   });
 };
 

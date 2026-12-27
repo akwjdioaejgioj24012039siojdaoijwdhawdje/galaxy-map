@@ -225,7 +225,7 @@ const BELT_V = /* glsl */ `
 ${HEAD_V}
 attribute vec4 aOrbit; // semi-major axis (AU), eccentricity, inclination, node
 attribute vec2 aStart; // place on the orbit at the start, brightness
-uniform float uDays, uPixelRatio, uJupiter;
+uniform float uDays, uPixelRatio, uJupiter, uSeen;
 varying float vB;
 void main() {
   float a = aOrbit.x;
@@ -240,7 +240,7 @@ void main() {
   p.y = y;
   vec4 mv = modelViewMatrix * vec4(p * s, 1.0);
   gl_PointSize = clamp(26.0 / max(1.0, -mv.z), 1.0, 2.6) * uPixelRatio;
-  vB = aStart.y;
+  vB = aStart.y * uSeen;
   gl_Position = projectionMatrix * mv;
   #include <logdepthbuf_vertex>
 }
@@ -286,7 +286,7 @@ export class Belts {
     this.material = new ShaderMaterial({
       vertexShader: BELT_V,
       fragmentShader: BELT_F,
-      uniforms: { uDays: { value: 0 }, uPixelRatio: { value: pixelRatio }, uJupiter: { value: jupiterRate } },
+      uniforms: { uDays: { value: 0 }, uPixelRatio: { value: pixelRatio }, uJupiter: { value: jupiterRate }, uSeen: { value: 1 } },
       transparent: true,
       depthWrite: false,
       blending: AdditiveBlending,
@@ -295,7 +295,10 @@ export class Belts {
     this.points.frustumCulled = false;
   }
 
-  update(days: number): void {
+  /** `seen`: 0..1, how clearly they show */
+  update(days: number, seen = 1): void {
+    this.points.visible = seen > 0.01;
+    this.material.uniforms.uSeen.value = seen;
     this.material.uniforms.uDays.value = days;
   }
 }

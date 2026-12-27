@@ -222,6 +222,12 @@ export function nebulaAxes(o: Pick<SkyObject, 'pos'>): [Vector3, Vector3, Vector
   return [x, z.clone().cross(x), z];
 }
 
+/** The colours as the eye would see them through a big telescope: true in hue, softer than in processed pictures. */
+function calm(c: readonly [number, number, number]): [number, number, number] {
+  const l = 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
+  return c.map((v) => l + (v - l) * 0.78) as [number, number, number];
+}
+
 /** A nebula as a glowing volume at its true place and size, which can be flown around and into. Its detail is invented. */
 export class Nebula {
   readonly mesh: Mesh;
@@ -234,7 +240,7 @@ export class Nebula {
   constructor(o: Pick<SkyObject, 'pos' | 'radiusPc' | 'look'>, index: number) {
     const look = o.look!;
     this.radius = o.radiusPc!;
-    this.tint = look.outer;
+    this.tint = calm(look.outer);
     this.material = new ShaderMaterial({
       glslVersion: GLSL3,
       vertexShader,
@@ -242,8 +248,8 @@ export class Nebula {
       uniforms: {
         uNoise: { value: noiseVolume() },
         uCam: { value: new Vector3() },
-        uInner: { value: new Vector3(...look.inner) },
-        uOuter: { value: new Vector3(...look.outer) },
+        uInner: { value: new Vector3(...calm(look.inner)) },
+        uOuter: { value: new Vector3(...calm(look.outer)) },
         uSeed: { value: new Vector3(index * 0.137, index * 0.311, index * 0.523) },
         uDust: { value: look.dust ?? 0 },
         uCover: { value: 1 },

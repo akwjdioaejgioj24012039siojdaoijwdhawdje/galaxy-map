@@ -58,7 +58,7 @@ export interface Motion {
   keep: number;
 }
 export const LOOKS = {
-  galaxy: { glow: 1.1, from: 0.2, points: true, contrast: 0.06, smooth: false, shade: [0.95, 0.99, 1.08], light: [1.02, 1, 0.97], vivid: 0.35, calm: 0 },
+  galaxy: { glow: 1.1, from: 0.2, points: true, contrast: 0.06, smooth: false, shade: [0.95, 0.99, 1.08], light: [1.01, 1, 0.98], vivid: 0.24, calm: 0 },
   space: { glow: 0.8, from: 0.62, points: false, contrast: 0.2, smooth: true, shade: [0.92, 0.99, 1.1], light: [1.04, 1.01, 0.96], vivid: 0.18, calm: 0 },
   ground: { glow: 0.5, from: 0.8, points: false, contrast: 0.3, smooth: true, shade: [0.9, 0.99, 1.14], light: [1.06, 1.01, 0.93], vivid: 0.08, calm: 0.45 },
 } as const satisfies Record<string, Look>;

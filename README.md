@@ -31,6 +31,9 @@ Things to try:
 - **Things to watch**, also under "Tours": the Big Bang to today, black holes colliding, a star torn apart, neutron stars merging, a total eclipse, the night sky from TRAPPIST-1 e, constellations seen from the side, the Milky Way meeting Andromeda, a ride on Halley's Comet and the three visitors from other stars, our radio bubble, a size line-up, and a ride at light speed. Dates, sizes and masses are measured; the pictures are simple models.
 - **Night sky:** on any world with a clear sky, press "Night sky" to see the real stars from there, with their names and a ring round our Sun.
 - **Zoom:** keep zooming in on a star to enter its system, then a planet, a moon and the ground. Zoom out to come back.
+- **Voyager, Pioneer and New Horizons** are marked around the Sun. Pick one to light up its path: from the Sun, through where it is now, and on for 40,000 years. From outside, the marks are moved out along the paths so that you can read them.
+
+Only the stars that look brightest from where you are get drawn: about 100,000 real ones at once, and at most 50,000 invented ones. Others come up as you move.
 - **Satellites:** they are around the Earth all the time; "Hide satellites" takes them away. Click a dot, or press "Find a satellite".
 - **Voyager 1 and 2**, both Pioneers and New Horizons are marked where they are in space. Click one to see it up close.
 - **Voyager**, the space station, Hubble and others are in the search box and under "Spacecraft" in the Solar System.
@@ -91,7 +94,7 @@ answered `.bin` requests with HTTP 415 when checked.
 - Black holes, nebulae and clusters are in their real places, but the detail of clouds, discs and most small bodies is invented, and says so.
 - Distances of most galaxies come from how fast they move away from us, so they say “about”. Which side of a disc faces us is a guess.
 - The far galaxies fill only the parts of the sky that the surveys have looked at.
-- Colours of stars and galaxies come from measurements but are drawn stronger than the eye would see them. Among the far galaxies, blue ones still make many stars, yellow and red ones are mostly old, and violet ones are quasars.
+- Colours of stars and galaxies come from measurements but are drawn a little stronger than the eye would see them. Among the far galaxies, blue ones still make many stars, yellow and red ones are mostly old, and violet ones are quasars.
 - Asteroids and comets follow their real paths, but nothing is where it is today. Satellites are, but less exactly the older the tracking data gets.
 
 ## Credits

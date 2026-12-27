@@ -11,7 +11,7 @@ type P = [number, number, number];
 
 /** What shiny things mirror: the real sky from here, a sun and a bright planet below. */
 let mirrored: Texture | null = null;
-export function mirrorSpace(r: WebGLRenderer, sky: Texture | null): void {
+export function mirrorSpace(r: WebGLRenderer, makeSky: () => Texture): void {
   r.shadowMap.enabled = true;
   r.shadowMap.type = PCFShadowMap;
   if (mirrored) return;
@@ -21,8 +21,8 @@ export function mirrorSpace(r: WebGLRenderer, sky: Texture | null): void {
     m.position.set(x, y, z);
     s.add(m);
   };
-  s.background = sky ?? new Color(0.012, 0.013, 0.018);
-  s.backgroundIntensity = sky ? 0.7 : 1;
+  s.background = makeSky();
+  s.backgroundIntensity = 0.7;
   ball(-6, 4, 5, 1.6, 0xfff1dd, 6);
   ball(0, -11, 0, 8.2, 0x5f86b8, 0.55);
   ball(7, 3, -5, 2.6, 0x8fa4c8, 0.28);

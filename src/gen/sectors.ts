@@ -14,7 +14,7 @@ export const MIN_SECTOR_SUN_DIST = 2000;
 export const MAX_SECTOR_CAMERA_DIST = 600;
 /** Expected generated stars around the camera; in dense regions (bulge) the selection radius shrinks
  *  below 600 pc so memory and draw cost stay bounded. */
-export const SECTOR_STAR_BUDGET = 70_000;
+export const SECTOR_STAR_BUDGET = 16_000;
 
 const SECTOR_VOLUME = SECTOR_SIZE ** 3;
 /** Sectors with a smaller Poisson mean are always empty (P(any star) < 1e-6), so selection can skip them. */
