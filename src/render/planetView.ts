@@ -8,6 +8,7 @@ import { disposeTree, StarGlow, teffColor } from './localSky';
 import { hasTail, periodDays, SMALL_KIND, type SmallBody } from '../data/smallBodies';
 import { planetLook, PlanetObject } from './planetMaterial';
 import { CometTail, RockObject } from './smallBodyObjects';
+import { isVoyager } from '../core/voyage';
 import { CraftObject, mirrorSpace } from './craft';
 import { EarthOrbit, goesRound } from './earthOrbit';
 import { loadSatellites, type Satellites } from '../data/satellites';
@@ -254,7 +255,7 @@ export class PlanetView {
   constructor(
     private readonly renderer: WebGLRenderer,
     private readonly camera: PerspectiveCamera,
-    private readonly handlers: { onBack(): void; onLand(): void; onFlyDown(): void; onVisit(name: string): void; sky(): Texture; onStandBack(distance: number, from?: Vector3): void },
+    private readonly handlers: { onBack(): void; onLand(): void; onFlyDown(): void; onVisit(name: string): void; sky(): Texture; onStandBack(distance: number, from?: Vector3): void; onRoute(name: string): void },
   ) {
     this.panel = document.createElement('aside');
     this.panel.className = 'hud planet-panel';
@@ -663,6 +664,7 @@ export class PlanetView {
       extra(this.satellitesOn ? 'Hide satellites' : 'Show satellites', () => this.toggleSatellites());
       if (this.satellitesOn) extra('Find a satellite', () => void this.showSatellites());
     }
+    if (isVoyager(this.small?.name ?? '')) extra('Follow its route', () => this.handlers.onRoute(this.small!.name));
     if (craft?.nearEarthKm && craft.nearEarthKm < 1e5) extra('See all the satellites', () => {
       this.wantSatellites = true;
       this.handlers.onVisit('Earth');

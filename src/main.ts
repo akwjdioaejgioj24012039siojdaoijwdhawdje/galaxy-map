@@ -28,7 +28,7 @@ import { PhotoMode } from './ui/photo';
 import { buttonNames, Gamepads } from './ui/gamepad';
 import type { MakeShow } from './render/showView';
 import { loadSolarMaps } from './render/solarMaps';
-import { andromedaShow, bigBangShow, cometShow, constellationShow, holesShow, kilonovaShow, LIGHT_PLANETS, lightShow, radioShow, sizesShow, tornShow } from './render/shows';
+import { andromedaShow, bigBangShow, cometShow, constellationShow, holesShow, kilonovaShow, LIGHT_PLANETS, lightShow, radioShow, sizesShow, tornShow, VOYAGE_MAPS, voyageShow } from './render/shows';
 import { TourBar } from './ui/tourBar';
 import type { TourStop } from './data/tours';
 import { TimePanel } from './ui/timePanel';
@@ -125,12 +125,6 @@ const onStep = (): void => sound.step();
 const sound: Sound = new Sound(document.getElementById('sound') as HTMLButtonElement, () => {
   const { local, controls } = app;
   const view = local?.active ? local.viewing : 'galaxy';
-  if (local) {
-    local.surface.onStep = onStep;
-    local.onHint = local.surface.onHint = hint;
-    local.onFeed = () => void watch('torn');
-    local.surface.onLightning = (s) => sound.thunder(s);
-  }
   return {
     drive: view === 'galaxy' ? controls.drive : view === 'surface' ? local!.surface.drive : 0,
     warp: view === 'galaxy' ? controls.warp : 0,
@@ -140,6 +134,13 @@ const sound: Sound = new Sound(document.getElementById('sound') as HTMLButtonEle
     view: view === 'surface' ? 'ground' : view === 'object' ? 'hole' : view === 'galaxy' ? 'galaxy' : 'system',
   };
 });
+app.onLocal = (local) => {
+  local.surface.onStep = onStep;
+  local.onHint = local.surface.onHint = hint;
+  local.onFeed = () => void watch('torn');
+  local.onRoute = (name) => void watch(`voyager:${name.slice(-1)}`);
+  local.surface.onLightning = (s) => sound.thunder(s);
+};
 const labelRoot = document.getElementById('labels') as HTMLElement;
 const hoverMarker = new StarMarker(labelRoot, 'hovered', false);
 const selectedMarker = new StarMarker(labelRoot, 'selected', true);
@@ -149,7 +150,7 @@ const craftMarks = new CraftMarks(labelRoot, app.renderer.domElement, (name) => 
   void openFrom(sol, name);
 }, (name) => {
   if (name) sound.select();
-});
+}, (name) => void watch(`voyager:${name.slice(-1)}`));
 app.scene.add(craftMarks.paths);
 app.craftPaths = craftMarks.paths;
 // zooming in from home is the first thing most people do: have the planets ready
@@ -333,6 +334,7 @@ async function watch(id: string): Promise<void> {
   panel.hide();
   if (kind === 'constellation' || kind === 'radio') await app.loadNames();
   if (kind === 'sizes') await loadSolarMaps(['Moon', 'Earth', 'Jupiter']);
+  if (kind === 'voyager') await loadSolarMaps(VOYAGE_MAPS);
   if (kind === 'light') await loadSolarMaps(LIGHT_PLANETS);
   const makers: Record<string, () => MakeShow> = {
     holes: () => holesShow(version),
@@ -344,13 +346,14 @@ async function watch(id: string): Promise<void> {
     comet: () => cometShow(version),
     sizes: () => sizesShow,
     light: () => lightShow(version),
+    voyager: () => voyageShow(version),
   };
   const make = makers[kind]?.() ?? bigBangShow({
     map: () => void visit({ title: '', text: '', place: { kind: 'galaxy', id: 'milky-way', radii: 3.1, dir: [0.45, -0.85, -0.25] } }, () => true),
     web: () => void visit({ title: '', text: '', place: { kind: 'galaxy', id: 'milky-way', radii: 160_000, dir: [0.2, -0.5, 0.6] } }, () => true),
   });
   const [x, y, z] = sgr.pos;
-  const at = kind === 'torn' ? sgr.pos : kind === 'comet' || kind === 'light' || kind === 'sizes' ? ([0, 0, 0] as const) : ([x * 0.72, y * 0.72, z * 0.72] as const);
+  const at = kind === 'torn' ? sgr.pos : kind === 'comet' || kind === 'light' || kind === 'sizes' || kind === 'voyager' ? ([0, 0, 0] as const) : ([x * 0.72, y * 0.72, z * 0.72] as const);
   await app.openShow(make, at);
   const s = app.local!.showView;
   s.onBang = () => sound.boom();

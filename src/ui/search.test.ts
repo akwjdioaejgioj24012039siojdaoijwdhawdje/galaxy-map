@@ -240,5 +240,5 @@ describe.skipIf(!haveData)('search over the real catalogue', async () => {
 it('finds both Voyagers, though both belong to the Sun', () => {
   const sun = { name: 'Solar System', alt: [], planets: [], hyg: 0 } as unknown as Parameters<typeof searchEntries>[1][number];
   const found = search(buildIndex(searchEntries(new Map(), [sun])), 'voyager').map((r) => r.label);
-  expect(found).toEqual(['Voyager 1', 'Voyager 2']);
+  expect(found).toEqual(['Voyager 1', 'Voyager 2', 'The way the Voyagers went']);
 });

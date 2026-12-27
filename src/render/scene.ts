@@ -378,8 +378,13 @@ export class App {
   /** an exploding star, seen from far away */
   readonly nova = new Nova();
 
+  /** the close-up views have been made */
+  onLocal: ((v: SystemView) => void) | null = null;
   private localView(): SystemView {
-    return (this.local ??= new SystemView({ renderer: this.renderer, canvas: this.el.canvas, galaxyControls: this.controls, drawGalaxy: this.drawGalaxy, post: this.post, skyFrom: this.skyFrom, guide: (at) => (this.hyg && this.hygNames ? nightSky([at.x, at.y, at.z], this.hyg, this.hygNames) : null), loadSky: this.loadSky, paintSky: this.paintSky }));
+    if (this.local) return this.local;
+    const v = (this.local = new SystemView({ renderer: this.renderer, canvas: this.el.canvas, galaxyControls: this.controls, drawGalaxy: this.drawGalaxy, post: this.post, skyFrom: this.skyFrom, guide: (at) => (this.hyg && this.hygNames ? nightSky([at.x, at.y, at.z], this.hyg, this.hygNames) : null), loadSky: this.loadSky, paintSky: this.paintSky }));
+    this.onLocal?.(v);
+    return v;
   }
 
   private updateStatus(): void {

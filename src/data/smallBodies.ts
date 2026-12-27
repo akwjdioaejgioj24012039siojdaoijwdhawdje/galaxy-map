@@ -2,6 +2,7 @@
  *  Orbits: osculating elements (JPL, as collected in Stellarium's minor-body file), ecliptic J2000. */
 export type SmallKind = 'dwarf' | 'asteroid' | 'comet' | 'visitor' | 'craft';
 
+import { isVoyager, voyage } from '../core/voyage';
 import { SPACECRAFT, type CraftFacts } from './spacecraft';
 
 export interface SmallBody {
@@ -148,6 +149,10 @@ export function smallBodyAt(b: SmallBody, days: number): [number, number, number
 
 /** The whole path as points (AU), closely spaced near the Sun. */
 export function smallBodyPath(b: SmallBody, n = 300): [number, number, number][] {
+  if (isVoyager(b.name)) {
+    const v = voyage(b.name);
+    return v.moments().map((jd) => v.at(jd));
+  }
   if (b.craft?.away) return Array.from({ length: 41 }, (_, i) => heading(b.craft!.away!.ra, b.craft!.away!.dec, (b.craft!.away!.au * (i + 0.5)) / 40));
   if (b.craft?.nearEarthKm) return [];
   const max = b.e < 1 ? Math.PI : edge(b);

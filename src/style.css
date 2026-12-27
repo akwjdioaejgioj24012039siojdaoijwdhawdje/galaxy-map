@@ -349,7 +349,24 @@ body[data-photo] .sites, body[data-view='surface'] .sites, body[data-menus='off'
 .craft-mark.picked { z-index: 2; }
 .craft-mark.picked > button { color: #ffc65c; font-weight: 650; }
 .craft-mark.picked .craft-more { display: flex; }
+@media (max-width: 720px) { .craft-more { flex-wrap: wrap; width: min-content; min-width: 210px; padding: 6px 10px; } .craft-more button { min-height: 34px; } }
 #hint { position: fixed; z-index: 3; left: 50%; top: 24px; transform: translateX(-50%); padding: 10px 16px; border-radius: 12px; background: var(--slip); font-size: 14px; pointer-events: none; white-space: nowrap; }
 #hint:empty { display: none; }
 .sky-names { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 1; pointer-events: none; }
 body[data-photo] .sky-names { display: none; }
+
+/* the stops of a route, one under the other along a line */
+.route-stops { margin: 10px 0 0; padding: 0; list-style: none; }
+.route-stops li { position: relative; }
+.route-stops li::before { content: ''; position: absolute; left: 6px; top: 0; bottom: 0; width: 3px; background: var(--pick); }
+.route-stops li:first-child::before { top: 20px; }
+.route-stops li:last-child::before { bottom: calc(100% - 20px); }
+.route-stops li.gone::before { opacity: 0.4; }
+.route-stops button { position: relative; width: 100%; min-height: 40px; padding: 7px 8px 7px 28px; border: 0; border-radius: 8px; background: none; text-align: left; }
+.route-stops button:hover { background: var(--raised); }
+.route-stops button::before { content: ''; position: absolute; left: 1px; top: 13px; width: 13px; height: 13px; box-sizing: border-box; border: 3px solid var(--pick); border-radius: 50%; background: #161719; }
+.route-stops .here button::before { background: #fff; border-color: #fff; }
+.route-stops span { display: block; }
+.route-stops .place { font-weight: 550; }
+.route-stops .here .place { font-weight: 700; }
+.route-stops .type { color: var(--quiet); font-size: 14px; }

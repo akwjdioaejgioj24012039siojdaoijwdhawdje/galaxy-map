@@ -8,3 +8,4 @@ export { LIGHT_PLANETS, lightShow } from './light';
 export { radioShow } from './radio';
 export { sizesShow } from './sizes';
 export { tornShow } from './torn';
+export { VOYAGE_MAPS, voyageShow } from './voyage';

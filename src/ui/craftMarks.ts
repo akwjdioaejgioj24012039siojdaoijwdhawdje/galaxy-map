@@ -3,6 +3,7 @@ import { Line2 } from 'three/examples/jsm/lines/Line2.js';
 import { LineGeometry } from 'three/examples/jsm/lines/LineGeometry.js';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import { equatorialToScene } from '../core/coords';
+import { inSky, isVoyager, voyage, type P3, type Voyage } from '../core/voyage';
 import { SPACECRAFT } from '../data/spacecraft';
 
 const AU_PC = 1 / 206_264.8;
@@ -10,6 +11,20 @@ const AU_PC = 1 / 206_264.8;
 const PC_PER_YEAR = 1.0227e-6;
 /** The way ahead is drawn this far into the future: about when the Voyagers come near other stars. */
 export const YEARS_AHEAD = 40_000;
+const inPc = (p: P3): P3 => {
+  const [ra, dec, au] = inSky(p);
+  return [ra, dec, au * AU_PC];
+};
+/** Its route without the many points close to the planets, which would add up to a glare from out here. */
+function thinned(v: Voyage): P3[] {
+  const out: P3[] = [];
+  for (const jd of v.moments()) {
+    const p = v.at(jd);
+    const last = out[out.length - 1];
+    if (!last || Math.hypot(p[0] - last[0], p[1] - last[1], p[2] - last[2]) > 1.2) out.push(p);
+  }
+  return [...out, v.last];
+}
 const ICON = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 8a7 7 0 0 0 14 0zM10 4v4M10 15v3M1 18l6-4M19 18l-6-4"/></svg>';
 const PICKED = [1, 0.776, 0.36] as const;
 
@@ -64,7 +79,7 @@ export class CraftMarks {
   private readonly v = new Vector3();
   private readonly sun = new Vector3();
 
-  constructor(root: HTMLElement, canvas: HTMLElement, visit: (name: string) => void, private readonly onSelect: (name: string) => void) {
+  constructor(root: HTMLElement, canvas: HTMLElement, visit: (name: string) => void, private readonly onSelect: (name: string) => void, follow: (name: string) => void) {
     for (const { name, craft } of SPACECRAFT) {
       if (!craft.away) continue;
       const { ra, dec, au, kmS } = craft.away;
@@ -89,6 +104,12 @@ export class CraftMarks {
       go.setAttribute('aria-label', `Visit ${name}`);
       go.addEventListener('click', () => visit(name));
       more.append(far, go);
+      if (isVoyager(name)) {
+        const ride = document.createElement('button');
+        ride.textContent = 'Follow its route';
+        ride.addEventListener('click', () => follow(name));
+        more.append(ride);
+      }
       el.append(button, more);
       // zooming with the pointer on a mark still zooms
       el.addEventListener('wheel', (e) => {
@@ -100,8 +121,11 @@ export class CraftMarks {
       const steps = pathAhead(at.length(), kmS);
       const g = new LineGeometry();
       const dir = at.clone().normalize();
-      g.setPositions(steps.flatMap((s) => dir.clone().multiplyScalar(s.at).toArray()));
-      g.setColors(steps.flatMap((s) => PICKED.map((c) => c * s.light)));
+      // the Voyagers have their real route, round the planets they passed; the others come straight from the Sun
+      const flown = isVoyager(name) ? thinned(voyage(name)).map((p) => equatorialToScene(...inPc(p))) : [];
+      const ahead = flown.length ? steps.slice(2) : steps;
+      g.setPositions([...flown.flat(), ...ahead.flatMap((s) => dir.clone().multiplyScalar(s.at).toArray())]);
+      g.setColors([...flown.flatMap(() => [...PICKED]), ...ahead.flatMap((s) => PICKED.map((c) => c * s.light))]);
       const path = new Line2(g, new LineMaterial({ linewidth: 2.6, vertexColors: true, transparent: true, blending: AdditiveBlending, depthTest: false, depthWrite: false }));
       path.frustumCulled = false;
       path.visible = false;
@@ -145,7 +169,7 @@ export class CraftMarks {
       const picked = m.name === this.selected;
       placed.push([x, y, picked]);
       this.boxes.push([x - 12, y, 116]);
-      if (picked) this.boxes.push([x, y + 26, 290]);
+      if (picked) this.boxes.push([x, y + 26, isVoyager(m.name) ? 380 : 290]);
       el.style.transform = `translate(${Math.round(x - 9)}px, ${Math.round(y - 11)}px)`;
     }
   }

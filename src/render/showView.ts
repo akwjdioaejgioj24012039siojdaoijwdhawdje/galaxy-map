@@ -34,6 +34,15 @@ export interface Show {
   clock?(t: number): string;
   /** Has the real stars behind it, drawn as points of light. The show may turn them about the vertical (radians). */
   realSky?: { turn: number };
+  /** more buttons beside Play */
+  actions?: HTMLElement[];
+  /** It doesn't play until told to; this is on the button. */
+  waits?: string;
+  onStart?(): void;
+  /** set by the view: go to that second, and hold there */
+  onSeek?: (t: number) => void;
+  /** seconds in which the zoom goes back to the show's own distance */
+  settle?: number;
   /** something extra for the panel, kept up to date by `frame` */
   extra?: HTMLElement;
   /** a note that is held: pitch and loudness (0..1) */
@@ -53,6 +62,7 @@ export class ShowView implements CloseUp {
   private show: Show | null = null;
   private t = 0;
   private playing = true;
+  private waiting = false;
   /** true while the show is still fading in: it waits at its first moment */
   held = false;
   private from = 1;
@@ -81,7 +91,10 @@ export class ShowView implements CloseUp {
       if (this.show && this.t >= this.show.seconds) {
         this.go(0);
         this.playing = true;
+        this.show.onStart?.();
       } else this.playing = !this.playing;
+      if (this.playing && this.waiting) this.show?.onStart?.();
+      if (this.playing) this.waiting = false;
       this.tell();
     });
     this.title.setAttribute('aria-live', 'polite');
@@ -92,7 +105,12 @@ export class ShowView implements CloseUp {
     this.close();
     const s = make(sky, this.renderer, this.camera);
     this.show = s;
-    this.playing = true;
+    this.playing = !s.waits;
+    this.waiting = !!s.waits;
+    s.onSeek = (t) => {
+      this.playing = this.waiting = false;
+      this.go(t);
+    };
     this.slider.max = String(s.seconds);
     this.viewDistance = this.from = s.distance(0);
     this.go(0);
@@ -130,6 +148,10 @@ export class ShowView implements CloseUp {
     const from = s.distance(this.t);
     const next = (distance * from) / this.from;
     this.from = from;
+    if (s.settle && s.settle > 0) {
+      s.settle -= dt;
+      return next * (from / next) ** (1 - Math.exp(-dt * 5));
+    }
     const [near, far] = s.reach ?? [0.3, 4];
     return Math.min(from * far, Math.max(from * near, next));
   }
@@ -143,7 +165,7 @@ export class ShowView implements CloseUp {
     if (!s) return;
     const { t } = this;
     this.slider.value = String(t);
-    this.play.textContent = this.playing ? 'Pause' : t >= s.seconds ? 'Watch again' : 'Play';
+    this.play.textContent = this.playing ? 'Pause' : this.waiting ? this.show!.waits! : t >= s.seconds ? 'Watch again' : 'Play';
     const clock = s.clock?.(t) ?? '';
     if (this.clock.textContent !== clock) this.clock.textContent = clock;
     let i = 0;
@@ -164,7 +186,7 @@ export class ShowView implements CloseUp {
     const back = el('button', 'back', 'Back to the galaxy');
     back.addEventListener('click', this.onBack);
     const actions = el('div', 'actions');
-    actions.append(this.play);
+    actions.append(this.play, ...(s.actions ?? []));
     this.after.replaceChildren(
       ...(s.after ?? []).map((a) => {
         const b = el('button', '', a.label);

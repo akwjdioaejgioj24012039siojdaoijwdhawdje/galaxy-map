@@ -46,6 +46,8 @@ The address always names what you're looking at, so it can be sent to someone: `
 
 Estimated values read "about" or "probably"; generated stars and planets are called invented. Real stars with no known planets say so; none are invented.
 
+The routes of Voyager 1 and 2 are worked out in `src/core/voyage.ts` from the days they passed each planet, how close they came ([NASA's list](https://nssdc.gsfc.nasa.gov/planetary/voyager-periapse.html)) and where they are today. Between planets they only fall round the Sun.
+
 ## Run it
 
 ```

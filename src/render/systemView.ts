@@ -427,6 +427,7 @@ export class SystemView {
       onFlyDown: () => void this.land(true),
       onVisit: (name) => void this.goToBody(name),
       sky: () => host.skyFrom(this.site),
+      onRoute: (name) => this.onRoute?.(name),
       onStandBack: (d, look) => {
         const c = this.controls;
         if (c && (look || c.distance < d)) void c.flyTo(new Vector3(), Math.max(d, c.distance), 1200, look);
@@ -538,6 +539,8 @@ export class SystemView {
     this.onOut?.(mark);
   }
   /** zoomed out into the galaxy; `mark`: the far spacecraft that was picked, or '' */
+  /** the route of a spacecraft was asked for */
+  onRoute: ((name: string) => void) | null = null;
   onOut: ((mark: string) => void) | null = null;
 
   /** Pick one of the small bodies, so that its path lights up. */

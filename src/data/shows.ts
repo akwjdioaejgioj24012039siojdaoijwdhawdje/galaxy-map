@@ -20,6 +20,7 @@ export const SHOWS: readonly ShowEntry[] = [
   { id: 'radio', name: 'Our radio bubble', about: 'How far our broadcasts have travelled, and which stars they’ve reached.', alt: ['Radio waves', 'Aliens hearing us', 'Arecibo message', 'First radio broadcast'] },
   { id: 'sizes', name: 'How big things are', about: 'From the Moon to the biggest stars, side by side.', alt: ['Size comparison', 'Size line-up', 'Biggest star', 'Largest star'] },
   { id: 'light', name: 'Ride at light speed', about: 'Leave the Sun with its light and feel how slow light is.', alt: ['Speed of light', 'Light speed', 'How long light takes'] },
+  { id: 'voyager', name: 'The way the Voyagers went', about: 'From the Earth past the giant planets to where they are now. Ride along, or drag them along their route.', alt: ['Voyager route', 'Voyager path', 'Voyager trajectory', 'Path of Voyager 1', 'Path of Voyager 2', 'Grand Tour'] },
   { id: 'satellites', name: 'Satellites around the Earth', about: 'Almost 20,000 of them, each where it really is right now.', alt: ['Satellites', 'Space junk', 'Space debris', 'Low Earth orbit', 'Man-made objects'] },
 ];
 export const showById = (id: string): ShowEntry | undefined => SHOWS.find((s) => s.id === id.split(':')[0]);
