@@ -12,7 +12,6 @@ import {
   Euler,
   Group,
   IcosahedronGeometry,
-  InstancedMesh,
   Matrix3,
   Matrix4,
   Mesh,
@@ -55,8 +54,10 @@ import { ShipModel } from './ship';
 import { BEAM_AIR_F, BEAM_AIR_V } from './shipShaders';
 import { Trails } from './trails';
 import { solarMap } from './solarMaps';
-import { AIR_F, DECK_F, DEPTH_F, DEPTH_V, GROUND_F, GROUND_V, LIQUID_F, LIQUID_V, ROCKS_F, ROCKS_V, SKY_V, STARS_F } from './surfaceShaders';
+import { AIR_F, DECK_F, DECK_V, DEPTH_F, DEPTH_V, GROUND_F, GROUND_V, LIQUID_F, LIQUID_V, ROCKS_F, ROCKS_V, SKY_V, STARS_F } from './surfaceShaders';
 import type { SysPlanet, SystemModel } from './systemView';
+import { compact, Herd, type Member } from './herd';
+import { Sight } from './sight';
 import { HeightField, TileField } from './terrain';
 import { covered, ECLIPSE_S, ECLIPSE_STAGES, MOON_SIZE, moonPath } from '../core/eclipse';
 import type { SkyGuide } from '../data/nightSky';
@@ -142,12 +143,9 @@ function mapColour(map: Texture, water: Texture | undefined, at: Vector3): { col
 const mul = (c: RGB, k: number | RGB): Color => new Color(...(c.map((v, i) => Math.min(1, v * (typeof k === 'number' ? k : k[i]))) as RGB));
 const luma = (c: RGB): number => 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
 
-interface Rock {
-  x: number;
+interface Rock extends Member {
   y: number;
-  z: number;
   r: number;
-  m: Matrix4;
 }
 
 /** Standing on a planet, moon or asteroid. The ground is invented to fit what is known; the sky is worked out. */
@@ -178,7 +176,8 @@ export class SurfaceView {
   private readonly u: Record<string, IUniform>;
   private field: HeightField | null = null;
   private tiles: TileField | null = null;
-  private rocks: InstancedMesh[] = [];
+  private readonly sight = new Sight();
+  private rocks: Herd[] = [];
   private readonly rockCells = new Map<string, Rock[]>();
   private near: Rock[] = [];
   private rockAt = '';
@@ -351,7 +350,7 @@ export class SurfaceView {
       this.materials.push(m);
       return m;
     };
-    this.tiles = new TileField(this.field, mat(GROUND_V, GROUND_F), u.uBend.value);
+    this.tiles = new TileField(this.field, { near: mat(GROUND_V, GROUND_F), far: mat(GROUND_V, GROUND_F, { defines: { FAR: '' } }) }, u.uBend.value);
     this.scene.add(this.tiles.group);
     this.makeRocks(seed, mat(ROCKS_V, ROCKS_F));
     this.heights = new HeightMap(this.field);
@@ -359,7 +358,7 @@ export class SurfaceView {
     const life = u.uLife.value as number;
     if (life > 0.05) {
       const green = (u.uGreen.value as Color).toArray() as RGB;
-      this.plants = new Plants({ seed, field: this.field, sea: t.sea, snow: u.uSnow.value as number, life, green, homely: solarName === 'Earth' }, this.scene, u, mat);
+      this.plants = new Plants({ seed, field: this.field, sea: t.sea, snow: u.uSnow.value as number, life, green, homely: solarName === 'Earth' }, this.scene, this.renderer, u, mat);
     }
     for (const k of ['uStorm', 'uWet', 'uBlow', 'uFlash']) u[k].value = 0;
     u.uWind.value = 2 * air.density;
@@ -401,7 +400,7 @@ export class SurfaceView {
         at.setXYZ(i, x * k, 0, z * k);
       }
       const [cover, show] = [{ value: 0 }, { value: 0 }];
-      const mesh = new Mesh(g, mat(GROUND_V, DECK_F, { side: DoubleSide, transparent: true, depthWrite: false, uniforms: { ...u, uCover: cover, uShow: show } }));
+      const mesh = new Mesh(g, mat(DECK_V, DECK_F, { side: DoubleSide, transparent: true, depthWrite: false, uniforms: { ...u, uCover: cover, uShow: show } }));
       mesh.frustumCulled = false;
       mesh.renderOrder = 4;
       mesh.layers.set(1);
@@ -527,10 +526,7 @@ export class SurfaceView {
     this.panel.hidden = this.stick.hidden = true;
     this.tiles?.dispose();
     this.tiles = null;
-    for (const r of this.rocks) {
-      r.geometry.dispose();
-      r.dispose();
-    }
+    for (const r of this.rocks) r.dispose();
     this.rocks = [];
     this.rockCells.clear();
     this.near = [];
@@ -648,8 +644,18 @@ export class SurfaceView {
     this.names.update(this.skyCamera, this.frameOf, this.night && !free ? smooth(0.5, 0.95, dark) : 0, w, h);
     const r = this.renderer;
     this.lamps();
+    // from high up nothing much is behind a hill
+    const hills = up < 150;
+    const anew = hills && this.tiles.survey(eye);
+    this.sight.look(this.camera, eye, u.uBend.value as number);
+    if (low) {
+      const hidden = hills ? this.tiles.hidden : null;
+      for (const h of this.rocks) h.sort(this.sight, eye, hidden, anew);
+      this.plants?.sort(this.sight, eye, hidden, anew);
+    }
     this.castShadows();
     this.drawMirror(up);
+    this.tiles.look(this.sight.look(this.camera, eye, u.uBend.value as number), hills);
     r.render(this.sky, this.skyCamera);
     r.autoClear = false;
     r.clearDepth();
@@ -719,6 +725,7 @@ export class SurfaceView {
     if (deck) deck.visible = false;
     u.uMirror.value = sea;
     r.setClearAlpha(0);
+    this.tiles!.look(this.sight.look(c, c.position, u.uBend.value as number), false);
     r.setRenderTarget(this.mirror);
     r.clear();
     r.render(this.scene, c);
@@ -1277,25 +1284,25 @@ export class SurfaceView {
   private makeRocks(seed: number, material: ShaderMaterial): void {
     const r = mulberry32(seed ^ 0x1f35c0de);
     for (let v = 0; v < 3; v++) {
-      const g = new IcosahedronGeometry(1, 3);
-      const p = g.getAttribute('position') as BufferAttribute;
       // cut flat faces into a ball: broken stone rather than a pebble
       const cuts = Array.from({ length: 11 }, () => ({ d: new Vector3(r() - 0.5, r() - 0.5, r() - 0.5).normalize(), k: 0.55 + 0.35 * r() }));
       const a = new Vector3();
-      for (let i = 0; i < p.count; i++) {
-        a.fromBufferAttribute(p, i).normalize();
-        for (const c of cuts) {
-          const over = a.dot(c.d) - c.k;
-          if (over > 0) a.addScaledVector(c.d, -over * 0.93);
+      const stone = (detail: number): BufferGeometry => {
+        const g = new IcosahedronGeometry(1, detail);
+        const p = g.getAttribute('position') as BufferAttribute;
+        for (let i = 0; i < p.count; i++) {
+          a.fromBufferAttribute(p, i).normalize();
+          for (const c of cuts) {
+            const over = a.dot(c.d) - c.k;
+            if (over > 0) a.addScaledVector(c.d, -over * 0.93);
+          }
+          p.setXYZ(i, a.x, a.y, a.z);
         }
-        p.setXYZ(i, a.x, a.y, a.z);
-      }
-      g.computeVertexNormals();
-      const m = new InstancedMesh(g, material, MAX_ROCKS / 3);
-      m.frustumCulled = false;
-      m.count = 0;
-      this.rocks.push(m);
-      this.scene.add(m);
+        g.computeVertexNormals();
+        return compact(g);
+      };
+      // far ones get by with a quarter of the triangles
+      this.rocks.push(new Herd(stone(3), material, MAX_ROCKS / 3, { shape: stone(1), material, from: 45 }, this.scene));
     }
   }
 
@@ -1319,7 +1326,7 @@ export class SurfaceView {
       const q = new Quaternion().setFromEuler(new Euler(r() * 6.3, r() * 6.3, r() * 6.3));
       const s = new Vector3(size * (0.75 + 0.5 * r()), size * (0.6 + 0.35 * r()), size * (0.75 + 0.5 * r()));
       const m = new Matrix4().compose(new Vector3(x, y + size * 0.12, z), q, s);
-      list.push({ x, y, z, r: size, m });
+      list.push({ x, y, z, r: size, m, top: y + size * 1.4, wide: size * 1.3, tint: 0 });
     }
     this.rockCells.set(key, list);
     return list;
@@ -1330,7 +1337,7 @@ export class SurfaceView {
     const key = `${cx},${cz}`;
     if (!force && key === this.rockAt) return;
     this.rockAt = key;
-    const counts = [0, 0, 0];
+    for (const h of this.rocks) h.clear();
     this.near = [];
     for (let i = -ROCK_REACH; i <= ROCK_REACH; i++)
       for (let j = -ROCK_REACH; j <= ROCK_REACH; j++) {
@@ -1338,15 +1345,10 @@ export class SurfaceView {
         for (const r of this.cell(cx + i, cz + j)) {
           if (ring > 4 && r.r < ring * 0.035) continue; // too small to see from there
           const v = Math.floor((r.x * 13.7 + r.z * 5.3) % 3 + 3) % 3;
-          if (counts[v] >= MAX_ROCKS / 3) continue;
-          this.rocks[v].setMatrixAt(counts[v]++, r.m);
+          if (!this.rocks[v].add(r)) continue;
           if (ring < 2 && r.r > 0.45) this.near.push(r);
         }
       }
-    this.rocks.forEach((m, v) => {
-      m.count = counts[v];
-      m.instanceMatrix.needsUpdate = true;
-    });
     if (this.rockCells.size > 2500)
       for (const k of this.rockCells.keys()) {
         const [x, z] = k.split(',').map(Number);
@@ -1373,6 +1375,12 @@ export class SurfaceView {
     const r = this.renderer;
     const log = this.liquid?.visible;
     if (this.liquid) this.liquid.visible = false;
+    this.tiles!.lookAround(x, z, 360);
+    const everyone = (on: boolean): void => {
+      for (const h of this.rocks) h.shadows = on;
+      if (this.plants) this.plants.shadows = on;
+    };
+    everyone(true);
     this.scene.overrideMaterial = this.depthMaterial;
     const into = r.getRenderTarget();
     r.setRenderTarget(this.shadow);
@@ -1380,6 +1388,7 @@ export class SurfaceView {
     r.render(this.scene, c);
     r.setRenderTarget(into);
     this.scene.overrideMaterial = null;
+    everyone(false);
     if (this.liquid) this.liquid.visible = !!log;
   }
 

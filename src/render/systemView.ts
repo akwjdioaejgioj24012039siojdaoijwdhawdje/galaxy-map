@@ -5,9 +5,11 @@ import {
   Color,
   Float32BufferAttribute,
   Group,
+  InstancedMesh,
   LineBasicMaterial,
   Line,
   LineLoop,
+  Matrix4,
   Mesh,
   MeshBasicMaterial,
   PerspectiveCamera,
@@ -290,7 +292,7 @@ interface PlanetSlot {
   label: HTMLElement;
   li: HTMLElement;
   /** its moons as dots beside it */
-  moons: { o: MoonOrbit; dot: Mesh }[];
+  moons: MoonOrbit[];
   screen: { x: number; y: number; r: number; front: boolean };
 }
 
@@ -351,6 +353,8 @@ export class SystemView {
   private galaxySaved: { focus: Vector3; distance: number; yaw: number; pitch: number } | null = null;
   private systemSaved: { focus: Vector3; distance: number; yaw: number; pitch: number } | null = null;
   private lightCol = new Color(1, 1, 1);
+  /** all moons of the system, drawn in one go */
+  private moonDots: InstancedMesh | null = null;
   private readonly moonGeo = new SphereGeometry(1, 12, 8);
   private readonly moonMat = new MeshBasicMaterial({ color: 0xc9c6bf });
   private simDays = 0;
@@ -450,11 +454,13 @@ export class SystemView {
 
   /** the system that is built */
   private built = '';
+  /** the one you are on the way to; nothing else may be built in its place */
+  private opening = '';
   private making: { key: string; done: Promise<void> } | null = null;
 
   /** Build a system ahead of time, while the galaxy is still on screen. */
   prepare(key: string, model: () => SystemModel): Promise<void> {
-    if (this.isOpen || this.built === key) return Promise.resolve();
+    if (this.isOpen || this.built === key || (this.opening && this.opening !== key)) return Promise.resolve();
     if (this.making?.key === key) return this.making.done;
     const before = this.making?.done.catch(() => {}) ?? Promise.resolve();
     const job = { key, done: before.then(async () => {
@@ -480,6 +486,7 @@ export class SystemView {
   async open(key: string, model: () => SystemModel, opts: SystemOpts = {}): Promise<void> {
     if (this.busy || this.isOpen) return;
     this.busy = true;
+    this.opening = key;
     try {
       // the galaxy stays on screen, and can be moved in, until everything is ready
       await this.prepare(key, model);
@@ -505,6 +512,7 @@ export class SystemView {
       await this.recover();
       throw err;
     } finally {
+      this.opening = '';
       this.busy = false;
     }
   }
@@ -1447,14 +1455,16 @@ export class SystemView {
       const label = nameEl('div', model.generated ? 'sys-label gen' : 'sys-label', p.name);
       this.labels.append(label);
       const li = this.planetListItem(p, i);
-      const moons = (model.solar ? moonOrbits(p.name, 6371 * (p.radiusE ?? 1), (obj.look.rings?.outer ?? 1.3) + 0.4, 0.4) : []).map((o) => {
-        const dot = new Mesh(this.moonGeo, this.moonMat);
-        this.root.add(dot);
-        return { o, dot };
-      });
+      const moons = model.solar ? moonOrbits(p.name, 6371 * (p.radiusE ?? 1), (obj.look.rings?.outer ?? 1.3) + 0.4, 0.4) : [];
       return { p, obj, orbit, tail: null, A, size: sizes[i], label, li, moons, screen: { x: 0, y: 0, r: 0, front: false } };
     });
     this.outer = outer;
+    const dots = this.slots.reduce((n, s) => n + s.moons.length, 0);
+    this.moonDots = dots ? new InstancedMesh(this.moonGeo, this.moonMat, dots) : null;
+    if (this.moonDots) {
+      this.moonDots.frustumCulled = false; // they are spread all over
+      this.root.add(this.moonDots);
+    }
     // tall screens need more distance to fit the orbits' width
     this.overview = Math.min(FAR_OUT / 3, (outer * 1.75 + 1) * Math.max(1, (0.85 * window.innerHeight) / Math.max(1, window.innerWidth)));
     const jupiter = model.solar ? model.planets.find((p) => p.name === 'Jupiter') : undefined;
@@ -1532,8 +1542,10 @@ export class SystemView {
     return this.host.canvas.height / 2 / Math.tan((this.camera.fov * Math.PI) / 360);
   }
 
+  private readonly dotAt = new Matrix4();
   private placePlanets(dt: number): void {
     this.belts?.update(this.simDays, this.seen);
+    let moon = 0;
     const earth = this.slots.find((s) => s.p.name === 'Earth')?.obj.group.position;
     for (const s of this.slots) {
       const at = s.obj.group.position;
@@ -1558,13 +1570,15 @@ export class SystemView {
       this.tmp.copy(at).negate();
       s.obj.setLight(this.tmp, this.lightCol);
       s.obj.update(dt, this.time, 0.4);
-      for (const { o, dot } of s.moons) {
+      for (const o of s.moons) {
         const a = o.phase - this.time * o.rate;
-        dot.position.set(Math.cos(a) * o.orbit, 0, Math.sin(a) * o.orbit).applyQuaternion(s.obj.group.quaternion).multiplyScalar(s.size).add(s.obj.group.position);
+        const dot = this.tmp.set(Math.cos(a) * o.orbit, 0, Math.sin(a) * o.orbit).applyQuaternion(s.obj.group.quaternion).multiplyScalar(s.size).add(s.obj.group.position);
         // at least a pixel or so wide, however far away
-        dot.scale.setScalar(Math.max(o.size * s.size * 0.6, this.camera.position.distanceTo(dot.position) * 0.0017));
+        const size = Math.max(o.size * s.size * 0.6, this.camera.position.distanceTo(dot) * 0.0017);
+        this.moonDots!.setMatrixAt(moon++, this.dotAt.makeScale(size, size, size).setPosition(dot));
       }
     }
+    if (this.moonDots) this.moonDots.instanceMatrix.needsUpdate = true;
   }
 
   private updateLabels(w: number, h: number): void {

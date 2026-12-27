@@ -272,16 +272,40 @@ vec3 haze(vec3 c, vec3 p, float dist) {
 }
 `;
 
-export const GROUND_V = /* glsl */ `
+export const DECK_V = /* glsl */ `
 ${HEAD_V}
 varying vec3 vP;
-varying vec3 vN;
 void main() {
   vec4 w = modelMatrix * vec4(position, 1.0);
   vP = w.xyz;
-  vN = normal;
   gl_Position = projectionMatrix * viewMatrix * vec4(bent(w.xyz), 1.0);
   #include <logdepthbuf_vertex>
+}
+`;
+
+/** The ground, all tiles of it in one batch. With FAR, depth is worked out for the corners of triangles instead of for every pixel: out there it comes to
+ *  the same, and the graphics card can then skip land behind hills before it colours it. */
+export const GROUND_V = /* glsl */ `
+${HEAD_V}
+#include <batching_pars_vertex>
+attribute vec4 aSlope; // lean of the ground in x and z, and how hollow it is
+#ifdef FAR
+uniform float logDepthBufFC;
+#endif
+varying vec3 vP;
+varying vec3 vN;
+varying float vHollow;
+void main() {
+  vec4 w = getBatchingMatrix(getIndirectIndex(gl_DrawID)) * vec4(position, 1.0);
+  vP = w.xyz;
+  vN = vec3(aSlope.x, sqrt(max(0.0, 1.0 - aSlope.x * aSlope.x - aSlope.y * aSlope.y)), aSlope.y);
+  vHollow = aSlope.z;
+  gl_Position = projectionMatrix * viewMatrix * vec4(bent(w.xyz), 1.0);
+  #ifdef FAR
+  gl_Position.z = (log2(max(1e-6, 1.0 + gl_Position.w)) * logDepthBufFC - 1.0) * gl_Position.w;
+  #else
+  #include <logdepthbuf_vertex>
+  #endif
 }
 `;
 
@@ -310,6 +334,7 @@ uniform float uDunes;
 uniform vec2 uDuneDir;
 varying vec3 vP;
 varying vec3 vN;
+varying float vHollow;
 // how h rises along the surface. Only for what follows the place itself: anything made from the normal jumps from one
 // triangle to the next
 vec3 slope(vec3 p, float h) {
@@ -319,10 +344,6 @@ vec3 slope(vec3 p, float h) {
   return (dFdx(h) * cross(py, m) + dFdy(h) * cross(m, px)) / max(area, 1e-12);
 }
 float grain(vec2 p, float z) { return texture(uNoise, vec3(p, z), -1.4).r; } // sharper than the default: the ground is seen edge-on
-// how much the land round about rises over a place: hollows get less light from the sky
-float hollow(vec2 p, float h, float r) {
-  return (groundAt(p + vec2(r, 0.0)) + groundAt(p - vec2(r, 0.0)) + groundAt(p + vec2(0.0, r)) + groundAt(p - vec2(0.0, r)) - 4.0 * h) / (4.0 * r);
-}
 void main() {
   vec3 p = vP;
   aboveWater(p);
@@ -333,19 +354,34 @@ void main() {
   float big = grain(p.xz / 5200.0, 0.11);
   float wide = grain(p.xz / 640.0, 0.37);
   float mid = grain(p.xz / 71.0, 0.63);
-  float f1 = exp(-dist / 420.0), f2 = exp(-dist / 90.0), f3 = exp(-dist / 18.0);
+  // the fine sizes end before the simpler tiles farther out begin (FAR, 119 m and more away), which leave them out
+  #ifdef FAR
+  float close = 0.0;
+  #else
+  float close = 1.0 - smoothstep(70.0, 118.0, dist);
+  #endif
+  float f1 = exp(-dist / 420.0), f2 = exp(-dist / 90.0) * (1.0 - smoothstep(280.0, 420.0, dist)), f3 = exp(-dist / 18.0) * close;
   float e = 0.012;
   // turned against each other and slid through the volume from place to place, so that nothing visibly repeats
   vec2 q1 = p.xz / 47.0, q2 = mat2(0.8, 0.6, -0.6, 0.8) * p.xz / 8.3, q3 = mat2(0.28, 0.96, -0.96, 0.28) * p.xz / 1.7;
   float z1 = 0.2 + wide, z2 = 0.5 + 1.7 * mid, z3 = 0.8 + 2.3 * mid;
-  float a1 = grain(q1, z1), a2 = grain(q2, z2), a3 = grain(q3, z3);
+  float a1 = grain(q1, z1), a2 = 0.5, a3 = 0.5;
   vec2 g1 = vec2(grain(q1 + vec2(e, 0.0), z1) - a1, grain(q1 + vec2(0.0, e), z1) - a1) / e;
-  vec2 g2 = vec2(grain(q2 + vec2(e, 0.0), z2) - a2, grain(q2 + vec2(0.0, e), z2) - a2) / e;
-  vec2 g3 = vec2(grain(q3 + vec2(e, 0.0), z3) - a3, grain(q3 + vec2(0.0, e), z3) - a3) / e;
-  g2 = g2 * mat2(0.8, 0.6, -0.6, 0.8);
-  g3 = g3 * mat2(0.28, 0.96, -0.96, 0.28);
+  vec2 g2 = vec2(0.0), g3 = vec2(0.0);
+  if (dist < 420.0) {
+    a2 = grain(q2, z2);
+    g2 = vec2(grain(q2 + vec2(e, 0.0), z2) - a2, grain(q2 + vec2(0.0, e), z2) - a2) / e * mat2(0.8, 0.6, -0.6, 0.8);
+  }
+  #ifndef FAR
+  if (close > 0.0) {
+    a3 = grain(q3, z3);
+    g3 = vec2(grain(q3 + vec2(e, 0.0), z3) - a3, grain(q3 + vec2(0.0, e), z3) - a3) / e * mat2(0.28, 0.96, -0.96, 0.28);
+  }
+  #endif
   float soft = uDunes * (1.0 - smoothstep(0.12, 0.3, steep));
   vec2 g = g1 * 0.035 * f1 * (1.0 - 0.8 * soft) + g2 * 0.05 * f2 * (1.0 - 0.6 * soft) + g3 * 0.075 * f3;
+  float gap = 0.0;
+  #ifndef FAR
   // one size finer still, at your feet
   float f4 = exp(-dist / 5.0);
   if (f4 > 0.05 && uFine > 0.5) {
@@ -354,16 +390,16 @@ void main() {
     g += vec2(grain(q4 + vec2(0.03, 0.0), z4) - a4, grain(q4 + vec2(0.0, 0.03), z4) - a4) / 0.03 * 0.055 * f4 * (1.0 - 0.5 * soft);
   }
   // sand ripples
-  if (soft > 0.0) {
+  if (soft > 0.0 && dist < 80.0) {
     float w = dot(p.xz, uDuneDir) * 21.0 + 7.0 * grain(p.xz / 5.0, 0.4) + 3.0 * mid * 6.0;
     g += uDuneDir * cos(w) * 0.12 * soft * exp(-dist / 13.0) * (0.4 + 1.2 * a1);
   }
   // cracked plates
-  float gap = 0.0;
-  if (uBlock > 0.0) {
+  if (uBlock > 0.0 && close > 0.0) {
     float r = texture(uNoise, vec3(p.xz / 7.5, 0.42)).g;
-    gap = smoothstep(0.8, 0.93, r) * uBlock * exp(-dist / 60.0) * (1.0 - smoothstep(0.1, 0.35, steep));
+    gap = smoothstep(0.8, 0.93, r) * uBlock * exp(-dist / 60.0) * close * (1.0 - smoothstep(0.1, 0.35, steep));
   }
+  #endif
   n = normalize(n - vec3(g.x, 0.0, g.y));
   float k = 0.5 * wide + 0.3 * mid + 0.2 * mix(0.5, a1, f1);
   vec3 col = mix(uLow, uMid, smoothstep(0.3, 0.68, k + 0.25 * (big - 0.5)));
@@ -394,8 +430,10 @@ void main() {
   col *= 0.82 + 0.36 * mix(0.5, a3, f3) + 0.12 * mix(0.0, a2 - 0.5, f2);
   col = mix(col, col * vec3(0.72, 0.88, 1.08), uIcy * smoothstep(0.08, 0.4, steep) * 0.7);
   // pebbles
-  float peb = smoothstep(0.66, 0.72, grain(q3 * 2.6 + 3.1, z3 + 0.4)) * f3 * (1.0 - soft) * (1.0 - uLife * 0.8);
-  col = mix(col, mix(uLow * 0.7, uPeak, fract(a2 * 7.0)), peb * 0.55);
+  if (f3 > 0.004) {
+    float peb = smoothstep(0.66, 0.72, grain(q3 * 2.6 + 3.1, z3 + 0.4)) * f3 * (1.0 - soft) * (1.0 - uLife * 0.8);
+    col = mix(col, mix(uLow * 0.7, uPeak, fract(a2 * 7.0)), peb * 0.55);
+  }
   col *= 1.0 - 0.55 * gap;
   // wet edge of the water
   float wet = (1.0 - smoothstep(0.1, 1.4, p.y - uSea)) * (1.0 - uLava);
@@ -404,10 +442,11 @@ void main() {
   float shade = sunlight(p + n * 0.05, dist);
   // shade in hollows, from the shape of the land near you and from its grain everywhere
   gOpen = 1.0 - 0.35 * f1 * (1.0 - smoothstep(0.2, 0.55, a1)) - 0.3 * f3 * (1.0 - smoothstep(0.15, 0.5, a3)) - 0.3 * bare * f0 * (1.0 - smoothstep(0.25, 0.5, gully));
-  if (dist < 62.0 && uFine > 0.5) {
-    float dip = hollow(p.xz, groundAt(p.xz), 1.6) * 1.6 + hollow(p.xz, groundAt(p.xz), 6.0) * 1.3;
-    gOpen *= 1.0 - clamp(dip, -0.12, 0.6) * (1.0 - smoothstep(45.0, 62.0, dist));
-  }
+  float dip = vHollow;
+  #ifndef FAR
+  if (dist < 62.0) dip = mix(landAt(p.xz).y, dip, smoothstep(45.0, 62.0, dist));
+  #endif
+  gOpen *= 1.0 - clamp(dip, -0.12, 0.6);
   gOpen = clamp(gOpen * underShip(p), 0.12, 1.1);
   float frost = max(snow, uIcy);
   gDeep = frost * (0.75 - 0.35 * bare);
@@ -447,7 +486,9 @@ void main() {
     c = mix(c, uHaze * light(vec3(0.0, 1.0, 0.0), 0.7), sheet * min(0.75, 0.15 + 0.7 * uBlow) * exp(-dist / 260.0) * (1.0 - smoothstep(0.25, 0.6, steep)));
   }
   gl_FragColor = vec4(shoulder(haze(c, p, dist)), 1.0);
+  #ifndef FAR
   #include <logdepthbuf_fragment>
+  #endif
 }
 `;
 
@@ -626,12 +667,14 @@ void main() {
 
 /** Depth from the sun, for shadows. */
 export const DEPTH_V = /* glsl */ `
-uniform vec3 uEye;
-uniform float uBend;
+#include <batching_pars_vertex>
 void main() {
   vec4 p = vec4(position, 1.0);
   #ifdef USE_INSTANCING
   p = instanceMatrix * p;
+  #endif
+  #ifdef USE_BATCHING
+  p = getBatchingMatrix(getIndirectIndex(gl_DrawID)) * p;
   #endif
   gl_Position = projectionMatrix * viewMatrix * modelMatrix * p;
 }
@@ -678,7 +721,7 @@ varying vec3 vN;
 varying vec4 vColor;
 void main() {
   // the same patch of grass goes with you, but every tuft stays where it stands
-  vec2 at = uEye.xz + mod(aSeed.xy - uEye.xz + 32.0, 64.0) - 32.0;
+  vec2 at = uEye.xz + mod(aSeed.xy * 64.0 - uEye.xz + 32.0, 64.0) - 32.0;
   float dist = length(at - uEye.xz);
   float y = groundAt(at);
   float steep = length(vec2(groundAt(at + vec2(0.7, 0.0)) - y, groundAt(at + vec2(0.0, 0.7)) - y)) / 0.7;
@@ -704,18 +747,62 @@ void main() {
 }
 `;
 
+/** A far plant: a card that turns to you, with the picture of the side you see. */
+export const CARD_V = /* glsl */ `
+${HEAD_V}
+attribute vec2 aSheet;
+attribute float aTint;
+uniform float uReach;
+varying vec3 vP;
+varying vec2 vSheet;
+varying vec4 vTurn; // the plant's own x and z axes on the map
+varying float vTint;
+void main() {
+  vec3 root = instanceMatrix[3].xyz;
+  vec3 wide = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
+  float size = 1.0 - smoothstep(uReach * 0.8, uReach * 0.97, length(root.xz - uEye.xz));
+  vec2 to = normalize(uEye.xz - root.xz);
+  vTurn = vec4(normalize(instanceMatrix[0].xz), normalize(instanceMatrix[2].xz));
+  float side = floor(atan(dot(to, vTurn.zw), dot(to, vTurn.xy)) / 6.28318 * SIDES + 0.5);
+  vSheet = vec2((mod(side + SIDES, SIDES) + mix(0.01, 0.99, aSheet.x)) / SIDES, aSheet.y);
+  vTint = aTint;
+  vec4 w = vec4(root + vec3(to.y, 0.0, -to.x) * position.x * wide.x * size + instanceMatrix[1].xyz * position.y * size, 1.0);
+  vP = w.xyz;
+  gl_Position = projectionMatrix * viewMatrix * vec4(bent(w.xyz), 1.0);
+  #include <logdepthbuf_vertex>
+}
+`;
+
+/** With CARD: from the two sheets of pictures instead of from the triangles of a real one. */
 export const PLANT_F = /* glsl */ `
 ${HEAD_F}
 ${SHADOW_F}
 ${LIT}
-varying vec3 vP;
+#ifdef CARD
+uniform sampler2D uSheet, uFacing;
+varying vec2 vSheet;
+varying vec4 vTurn;
+varying float vTint;
+#else
 varying vec3 vN;
 varying vec4 vColor;
+#endif
+varying vec3 vP;
 void main() {
   aboveWater(vP);
   float dist = length(vP - uEye);
   vec3 v = normalize(uEye - vP);
+  #ifdef CARD
+  vec4 look = texture2D(uSheet, vSheet);
+  if (look.a < 0.45) discard;
+  vec4 face = texture2D(uFacing, vSheet) / look.a;
+  face.xyz = face.xyz * 2.0 - 1.0;
+  vec3 n = normalize(vec3(face.x * vTurn.x + face.z * vTurn.z, face.y, face.x * vTurn.y + face.z * vTurn.w));
+  look.rgb /= look.a; // the empty sheet around it is black
+  vec4 vColor = vec4(look.rgb * look.rgb * (0.78 + 0.5 * vTint), face.a);
+  #else
   vec3 n = normalize(vN);
+  #endif
   if (dot(n, v) < 0.0) n = -n;
   float fine = texture(uNoise, vP * 0.9).r;
   n = normalize(n + 0.5 * (vec3(fine, texture(uNoise, vP.yzx * 0.9 + 0.3).r, texture(uNoise, vP.zxy * 0.9 + 0.6).r) - 0.5) * exp(-dist / 40.0));

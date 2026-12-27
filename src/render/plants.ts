@@ -1,8 +1,11 @@
-import { BufferAttribute, BufferGeometry, Color, DoubleSide, Euler, InstancedBufferAttribute, InstancedBufferGeometry, InstancedMesh, Matrix4, Mesh, Quaternion, Vector3, type IUniform, type Scene, type ShaderMaterial } from 'three';
+import { BufferAttribute, BufferGeometry, Color, DoubleSide, Euler, InstancedBufferAttribute, InstancedBufferGeometry, Matrix4, Mesh, Quaternion, Vector3, type IUniform, type Scene, type ShaderMaterial, type WebGLRenderer } from 'three';
 import type { RGB } from '../data/ground';
 import { mulberry32 } from '../gen/rng';
+import { compact, Herd, type Member } from './herd';
+import { Impostors, SIDES } from './impostors';
 import { LOW, plantShape, TALL, type PlantColours, type PlantKind } from './plantShapes';
-import { GRASS_V, PLANT_F, PLANT_V } from './surfaceShaders';
+import type { Sight } from './sight';
+import { CARD_V, GRASS_V, PLANT_F, PLANT_V } from './surfaceShaders';
 import type { HeightField } from './terrain';
 
 /** What grows where. */
@@ -20,15 +23,11 @@ export interface Garden {
   homely: boolean;
 }
 
-interface Plant {
+interface Plant extends Member {
   v: number;
-  m: Matrix4;
-  tint: number;
   /** left out when less than this grows */
   keep: number;
-  x: number;
   y: number;
-  z: number;
   r: number;
 }
 
@@ -38,7 +37,7 @@ interface Layer {
   max: number;
   perCell: number;
   tall: boolean;
-  meshes: InstancedMesh[];
+  herds: Herd[];
   cells: Map<string, Plant[]>;
   at: string;
 }
@@ -46,6 +45,10 @@ interface Layer {
 const GRASS = 20000;
 /** side of the patch of grass that goes with you, m */
 const GRASS_PATCH = 64;
+/** It lies in this many by this many pieces, of which only those in view are drawn. */
+const PIECES = 4;
+/** Beyond this, m, a tall plant is a picture of itself. */
+const CARDS_FROM = 95;
 
 const hue = (h: number, s: number, l: number): RGB => {
   const c = new Color().setHSL(((h % 1) + 1) % 1, s, l);
@@ -90,12 +93,14 @@ export class Plants {
   /** stems you can bump into */
   near: { x: number; y: number; z: number; r: number }[] = [];
   private readonly layers: Layer[];
-  private readonly grass: Mesh;
+  private readonly grass: Mesh<InstancedBufferGeometry>[];
+  private cards: Impostors | null = null;
   private growth = 1;
 
   constructor(
     private readonly g: Garden,
     scene: Scene,
+    renderer: WebGLRenderer,
     uniforms: Record<string, IUniform>,
     material: (v: string, f: string, extra: object) => ShaderMaterial,
   ) {
@@ -104,28 +109,29 @@ export class Plants {
     const r = mulberry32(g.seed ^ 0x77aa11);
     const layer = (tall: boolean, cell: number, reach: number, max: number, perCell: number): Layer => {
       const m = material(PLANT_V, PLANT_F, { side: DoubleSide, uniforms: { ...uniforms, uReach: { value: cell * reach }, uSwing: { value: tall ? 0.0011 : 0.022 } } });
-      const meshes: InstancedMesh[] = [];
+      const shapes: BufferGeometry[] = [];
       // two different plants of each kind, so that a forest is not one tree over and over
-      for (let i = tall ? 0 : 2; i < (tall ? 2 : 4); i++)
-        for (let v = 0; v < 2; v++) {
-          const mesh = new InstancedMesh(plantShape(kinds[i], colours[i], r), m, max);
-          mesh.geometry.setAttribute('aTint', new InstancedBufferAttribute(new Float32Array(max), 1));
-          mesh.frustumCulled = false;
-          mesh.count = 0;
-          meshes.push(mesh);
-          scene.add(mesh);
-        }
-      return { cell, reach, max, perCell, tall, meshes, cells: new Map(), at: '' };
+      for (let i = tall ? 0 : 2; i < (tall ? 2 : 4); i++) for (let v = 0; v < 2; v++) shapes.push(plantShape(kinds[i], colours[i], r));
+      let card: ShaderMaterial | null = null;
+      if (tall) {
+        this.cards = new Impostors(renderer, shapes);
+        card = material(CARD_V, PLANT_F, { side: DoubleSide, defines: { CARD: '', SIDES: SIDES.toFixed(1) }, uniforms: { ...m.uniforms, uSheet: { value: this.cards.colour }, uFacing: { value: this.cards.facing } } });
+      }
+      const herds = shapes.map((g, k) => new Herd(compact(g), m, max, card && { shape: this.cards!.card(k), material: card, from: CARDS_FROM }, scene));
+      return { cell, reach, max, perCell, tall, herds, cells: new Map(), at: '' };
     };
     this.layers = [layer(true, 22, 14, 420, 3.6), layer(false, 7, 9, 700, 5)];
-    this.grass = new Mesh(this.tufts(GRASS), material(GRASS_V, PLANT_F, { side: DoubleSide }));
-    this.grass.frustumCulled = false;
-    this.grass.layers.set(1); // throws no shadow
-    scene.add(this.grass);
+    const lawn = material(GRASS_V, PLANT_F, { side: DoubleSide });
+    this.grass = this.tufts().map((g) => {
+      const m = new Mesh(g, lawn);
+      m.frustumCulled = false; // see sort()
+      m.layers.set(1); // throws no shadow
+      scene.add(m);
+      return m;
+    });
   }
 
-  private tufts(n: number): InstancedBufferGeometry {
-    const g = new InstancedBufferGeometry();
+  private tufts(): InstancedBufferGeometry[] {
     const r = mulberry32(5);
     const [pos, idx]: [number[], number[]] = [[], []];
     for (let b = 0; b < 5; b++) {
@@ -135,13 +141,21 @@ export class Plants {
       for (let i = 0; i < 3; i++) for (const s of i < 2 ? [-1, 1] : [0]) pos.push(s, i / 2, a);
       idx.push(start, start + 1, start + 2, start + 1, start + 3, start + 2, start + 2, start + 3, start + 4);
     }
-    g.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3));
-    g.setIndex(idx);
-    const seed = new Float32Array(n * 4);
-    for (let i = 0; i < seed.length; i++) seed[i] = r() * (i % 4 < 2 ? GRASS_PATCH : 1);
-    g.setAttribute('aSeed', new InstancedBufferAttribute(seed, 4));
-    g.instanceCount = n;
-    return g;
+    const blades = new BufferAttribute(new Float32Array(pos), 3);
+    const n = GRASS / PIECES ** 2;
+    const piece = GRASS_PATCH / PIECES;
+    return Array.from({ length: PIECES ** 2 }, (_, k) => {
+      const g = new InstancedBufferGeometry();
+      g.setAttribute('position', blades);
+      g.setIndex(idx);
+      // where each tuft stands on the patch, and two numbers of its own; 65,536 steps are plenty
+      const seed = new Uint16Array(n * 4);
+      const corner = [k % PIECES, Math.floor(k / PIECES)];
+      for (let i = 0; i < seed.length; i++) seed[i] = Math.floor((i % 4 < 2 ? ((corner[i % 4] + r()) * piece) / GRASS_PATCH : r()) * 65535);
+      g.setAttribute('aSeed', new InstancedBufferAttribute(seed, 4, true));
+      g.instanceCount = n;
+      return g;
+    });
   }
 
   private fill(l: Layer, cx: number, cz: number): Plant[] {
@@ -167,7 +181,7 @@ export class Plants {
       const v = (q < 0.5 + 0.9 * region ? 0 : 2) + (shape < 0.5 ? 0 : 1);
       const k = 0.6 + 0.8 * size * size;
       const m = new Matrix4().compose(new Vector3(x, y, z), new Quaternion().setFromEuler(new Euler((r() - 0.5) * 0.12, turn * 6.283, (r() - 0.5) * 0.12)), new Vector3(k, k * (0.85 + 0.3 * r()), k));
-      list.push({ v, m, tint, keep: r(), x, y, z, r: 0.42 * k });
+      list.push({ v, m, tint, keep: r(), x, y, z, r: 0.42 * k, top: y + (l.tall ? 14 : 3) * k, wide: (l.tall ? 6 : 2) * k });
     }
     return list;
   }
@@ -196,24 +210,16 @@ export class Plants {
       if (key === l.at) continue;
       l.at = key;
       changed = true;
-      const counts = l.meshes.map(() => 0);
+      for (const h of l.herds) h.clear();
       if (l.tall) this.near = [];
       for (let i = -l.reach; i <= l.reach; i++)
         for (let j = -l.reach; j <= l.reach; j++) {
           if (i * i + j * j > (l.reach + 0.5) ** 2) continue;
           for (const p of this.fill(l, cx + i, cz + j)) {
-            if (counts[p.v] >= l.max || p.keep > this.growth || (l.tall && this.inTheWay(p))) continue;
-            const mesh = l.meshes[p.v];
-            (mesh.geometry.getAttribute('aTint') as InstancedBufferAttribute).setX(counts[p.v], p.tint);
-            mesh.setMatrixAt(counts[p.v]++, p.m);
+            if (p.keep > this.growth || (l.tall && this.inTheWay(p)) || !l.herds[p.v].add(p)) continue;
             if (l.tall && Math.abs(i) < 2 && Math.abs(j) < 2) this.near.push(p);
           }
         }
-      l.meshes.forEach((m, v) => {
-        m.count = counts[v];
-        m.instanceMatrix.needsUpdate = true;
-        m.geometry.getAttribute('aTint').needsUpdate = true;
-      });
       if (l.cells.size > 3000)
         for (const k of l.cells.keys()) {
           const [a, b] = k.split(',').map(Number);
@@ -223,25 +229,52 @@ export class Plants {
     return changed;
   }
 
+  /** Draw only what this view can see. `hidden`: is something behind a hill? */
+  sort(sight: Sight, eye: { x: number; z: number }, hidden: ((m: Member) => boolean) | null, again: boolean): void {
+    for (const l of this.layers) for (const h of l.herds) h.sort(sight, eye, l.tall ? hidden : null, again);
+    // each piece of the lawn lies wherever a copy of it comes nearest to you; near the edge that can be on two sides
+    const piece = GRASS_PATCH / PIECES;
+    const reach = piece * 0.71 + 1;
+    this.grass.forEach((m, k) => {
+      const wrap = (at: number, eyeAt: number): number => at - GRASS_PATCH * Math.round((at - eyeAt) / GRASS_PATCH);
+      const x = wrap(((k % PIECES) + 0.5) * piece, eye.x);
+      const z = wrap((Math.floor(k / PIECES) + 0.5) * piece, eye.z);
+      let seen = false;
+      for (let i = -1; i <= 1 && !seen; i++)
+        for (let j = -1; j <= 1 && !seen; j++) {
+          const [a, b] = [x + i * GRASS_PATCH, z + j * GRASS_PATCH];
+          seen = Math.hypot(a - eye.x, b - eye.z) < 31 + reach && !sight.aside(a, b, reach);
+        }
+      m.visible = this.shown && seen;
+    });
+  }
+
+  /** While the picture of shadows is drawn, also what stands behind you counts. */
+  set shadows(on: boolean) {
+    for (const l of this.layers) for (const h of l.herds) h.shadows = on;
+  }
+
+  private shown = true;
+  get visible(): boolean {
+    return this.shown;
+  }
   set visible(on: boolean) {
-    this.grass.visible = on;
-    for (const l of this.layers) for (const m of l.meshes) m.visible = on;
+    this.shown = on;
+    for (const m of this.grass) m.visible = on;
+    for (const l of this.layers) for (const h of l.herds) h.visible = on;
   }
 
   /** Fewer plants and less grass for slow machines; `k` 0..1. */
   thin(k: number): void {
     if (k === this.growth) return;
     this.growth = k;
-    (this.grass.geometry as InstancedBufferGeometry).instanceCount = Math.round(GRASS * k);
+    for (const m of this.grass) m.geometry.instanceCount = Math.round((GRASS / PIECES ** 2) * k);
     for (const l of this.layers) l.at = '';
   }
 
   dispose(): void {
-    for (const l of this.layers)
-      for (const m of l.meshes) {
-        m.geometry.dispose();
-        m.dispose();
-      }
-    (this.grass.geometry as BufferGeometry).dispose();
+    for (const l of this.layers) for (const h of l.herds) h.dispose();
+    for (const m of this.grass) m.geometry.dispose();
+    this.cards?.dispose();
   }
 }

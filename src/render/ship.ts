@@ -1,6 +1,7 @@
 import { AdditiveBlending, BufferAttribute, BufferGeometry, CustomBlending, CylinderGeometry, DoubleSide, FrontSide, Group, Mesh, OneFactor, OneMinusSrcAlphaFactor, type IUniform, type ShaderMaterial } from 'three';
 import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { RGB } from '../data/ground';
+import { trimSheet } from './trimSheet';
 import { CABIN, ENGINE, GLASS, GLASS_F, LAMP, METAL, NOZZLE, PAINT, SCREEN, PLUME_F, PLUME_V, SHIP_F, SHIP_V } from './shipShaders';
 
 /** One slice through a part, across its length. */
@@ -287,7 +288,7 @@ export class ShipModel {
   private readonly heat: IUniform<number> = { value: 0 };
 
   constructor(uniforms: Record<string, IUniform>, material: (v: string, f: string, extra: object) => ShaderMaterial) {
-    const skin = material(SHIP_V, SHIP_F, { uniforms: { ...uniforms, uThrust: this.thrust, uHeat: this.heat } });
+    const skin = material(SHIP_V, SHIP_F, { uniforms: { ...uniforms, uThrust: this.thrust, uHeat: this.heat, uSheet: { value: trimSheet() } } });
     this.legs = new Mesh(legs(), skin);
     const glass = new Mesh(canopy(), material(SHIP_V, GLASS_F, {
       uniforms: { ...uniforms, uThrust: this.thrust, uHeat: this.heat },

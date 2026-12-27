@@ -28,14 +28,11 @@ describe('ground', () => {
     });
   });
   it('covers the place where you stand with the finest tile, once each', () => {
-    const tiles = new TileField(new HeightField(terrainOf('ice', null, 6000), 3), new MeshBasicMaterial(), 0);
+    const tiles = new TileField(new HeightField(terrainOf('ice', null, 6000), 3), { near: new MeshBasicMaterial(), far: new MeshBasicMaterial() }, 0);
     let n = 0;
     while (!tiles.update(1234, -567, 50) && n++ < 500);
-    const over = tiles.group.children.filter((m) => m.visible && 1234 >= m.position.x && -567 >= m.position.z).filter((m) => {
-      const g = (m as unknown as { geometry: { attributes: { position: { array: Float32Array } } } }).geometry.attributes.position.array;
-      const size = Math.max(...g.filter((_, i) => i % 3 === 0));
-      return 1234 < m.position.x + size && -567 < m.position.z + size;
-    });
+    const over = tiles.squares.filter((t) => 1234 >= t.x && -567 >= t.z && 1234 < t.x + t.size && -567 < t.z + t.size);
+    expect(over[0].size).toBe(40);
     expect(over).toHaveLength(1);
     tiles.dispose();
   });

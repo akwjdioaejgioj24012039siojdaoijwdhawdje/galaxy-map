@@ -2,10 +2,11 @@ import {
   BoxGeometry, BufferGeometry, CanvasTexture, Color, CylinderGeometry, DirectionalLight, DoubleSide, Float32BufferAttribute, Group, HemisphereLight, IcosahedronGeometry, LatheGeometry, Mesh, MeshBasicMaterial,
   MeshStandardMaterial, PCFShadowMap, PMREMGenerator, RepeatWrapping, Scene, SphereGeometry, SRGBColorSpace, TorusGeometry, Vector2, Vector3, type Material, type Texture, type WebGLRenderer,
 } from 'three';
-import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { SmallBody } from '../data/smallBodies';
 import type { CraftModel } from '../data/spacecraft';
 import { mulberry32 } from '../gen/rng';
+import { onStrip, trimSheet, type Strip } from './trimSheet';
 
 type P = [number, number, number];
 
@@ -89,9 +90,20 @@ class Kit {
     }
     return m;
   }
-  get white(): Material { return this.mat(0xd2d1cd, 0.05, 0.55); }
-  get grey(): Material { return this.mat(0x85888e, 0.45, 0.5); }
-  get dark(): Material { return this.mat(0x24262b, 0.35, 0.6); }
+  /** Plain metal skin: its plates, vents and rivets come from the sheet that everything here shares. */
+  private skin(color: number, metal: number, rough: number): Material {
+    const m = this.mat(color, metal, rough, { normalMap: trimSheet(), normalScale: new Vector2(1.3, 1.3) });
+    m.userData.trim = true;
+    // the sheet's fourth value is how bright the paint is: dark in seams, a little different from plate to plate
+    m.onBeforeCompile = (s) => {
+      s.fragmentShader = s.fragmentShader.replace('#include <map_fragment>', '#include <map_fragment>\n  diffuseColor.rgb *= 0.3 + 0.8 * texture2D(normalMap, vNormalMapUv).a;');
+    };
+    m.customProgramCacheKey = () => 'trim';
+    return m;
+  }
+  get white(): Material { return this.skin(0xd2d1cd, 0.05, 0.55); }
+  get grey(): Material { return this.skin(0x85888e, 0.45, 0.5); }
+  get dark(): Material { return this.skin(0x24262b, 0.35, 0.6); }
   get black(): Material { return this.mat(0x0c0d10, 0.2, 0.75); }
   private foil(color: number): Material {
     const key = `foil${color}`;
@@ -123,12 +135,53 @@ class Kit {
   }
 
   add(g: BufferGeometry, m: Material, at: P = [0, 0, 0], turn: P = [0, 0, 0], into: Group = this.root): Mesh {
+    if (m.userData.trim) this.trim(g);
     const x = new Mesh(g, m);
     x.position.set(...at);
     x.rotation.set(...turn);
     into.add(x);
     return x;
   }
+  /** Pick the strip that suits a part: plates for what is broad, vents for what is small and square, a riveted band for rods and rings. */
+  private trim(g: BufferGeometry): void {
+    const { parameters: q, type } = g as BufferGeometry & { parameters: Record<string, number> };
+    let [strip, along]: [Strip, number] = ['plates', 1];
+    if (type === 'BoxGeometry') {
+      const [small, , big] = [q.width, q.height, q.depth].sort((a, b) => a - b);
+      [strip, along] = big > 0.4 ? ['plates', big * 0.9] : small > 0.06 ? ['vents', 0.25] : ['small', Math.max(0.1, big)];
+    } else if (type === 'CylinderGeometry') {
+      const r = Math.max(q.radiusTop, q.radiusBottom);
+      [strip, along] = r < 0.03 ? ['band', 0.25] : q.height > r ? ['plates', Math.max(1, Math.round(r * 5))] : ['small', 1];
+    } else if (type === 'TorusGeometry') [strip, along] = ['band', 2];
+    onStrip(g, strip, along, this.parts++ * 0.37);
+  }
+  private parts = 0;
+
+  /** All parts of one material in one piece, so that a craft of hundreds of parts is drawn in a handful of goes. */
+  weld(): void {
+    this.root.updateMatrixWorld(true);
+    const back = this.root.matrixWorld.clone().invert();
+    const lots = new Map<Material, BufferGeometry[]>();
+    this.root.traverse((o) => {
+      const m = o as Mesh;
+      if (!m.isMesh) return;
+      const g = m.geometry.index ? m.geometry.clone() : mergeVertices(m.geometry);
+      g.applyMatrix4(m.matrixWorld).applyMatrix4(back);
+      if (m.matrixWorld.determinant() < 0) g.index!.array.reverse(); // mirrored parts would be inside out
+      for (const name of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(name)) g.deleteAttribute(name);
+      if (!g.getAttribute('uv')) g.setAttribute('uv', new Float32BufferAttribute(new Float32Array(g.getAttribute('position').count * 2), 2));
+      const lot = lots.get(m.material as Material);
+      if (lot) lot.push(g);
+      else lots.set(m.material as Material, [g]);
+      m.geometry.dispose();
+    });
+    this.root.clear();
+    for (const [m, parts] of lots) {
+      this.root.add(new Mesh(mergeGeometries(parts), m));
+      for (const g of parts) g.dispose();
+    }
+  }
+
   box(s: P, m: Material, at?: P, turn?: P, into?: Group): Mesh { return this.add(new BoxGeometry(...s), m, at, turn, into); }
   tube(r: number, len: number, m: Material, at?: P, turn?: P, r2 = r, sides = 28, into?: Group): Mesh { return this.add(new CylinderGeometry(r2, r, len, sides), m, at, turn, into); }
   /** a rod between two points */
@@ -459,6 +512,7 @@ export class CraftObject {
     }
     this.kit = new Kit();
     BUILD[model](this.kit);
+    this.kit.weld();
     this.body.add(this.kit.root);
     // one part throws a soft shadow on the next
     this.kit.root.traverse((m) => (m.castShadow = m.receiveShadow = true));

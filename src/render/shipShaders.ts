@@ -1,3 +1,4 @@
+import { SHEET_GLSL, STRIPS } from './trimSheet';
 import { HEAD_F, HEAD_V, LIT, SHADOW_F } from './surfaceShaders';
 
 /** Kinds of surface, in the fourth value of aColor. */
@@ -17,7 +18,9 @@ varying vec3 vN;
 varying vec3 vO;
 varying vec3 vNo;
 varying vec4 vColor;
+flat varying mat3 vTurn;
 void main() {
+  vTurn = mat3(modelMatrix);
   vec4 w = modelMatrix * vec4(position, 1.0);
   vP = w.xyz;
   vO = position;
@@ -72,20 +75,11 @@ varying vec3 vN;
 varying vec3 vO;
 varying vec3 vNo;
 varying vec4 vColor;
+flat varying mat3 vTurn;
 // 1 on a band from a to b, with edges as sharp as the screen allows
 float band(float v, float a, float b, float w) { return smoothstep(a - w, a + w, v) * (1.0 - smoothstep(b - w, b + w, v)); }
 float cell(vec2 c) { return fract(sin(dot(c, vec2(12.9898, 78.233))) * 43758.5453); }
-// seams between panels in rows of different lengths: x the seam, y a number for each panel
-vec2 panels(vec2 p, float px) {
-  float row = floor(p.y);
-  float along = p.x * (0.6 + 0.5 * cell(vec2(row, 3.0))) + cell(vec2(row, 7.0)) * 5.0;
-  vec2 f = vec2(fract(along), fract(p.y));
-  vec2 e = min(f, 1.0 - f);
-  float w = px + 0.009;
-  float seam = 1.0 - min(smoothstep(w * 0.35, w, e.x), smoothstep(w * 0.35, w, e.y));
-  return vec2(seam, cell(vec2(floor(along), row)));
-}
-void main() {
+${SHEET_GLSL}void main() {
   aboveWater(vP);
   vec3 v = normalize(uEye - vP);
   vec3 n = normalize(vN);
@@ -101,6 +95,10 @@ void main() {
   float near = 1.0 - smoothstep(0.008, 0.06, px);
   vec3 col = vColor.rgb;
   float rough = 0.6, metalness = 0.0, coat = 0.0, strip = 0.0;
+  // seams, rivets and small lids come from the sheet that all metal skin here shares; it is read before anything branches
+  vec4 big = sheetAt(flat_ * vec2(0.115, 0.275), ${n(STRIPS.plates[0])}, ${n(STRIPS.plates[1] - STRIPS.plates[0])});
+  vec4 fine = sheetAt(flat_ * vec2(0.3, 0.775) + 0.3, ${n(STRIPS.small[0])}, ${n(STRIPS.small[1] - STRIPS.small[0])});
+  vec4 slits = sheetAt(vec2(vO.z * 0.4, (abs(vO.x) - ${n(ENGINE.x)}) * 1.1 + 0.5), ${n(STRIPS.vents[0])}, ${n(STRIPS.vents[1] - STRIPS.vents[0])});
   if (paint > 0.5) {
     float side = abs(vO.x);
     float light_ = step(0.4, col.r);
@@ -115,11 +113,19 @@ void main() {
     col = mix(col, vec3(0.1), clamp(trim, 0.0, 1.0) * light_);
     // flaps on the trailing edge of the wings
     float hinge = band(vO.z - 0.3 * side, 1.78, 1.83, px * 0.5 + 0.004) * step(1.9, side) * step(side, 4.4) * step(0.5, a.y);
-    vec2 big = panels(flat_ * vec2(0.62, 1.1), px * 0.55);
-    vec2 fine = panels(flat_ * vec2(1.9, 3.1) + 3.3, px * 1.6);
-    col *= 0.93 + 0.13 * big.y;
-    col = mix(col, vec3(0.2, 0.21, 0.22), step(0.955, fine.y) * 0.6 * light_);
-    float seam = max(max(big.x, hinge), fine.x * 0.35 * step(0.6, big.y));
+    // vents on top of the engines
+    float vent = step(0.75, vNo.y) * band(vO.z, 2.55, 3.35, 0.01) * step(abs(abs(vO.x) - ${n(ENGINE.x)}), 0.4) * light_;
+    float some = step(0.86, big.a); // small plates on some of the big ones only
+    float shut = 1.0 - smoothstep(0.14, 0.34, big.a);
+    float seam = max(max(shut, hinge), (1.0 - smoothstep(0.14, 0.34, fine.a)) * 0.35 * some) * (1.0 - vent);
+    col *= 0.9 + 0.16 * max(big.a, 0.6);
+    float dull = step(0.955, fine.a) * some;
+    col = mix(col, vec3(0.2, 0.21, 0.22), dull * 0.6 * light_);
+    col = mix(col, vec3(0.3, 0.31, 0.33) * slits.a, vent);
+    // the lean of edges and rivets, laid on whichever side this is
+    vec2 lean = (mix(big.xy + (fine.xy - 0.5) * 0.5 * some, slits.xy, vent) * 2.0 - 1.0) * near;
+    vec3 tilt = a.y > max(a.x, a.z) ? vec3(lean.y, 0.0, lean.x) : a.x > a.z ? vec3(0.0, lean.y, lean.x) : vec3(lean, 0.0);
+    n = normalize(n + 0.55 * (vTurn * tilt));
     // worn paint: grime that runs back from the seams, bare metal on the sharp edges
     float grime = texture(uNoise, vec3(vO.xy * 0.9, vO.z * 0.16)).r;
     float chips = texture(uNoise, vO * 0.9 + 0.4).b;
@@ -129,7 +135,7 @@ void main() {
     col *= 1.0 - 0.55 * (1.0 - smoothstep(-6.2, -4.9, vO.z + 0.5 * grime));
     col *= 1.0 - 0.6 * seam * mix(0.12, 1.0, near);
     // lacquer over the paint, dull where it is worn or dirty
-    rough = mix(0.62, 0.42, light_) + 0.2 * (grime - 0.5) + 0.15 * step(0.955, fine.y);
+    rough = mix(0.62, 0.42, light_) + 0.2 * (grime - 0.5) + 0.15 * dull;
     float bare_ = smoothstep(0.66, 0.7, chips) * near * light_;
     metalness = 0.8 * bare_;
     coat = light_ * (1.0 - bare_) * (1.0 - 0.45 * smoothstep(0.3, 0.7, grime)) * (1.0 - seam * near);
