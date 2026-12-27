@@ -1,6 +1,6 @@
 import {
   BoxGeometry, BufferGeometry, CanvasTexture, Color, CylinderGeometry, DirectionalLight, DoubleSide, Float32BufferAttribute, Group, HemisphereLight, IcosahedronGeometry, LatheGeometry, Mesh, MeshBasicMaterial,
-  MeshStandardMaterial, PMREMGenerator, RepeatWrapping, Scene, SphereGeometry, SRGBColorSpace, TorusGeometry, Vector2, Vector3, type Material, type Texture, type WebGLRenderer,
+  MeshStandardMaterial, PCFShadowMap, PMREMGenerator, RepeatWrapping, Scene, SphereGeometry, SRGBColorSpace, TorusGeometry, Vector2, Vector3, type Material, type Texture, type WebGLRenderer,
 } from 'three';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { SmallBody } from '../data/smallBodies';
@@ -9,9 +9,11 @@ import { mulberry32 } from '../gen/rng';
 
 type P = [number, number, number];
 
-/** What shiny things mirror: black space, a sun and a bright planet below. */
+/** What shiny things mirror: the real sky from here, a sun and a bright planet below. */
 let mirrored: Texture | null = null;
-export function mirrorSpace(r: WebGLRenderer): void {
+export function mirrorSpace(r: WebGLRenderer, sky: Texture | null): void {
+  r.shadowMap.enabled = true;
+  r.shadowMap.type = PCFShadowMap;
   if (mirrored) return;
   const s = new Scene();
   const ball = (x: number, y: number, z: number, size: number, c: number, k: number): void => {
@@ -19,7 +21,8 @@ export function mirrorSpace(r: WebGLRenderer): void {
     m.position.set(x, y, z);
     s.add(m);
   };
-  s.background = new Color(0.012, 0.013, 0.018);
+  s.background = sky ?? new Color(0.012, 0.013, 0.018);
+  s.backgroundIntensity = sky ? 0.7 : 1;
   ball(-6, 4, 5, 1.6, 0xfff1dd, 6);
   ball(0, -11, 0, 8.2, 0x5f86b8, 0.55);
   ball(7, 3, -5, 2.6, 0x8fa4c8, 0.28);
@@ -457,6 +460,15 @@ export class CraftObject {
     this.kit = new Kit();
     BUILD[model](this.kit);
     this.body.add(this.kit.root);
+    // one part throws a soft shadow on the next
+    this.kit.root.traverse((m) => (m.castShadow = m.receiveShadow = true));
+    this.sun.castShadow = true;
+    const { shadow } = this.sun;
+    shadow.mapSize.set(2048, 2048);
+    Object.assign(shadow.camera, { left: -2.6, right: 2.6, top: 2.6, bottom: -2.6, near: 5, far: 15 });
+    shadow.radius = 3;
+    shadow.normalBias = 0.012;
+    shadow.bias = -0.0006;
     this.group.add(this.sun, this.sun.target, new HemisphereLight(0x8fa9d6, 0x46525f, b.craft!.nearEarthKm && b.craft!.nearEarthKm < 1e5 ? 0.75 : 0.6));
     this.pointing();
   }

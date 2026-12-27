@@ -33,10 +33,14 @@ void main() {
   // small bumps: tilt the surface by the slope of the noise
   float e = 0.05;
   vec3 slope = vec3(fbm(q + vec3(e, 0.0, 0.0), 4), fbm(q + vec3(0.0, e, 0.0), 4), fbm(q + vec3(0.0, 0.0, e), 4)) - fbm(q, 4);
-  vec3 N = normalize(normalize(vN) - slope * 3.2);
+  vec3 N = normalize(normalize(vN) - slope * 2.4);
+  // gravel up close, and less light in the pits
+  float grit = snoise(vP * 95.0 + uSeed) * (1.0 - smoothstep(0.004, 0.014, length(fwidth(vP))));
+  N = normalize(N + 0.35 * grit * (hash33(floor(vP * 95.0)) - 0.5));
+  float pit = mix(0.78, 1.04, smoothstep(-0.5, 0.25, n)) * (1.0 + 0.1 * grit);
   float light = max(0.0, dot(N, uLightDir)) * smoothstep(-0.15, 0.2, dot(normalize(vN), uLightDir));
   vec3 c = uColor * (0.95 + 0.5 * n) * (0.9 + 0.25 * snoise(vP * 2.0 + uSeed));
-  gl_FragColor = vec4(c * uLightColor * (2.1 * light + 0.025), 1.0);
+  gl_FragColor = vec4(c * uLightColor * (1.5 * light + 0.025) * pit, 1.0);
   #include <logdepthbuf_fragment>
 }
 `;

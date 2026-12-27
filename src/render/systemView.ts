@@ -901,7 +901,23 @@ export class SystemView {
   }
 
   private draw(dt: number): void {
-    this.host.post.view(this.mode === 'surface' ? 'ground' : 'space', () => this.drawView(dt));
+    this.host.post.view(this.mode === 'surface' ? 'ground' : 'space', () => {
+      this.drawView(dt);
+      this.finish();
+    });
+  }
+
+  /** Tell the finishing touches where the sun is and what moves. */
+  private finish(): void {
+    const { post } = this.host;
+    if (this.mode === 'surface') {
+      this.surface.finish(post);
+      return;
+    }
+    const at = this.mode === 'system' ? this.tmp.set(0, 0, 0) : this.mode === 'planet' ? this.planetView.starAt(this.tmp) : null;
+    if (!at) return;
+    at.project(this.camera);
+    if (at.z < 1) post.sun = { x: at.x * 0.5 + 0.5, y: at.y * 0.5 + 0.5, strength: this.mode === 'planet' ? 0.5 : 0.35, fade: 7 };
   }
 
   private drawView(dt: number): void {

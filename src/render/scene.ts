@@ -599,6 +599,8 @@ export class App {
       this.glow?.render(this.renderer, this.camera);
       this.objects?.render(this.renderer, this.camera);
       this.renderer.render(this.scene, this.camera);
+      const c = this.controls;
+      this.post.motion = { camera: this.camera, turn: 0.45, rush: Math.min(1, 0.6 * c.drive + c.warp), keep: 0.25 };
     });
   };
 

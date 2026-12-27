@@ -1,4 +1,4 @@
-import { BufferGeometry, Color, type CubeTexture, Float32BufferAttribute, Group, LineBasicMaterial, LineLoop, Scene, type Object3D, type PerspectiveCamera, Vector2, Vector3, type WebGLRenderer } from 'three';
+import { BufferGeometry, Color, type CubeTexture, Float32BufferAttribute, Group, LineBasicMaterial, LineLoop, Scene, type Object3D, type PerspectiveCamera, Vector2, Vector3, type Texture, type WebGLRenderer } from 'three';
 import { PLANET_CLASS_LABELS, planetSeed, solarTypeLabel } from '../core/planetClass';
 import { UNKNOWN, type InfoRow } from '../ui/infoPanel';
 import { el, factNodes } from '../ui/plain';
@@ -267,7 +267,7 @@ export class PlanetView {
   open(model: SystemModel, p: SysPlanet, toStar: Vector3, light: Color, viewDir: Vector3, moon?: Moon): Scene {
     this.close();
     const small = p.small;
-    if (small?.craft) mirrorSpace(this.renderer);
+    if (small?.craft) mirrorSpace(this.renderer, this.scene.background as Texture | null);
     const planet = small?.craft
       ? new CraftObject(small, true)
       : small
@@ -496,6 +496,11 @@ export class PlanetView {
     if (this.hovered < 0) return this.orbit?.hover(x, y) ? '' : null;
     this.orbit?.clearHover();
     return this.spots[this.hovered].moon;
+  }
+
+  /** Where its star is drawn. */
+  starAt(out: Vector3): Vector3 | null {
+    return this.star ? out.copy(this.star.group.position) : null;
   }
 
   /** The real sky from here instead of invented stars. */

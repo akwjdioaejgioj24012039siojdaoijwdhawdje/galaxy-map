@@ -1,5 +1,5 @@
 import {
-  AdditiveBlending, DepthTexture, FloatType, HalfFloatType, LinearFilter, Mesh, NoBlending, OrthographicCamera, PlaneGeometry, Scene, ShaderMaterial, SRGBColorSpace, Vector2, WebGLRenderTarget, type Texture, type WebGLRenderer,
+  AdditiveBlending, DepthTexture, FloatType, HalfFloatType, LinearFilter, Matrix3, Matrix4, Mesh, NoBlending, OrthographicCamera, PlaneGeometry, Quaternion, Scene, ShaderMaterial, SRGBColorSpace, Vector2, WebGLRenderTarget, type PerspectiveCamera, type Texture, type WebGLRenderer,
 } from 'three';
 
 /** The finishing touches on every picture: a soft glow around what is bright, smooth edges, a little contrast and fine
@@ -36,10 +36,31 @@ export interface Lens {
   /** more samples, for a picture that is kept */
   fine: boolean;
 }
+/** A sun in the picture that throws shafts of light past whatever stands in front of it. */
+export interface Shafts {
+  /** its place, 0..1 from the lower left; it may lie outside the picture */
+  x: number;
+  y: number;
+  /** 0..1 */
+  strength: number;
+  /** how quickly they fade away from it; air carries them far, space hardly */
+  fade?: number;
+}
+
+/** What smears when the camera turns or races ahead, as it does on film. */
+export interface Motion {
+  camera: PerspectiveCamera;
+  /** how much turning smears, 0..1 */
+  turn: number;
+  /** how much speed smears, 0..1 */
+  rush: number;
+  /** the middle stays sharp, out to this far (1: the edge) */
+  keep: number;
+}
 export const LOOKS = {
-  galaxy: { glow: 1.1, from: 0.2, points: true, contrast: 0, smooth: false, shade: [1, 1, 1], light: [1, 1, 1], vivid: 0.35, calm: 0 },
-  space: { glow: 0.8, from: 0.62, points: false, contrast: 0.12, smooth: true, shade: [0.96, 1, 1.06], light: [1.02, 1.01, 0.98], vivid: 0.14, calm: 0 },
-  ground: { glow: 0.5, from: 0.8, points: false, contrast: 0.22, smooth: true, shade: [0.93, 0.99, 1.12], light: [1.05, 1.01, 0.95], vivid: 0.06, calm: 0.3 },
+  galaxy: { glow: 1.1, from: 0.2, points: true, contrast: 0.06, smooth: false, shade: [0.95, 0.99, 1.08], light: [1.02, 1, 0.97], vivid: 0.35, calm: 0 },
+  space: { glow: 0.8, from: 0.62, points: false, contrast: 0.2, smooth: true, shade: [0.92, 0.99, 1.1], light: [1.04, 1.01, 0.96], vivid: 0.18, calm: 0 },
+  ground: { glow: 0.5, from: 0.8, points: false, contrast: 0.3, smooth: true, shade: [0.9, 0.99, 1.14], light: [1.06, 1.01, 0.93], vivid: 0.08, calm: 0.45 },
 } as const satisfies Record<string, Look>;
 export type LookName = keyof typeof LOOKS;
 
@@ -162,6 +183,30 @@ void main() {
   gl_FragColor = vec4(sum / all, 1.0);
 }
 `;
+/** Light smeared away from the sun: dark things in front of it leave dark lanes. Drawn small. */
+const SHAFTS = /* glsl */ `
+uniform sampler2D tMap;
+uniform vec2 uSunAt;
+uniform float uWide; // width over height
+uniform float uFade;
+varying vec2 vUv;
+void main() {
+  vec2 way = uSunAt - vUv;
+  // only the last stretch counts, so spend every look there
+  float from = max(0.0, 1.0 - 0.42 / max(length(way * vec2(uWide, 1.0)), 1e-3));
+  vec3 sum = vec3(0.0);
+  for (int i = 0; i < 28; i++) {
+    float t = mix(from, 1.0, (float(i) + 0.5) / 28.0);
+    vec2 at = vUv + way * t;
+    vec2 off = (at - uSunAt) * vec2(uWide, 1.0);
+    vec2 in_ = step(vec2(0.0), at) * step(at, vec2(1.0));
+    // only what shines near the sun, not every bright thing on the way
+    sum += texture2D(tMap, at).rgb * exp(-dot(off, off) * 22.0) * (0.25 + 0.75 * t) * in_.x * in_.y;
+  }
+  vec2 far = way * vec2(uWide, 1.0);
+  gl_FragColor = vec4(sum / 28.0 * (1.0 - from) * exp(-dot(far, far) * uFade), 1.0);
+}
+`;
 const FINISH = /* glsl */ `
 uniform sampler2D tMap;
 uniform sampler2D tGlow;
@@ -171,11 +216,35 @@ uniform vec3 uShade;
 uniform vec3 uLight;
 uniform float uVivid;
 uniform float uCalm;
+uniform sampler2D tShafts;
+uniform float uShafts;
+uniform float uSmear;  // 0: nothing moves
+uniform mat3 uBack;    // from this view to the one a moment ago
+uniform vec4 uLens;    // how the camera projects: scale x, y and shift x, y
+uniform float uRush, uKeep;
 varying vec2 vUv;
+vec2 smear() {
+  vec2 at = vUv * 2.0 - 1.0;
+  vec3 before = uBack * vec3((at + uLens.zw) / uLens.xy, -1.0);
+  vec2 was = before.xy * uLens.xy / max(-before.z, 0.1) - uLens.zw;
+  float r = length(at);
+  vec2 v = ((at - was) * uSmear + at * uRush) * 0.5 * smoothstep(uKeep, uKeep + 0.45, r);
+  float l = length(v);
+  return v * min(1.0, 0.03 / max(l, 1e-5));
+}
 void main() {
+  float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
   vec3 c = min(texture2D(tMap, vUv).rgb, 1.0);
+  if (uSmear > 0.0) {
+    vec2 v = smear();
+    if (dot(v, v) > 4e-7) {
+      for (int i = 0; i < 9; i++) c += min(texture2D(tMap, vUv + v * ((float(i) + n) / 9.0 - 0.5)).rgb, 1.0);
+      c *= 0.1;
+    }
+  }
   vec3 g = texture2D(tGlow, vUv).rgb * uGlow;
   c += (1.0 - exp(-g)) * (1.0 - c);
+  if (uShafts > 0.0) c += (1.0 - exp(-texture2D(tShafts, vUv).rgb * uShafts)) * (1.0 - c);
   // greens that glare
   float over = max(0.0, c.g - max(c.r, c.b)) * uCalm;
   c += over * vec3(0.3, -0.7, 0.1);
@@ -186,10 +255,10 @@ void main() {
   c = max(mix(vec3(grey), c, 1.0 + uVivid * (1.0 - full)), 0.0);
   c *= mix(uShade, uLight, smoothstep(0.08, 0.7, grey));
   c = min(c, 1.0);
+  // a film curve: dark parts sink a little, bright ones roll off softly
   c = mix(c, c * c * (3.0 - 2.0 * c), uContrast);
   vec2 p = vUv - 0.5;
   c *= 1.0 - 0.32 * uContrast * smoothstep(0.12, 0.5, dot(p, p));
-  float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
   gl_FragColor = vec4(c + (n - 0.5) / 255.0, 1.0);
 }
 `;
@@ -201,6 +270,18 @@ export class Post {
   lens: Lens | null = null;
   /** set to be handed the next picture before the glow and the colour changes, 16-bit floats, bottom row first */
   onRaw: ((data: Uint16Array, width: number, height: number) => void) | null = null;
+  /** set before or while a picture is drawn */
+  sun: Shafts | null = null;
+  motion: Motion | null = null;
+  /** what the light of this place does to dark and bright parts, on top of the look */
+  mood: { shade: [number, number, number]; light: [number, number, number] } | null = null;
+  private readonly still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  private readonly before = new Quaternion();
+  private beforeAt = 0;
+  private beforeCamera: PerspectiveCamera | null = null;
+  private readonly turned = new Quaternion();
+  private readonly m4 = new Matrix4();
+  private rays: WebGLRenderTarget | null = null;
   private deep = false;
   private soft: WebGLRenderTarget | null = null;
   private target: WebGLRenderTarget | null = null;
@@ -212,7 +293,8 @@ export class Post {
   private readonly bright = pass(BRIGHT, { uFrom: { value: 1 }, uPoints: { value: 0 } });
   private readonly down = pass(DOWN);
   private readonly up = pass(UP, { uGain: { value: 1 } }, true);
-  private readonly finish = pass(FINISH, { tGlow: { value: null }, uGlow: { value: 1 }, uContrast: { value: 0 }, uShade: { value: null }, uLight: { value: null }, uVivid: { value: 0 }, uCalm: { value: 0 } });
+  private readonly finish = pass(FINISH, { tGlow: { value: null }, uGlow: { value: 1 }, uContrast: { value: 0 }, uShade: { value: null }, uLight: { value: null }, uVivid: { value: 0 }, uCalm: { value: 0 }, tShafts: { value: null }, uShafts: { value: 0 }, uSmear: { value: 0 }, uBack: { value: new Matrix3() }, uLens: { value: [1, 1, 0, 0] }, uRush: { value: 0 }, uKeep: { value: 0 } });
+  private readonly shafts = pass(SHAFTS, { uSunAt: { value: new Vector2() }, uWide: { value: 1 }, uFade: { value: 1 } });
   private readonly focus = pass(FOCUS_F, { tDepth: { value: null }, uFocus: { value: new Vector2() }, uFar: { value: 1 }, uMost: { value: 0 }, uTaps: { value: 30 } }, false, FOCUS_V);
   private readonly size = new Vector2();
   private busy = false;
@@ -228,6 +310,7 @@ export class Post {
     const lens = name === 'ground' && this.lens && this.lens.blur > 0 ? this.lens : null;
     if ((this.level < 1 && !lens && !this.onRaw) || this.busy || r.getRenderTarget()) return draw();
     const look: Look = LOOKS[name];
+    this.sun = this.motion = this.mood = null;
     r.getDrawingBufferSize(this.size);
     this.fit(this.size.x, this.size.y, look.smooth && this.level > 1, !!lens);
     const target = this.target!;
@@ -252,11 +335,62 @@ export class Post {
     u.tGlow.value = this.chain[0].texture;
     u.uGlow.value = look.glow;
     u.uContrast.value = look.contrast;
-    u.uShade.value = look.shade;
-    u.uLight.value = look.light;
+    const mood = this.mood as Post['mood'];
+    u.uShade.value = mood ? look.shade.map((v, i) => v * mood.shade[i]) : look.shade;
+    u.uLight.value = mood ? look.light.map((v, i) => v * mood.light[i]) : look.light;
+    u.uShafts.value = this.light(look);
+    u.tShafts.value = this.rays?.texture ?? null;
+    this.move();
     u.uVivid.value = look.vivid;
     u.uCalm.value = look.calm;
     this.run(this.finish, picture.texture, picture.width, picture.height, null);
+  }
+
+  /** Shafts of light, from the bright parts that the glow has found. Gives their strength. */
+  private light(look: Look): number {
+    const s = this.sun as Shafts | null;
+    if (!s || s.strength < 0.02 || Math.abs(s.x - 0.5) > 0.95 || Math.abs(s.y - 0.5) > 0.95) return 0;
+    const from = this.chain[2];
+    this.rays ??= new WebGLRenderTarget(from.width, from.height, { depthBuffer: false });
+    const u = this.shafts.uniforms;
+    (u.uSunAt.value as Vector2).set(s.x, s.y);
+    u.uWide.value = from.width / from.height;
+    u.uFade.value = s.fade ?? 1.6;
+    this.run(this.shafts, from.texture, from.width, from.height, this.rays);
+    // fades as the sun leaves the picture
+    const out = Math.max(Math.abs(s.x - 0.5), Math.abs(s.y - 0.5));
+    return s.strength * Math.min(1, Math.max(0, (0.95 - out) / 0.4)) * (look.points ? 0.5 : 1) * 5;
+  }
+
+  /** How the camera has turned since the picture before. */
+  private move(): void {
+    const u = this.finish.uniforms;
+    const m = this.motion as Motion | null;
+    u.uSmear.value = u.uRush.value = 0;
+    const now = performance.now();
+    const gap = now - this.beforeAt;
+    this.beforeAt = now;
+    if (!m) {
+      this.beforeCamera = null;
+      return;
+    }
+    const q = m.camera.quaternion;
+    if (this.beforeCamera === m.camera && gap < 120 && !this.still && !this.onRaw && !this.lens) {
+      // as long as a film camera's shutter is open, however fast the pictures come
+      const open = Math.min(1, 16.7 / Math.max(1, gap)) * 0.55;
+      this.turned.copy(this.before).invert().multiply(q);
+      const angle = 2 * Math.acos(Math.min(1, Math.abs(this.turned.w)));
+      if (angle * m.turn > 0.0015 || m.rush > 0.01) {
+        (u.uBack.value as Matrix3).setFromMatrix4(this.m4.makeRotationFromQuaternion(this.turned));
+        const e = m.camera.projectionMatrix.elements;
+        u.uLens.value = [e[0], e[5], e[8], e[9]];
+        u.uSmear.value = Math.max(1e-4, open * m.turn * (angle < 0.5 ? 1 : 0));
+        u.uRush.value = 0.035 * m.rush;
+        u.uKeep.value = m.keep;
+      }
+    }
+    this.before.copy(q);
+    this.beforeCamera = m.camera;
   }
 
   private blur(from: WebGLRenderTarget, to: WebGLRenderTarget, lens: Lens): void {
@@ -312,6 +446,8 @@ export class Post {
     this.target?.depthTexture?.dispose();
     this.target?.dispose();
     this.soft?.dispose();
+    this.rays?.dispose();
+    this.rays = null;
     this.soft = null;
     this.target = null;
     for (const t of this.chain.splice(0)) t.dispose();

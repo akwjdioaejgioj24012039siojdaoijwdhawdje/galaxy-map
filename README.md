@@ -23,7 +23,7 @@ A 3D map of the Milky Way, and of the galaxies around it, that runs in the brows
 | Surfaces of 8 more moons (Deimos, Mimas, Proteus and Uranus's five) | **Generated**; the moons are real |
 | Every other planet's surface | **Generated** from size, mass, temperature and star |
 
-Fly a ship down through the clouds to any rocky world, land, walk around and take off again. Worlds with air have weather, and worlds that might support life have invented plants. From the ground, the stars, the size of the sun and the moons or planets in the sky are worked out from real positions; what the ground looks like is generated.
+Fly a ship down through the clouds to any rocky world, land, walk around and take off again. Worlds with air have weather, and worlds that might support life have invented plants. From the ground, the stars, the size of the sun and the moons or planets in the sky are worked out from real positions; what the ground looks like is generated. Water mirrors the shore and the sky, ice shines, and the ship has headlights for the night.
 
 Things to try:
 

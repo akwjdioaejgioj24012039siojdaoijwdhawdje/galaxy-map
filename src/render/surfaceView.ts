@@ -3,7 +3,9 @@ import {
   BackSide,
   BufferAttribute,
   BufferGeometry,
+  AdditiveBlending,
   Color,
+  ConeGeometry,
   CustomBlending,
   DepthTexture,
   DoubleSide,
@@ -27,6 +29,7 @@ import {
   UnsignedIntType,
   Vector2,
   Vector3,
+  Vector4,
   WebGLRenderTarget,
   type CubeTexture,
   type IUniform,
@@ -47,7 +50,9 @@ import { noiseVolumeSmooth } from './noiseTexture';
 import { planetLook, PlanetObject } from './planetMaterial';
 import { Motes, motesFor } from './motes';
 import { Plants } from './plants';
+import type { Post } from './post';
 import { ShipModel } from './ship';
+import { BEAM_AIR_F, BEAM_AIR_V } from './shipShaders';
 import { Trails } from './trails';
 import { solarMap } from './solarMaps';
 import { AIR_F, DECK_F, DEPTH_F, DEPTH_V, GROUND_F, GROUND_V, LIQUID_F, LIQUID_V, ROCKS_F, ROCKS_V, SKY_V, STARS_F } from './surfaceShaders';
@@ -159,6 +164,12 @@ export class SurfaceView {
   private readonly sky = new Scene();
   private readonly shadow: WebGLRenderTarget;
   private readonly depthMaterial: ShaderMaterial;
+  /** what the water mirrors */
+  private readonly mirror = new WebGLRenderTarget(8, 8);
+  private readonly mirrorCamera = new PerspectiveCamera(FOV, 1, 0.08, 600000);
+  private shoreAt = '';
+  private shore = false;
+  private beams: Group | null = null;
   private readonly u: Record<string, IUniform>;
   private field: HeightField | null = null;
   private tiles: TileField | null = null;
@@ -282,6 +293,14 @@ export class SurfaceView {
       uHaze: { value: new Color() },
       uFlash: { value: 0 },
       uBolt: { value: new Vector3(1, 0, 0) },
+      uMirror: { value: -1e6 },
+      uReflection: { value: this.mirror.texture },
+      uReflect: { value: new Matrix4() },
+      uReflects: { value: 0 },
+      uLampAt: { value: new Vector4() },
+      uLampDir: { value: new Vector3(0, 0, -1) },
+      uParked: { value: new Vector4() },
+      uBeam: { value: 0 },
     };
     this.depthMaterial = new ShaderMaterial({ vertexShader: DEPTH_V, fragmentShader: DEPTH_F, uniforms: this.u });
     this.panel = el('aside', 'hud planet-panel surface-panel');
@@ -383,6 +402,20 @@ export class SurfaceView {
     this.ship = new ShipModel(u, mat);
     this.trails = new Trails(u, mat, this.spray);
     this.scene.add(this.ship.group, this.trails.group);
+    // two headlights; their beams show where there is air to light up
+    this.beams = new Group();
+    const cone = new ConeGeometry(1, 1, 40, 1, true).translate(0, -0.5, 0).rotateX(Math.PI / 2);
+    const beam = mat(BEAM_AIR_V, BEAM_AIR_F, { transparent: true, depthWrite: false, side: DoubleSide, blending: AdditiveBlending });
+    for (const side of [-1, 1]) {
+      const m = new Mesh(cone, beam);
+      m.position.set(side * 0.55, -0.1, -5.2);
+      m.scale.set(9, 9, 62);
+      m.rotation.x = -0.1;
+      m.layers.set(1); // throws no shadow
+      m.frustumCulled = false;
+      this.beams.add(m);
+    }
+    this.ship.group.add(this.beams);
 
     // sky: stars, then moons and planets, then the air over them
     const dome = new SphereGeometry(900, 48, 32);
@@ -493,6 +526,9 @@ export class SurfaceView {
     this.ship?.dispose();
     this.trails?.dispose();
     this.deck?.mesh.geometry.dispose();
+    this.beams?.children.forEach((m) => (m as Mesh).geometry.dispose());
+    this.beams = null;
+    this.shoreAt = '';
     this.heights = this.plants = this.weather = this.motes = this.ship = this.trails = this.deck = this.flight = this.air = null;
     this.aboard = this.frozen = false;
     this.lead = this.shipButton = this.shipLine = null;
@@ -589,12 +625,113 @@ export class SurfaceView {
     });
     for (const b of this.bodies) b.object.update(clock, time, 0);
     const r = this.renderer;
+    this.lamps();
     this.castShadows();
+    this.drawMirror(up);
     r.render(this.sky, this.skyCamera);
     r.autoClear = false;
     r.clearDepth();
     r.render(this.scene, this.camera);
     r.autoClear = true;
+  }
+
+  /** The ship's headlights come on when it gets dark; under it the ground is in shade. */
+  private lamps(): void {
+    const { u } = this;
+    const f = this.flight!;
+    const sun = (u.uSun.value as Vector3).y;
+    const on = this.aboard ? 1 - smooth(-0.04, 0.1, sun) : 0;
+    const g = this.ship!.group;
+    g.updateMatrixWorld();
+    (u.uLampDir.value as Vector3).set(0, -0.1, -1).normalize().transformDirection(g.matrixWorld);
+    const at = new Vector3(0, -0.1, -5.2).applyMatrix4(g.matrixWorld);
+    (u.uLampAt.value as Vector4).set(at.x, at.y, at.z, on * 2.6);
+    const air = Math.min(1, (u.uVeil.value as number) * 1.6 + (u.uFog.value as number) * 300);
+    u.uBeam.value = on * air * 0.22;
+    this.beams!.visible = on * air > 0.02;
+    (u.uParked.value as Vector4).set(f.x, this.floor(f.x, f.z), f.z, 0.75 * (1 - smooth(3, 16, f.height)));
+  }
+
+  /** The land upside down, for the water. Only near a shore, on machines that have the time for it. */
+  private drawMirror(up: number): void {
+    const { u, liquid } = this;
+    u.uReflects.value = 0;
+    if (!liquid || u.uLava.value || !u.uFine.value || up > 500) return;
+    const sea = this.terrain!.sea!;
+    const key = `${Math.round(this.pos.x / 60)},${Math.round(this.pos.z / 60)}`;
+    if (key !== this.shoreAt) {
+      this.shoreAt = key;
+      this.shore = false;
+      for (let i = 0; i < 40 && !this.shore; i++) {
+        const [a, d] = [i * 2.39996, 30 * i ** 0.9];
+        this.shore = this.field!.height(this.pos.x + Math.cos(a) * d, this.pos.z + Math.sin(a) * d) < sea - 0.3;
+      }
+    }
+    if (!this.shore) return;
+    const r = this.renderer;
+    const size = r.getDrawingBufferSize(new Vector2());
+    const [w, h] = [size.x >> 1, size.y >> 1];
+    if (this.mirror.width !== w || this.mirror.height !== h) this.mirror.setSize(w, h);
+    // the same eye, as far under the water as it is above it, looking up as much as it looks down
+    const c = this.mirrorCamera;
+    const from = this.camera;
+    c.fov = from.fov;
+    c.aspect = from.aspect;
+    c.updateProjectionMatrix();
+    c.position.set(from.position.x, 2 * sea - from.position.y, from.position.z);
+    const look = new Vector3(0, 0, -1).applyQuaternion(from.quaternion);
+    const top = new Vector3(0, 1, 0).applyQuaternion(from.quaternion);
+    look.y *= -1;
+    top.y *= -1;
+    c.up.copy(top.negate());
+    c.lookAt(look.add(c.position));
+    c.updateMatrixWorld();
+    c.layers.set(0);
+    if (this.plants?.visible) c.layers.enable(1);
+    (u.uReflect.value as Matrix4).multiplyMatrices(c.projectionMatrix, c.matrixWorldInverse);
+    const into = r.getRenderTarget();
+    const alpha = r.getClearAlpha();
+    const deck = this.deck?.mesh;
+    const above = deck?.visible;
+    liquid.visible = false;
+    if (deck) deck.visible = false;
+    u.uMirror.value = sea;
+    r.setClearAlpha(0);
+    r.setRenderTarget(this.mirror);
+    r.clear();
+    r.render(this.scene, c);
+    r.setRenderTarget(into);
+    r.setClearAlpha(alpha);
+    u.uMirror.value = -1e6;
+    liquid.visible = true;
+    if (deck) deck.visible = !!above;
+    u.uReflects.value = 1 - smooth(300, 500, up);
+  }
+
+  /** For the finishing touches: where the sun is, what smears, and the mood of the light. */
+  finish(post: Post): void {
+    if (!this.landing) return;
+    const { u, camera } = this;
+    const sun = u.uSun.value as Vector3;
+    const ahead = sun.clone().applyQuaternion(camera.quaternion.clone().invert());
+    if (ahead.z < -0.05 && sun.y > -0.06) {
+      const e = camera.projectionMatrix.elements;
+      const air = Math.min(1, 0.25 + 1.2 * (u.uVeil.value as number));
+      post.sun = {
+        x: 0.5 + (0.5 * ahead.x * e[0]) / -ahead.z, y: 0.5 + (0.5 * ahead.y * e[5]) / -ahead.z,
+        strength: air * (0.45 + 0.55 * (1 - smooth(0.1, 0.5, sun.y))) * ((u.uClouds.value as number) > 0.98 ? 0.2 : 1),
+      };
+    }
+    const f = this.flight!;
+    const fast = this.aboard ? smooth(0.3, 1, f.speed / Math.max(1, f.topSpeed())) : 0;
+    post.motion = { camera, turn: 0.8, rush: this.still ? 0 : fast, keep: this.aboard ? 0.42 : 0 };
+    // shade takes a little of the sky's colour, sunlit parts a little of a low sun's
+    const hue = (c: Color, k: number): RGB => {
+      const l = Math.max(0.05, luma(c.toArray() as RGB));
+      return c.toArray().map((v) => 1 + k * (Math.min(1.8, v / l) - 1)) as RGB;
+    };
+    const day = (u.uVeil.value as number) * smooth(-0.2, 0.1, sun.y);
+    post.mood = { shade: hue(u.uZenith.value as Color, 0.1 * day), light: hue(u.uSunset.value as Color, 0.14 * day * Math.exp(-((sun.y / 0.2) ** 2))) };
   }
 
   // --- the place ---------------------------------------------------------------------------------

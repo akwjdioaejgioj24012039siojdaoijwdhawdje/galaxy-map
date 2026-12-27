@@ -454,8 +454,11 @@ varying vec3 vObj;
 varying vec3 vNormalW;
 varying vec3 vPosW;
 varying vec2 vMapUv;
+varying vec3 vSun; // toward the star, as the turning body sees it
+uniform vec3 uLightDir;
 void main() {
   vMapUv = uv;
+  vSun = normalize(uLightDir * mat3(modelMatrix));
   vObj = normalize(position);
   vNormalW = normalize(mat3(modelMatrix) * normal);
   vec4 w = modelMatrix * vec4(position, 1.0);
@@ -470,6 +473,28 @@ uniform vec3 uLightDir;   // world, toward the star
 uniform vec3 uLightColor;
 uniform float uTime;
 uniform vec3 uSeedOff;
+`;
+
+// rings, as seen from the planet and by the ring itself
+const RING_GLSL = /* glsl */ `
+uniform float uInner, uOuter;
+uniform float uUseRingMap;
+uniform sampler2D uRingMap;
+float ringDensity(float r, out float n) {
+  float u = (r - uInner) / (uOuter - uInner);
+  n = snoise(vec3(u * 38.0, uSeedOff.x, 0.0)) * 0.5 + snoise(vec3(u * 140.0, uSeedOff.y, 1.0)) * 0.3;
+  if (uUseRingMap > 0.5) return u > 0.0 && u < 1.0 ? min(texture2D(uRingMap, vec2(u, 0.5)).a * 1.1, 1.0) : 0.0;
+  float dens = smoothstep(0.0, 0.06, u) * (1.0 - smoothstep(0.9, 1.0, u)) * (0.55 + 0.45 * n);
+  return clamp(dens * (1.0 - 0.85 * exp(-sq((u - 0.63) / 0.025))), 0.0, 1.0); // a Cassini-like gap
+}
+`;
+
+// slopes read off a picture of the surface: how much more light a place gets than a smooth ball would
+const RELIEF_GLSL = /* glsl */ `
+float relief(vec3 o, vec3 sun, float here, float east, float north) {
+  vec3 e = normalize(vec3(o.z, 1e-5, -o.x));
+  return (here - east) * dot(e, sun) + (here - north) * dot(cross(o, e), sun);
+}
 `;
 
 const SURFACE_FRAG = /* glsl */ `
@@ -493,7 +518,12 @@ uniform float uDetail; // 1 in the planet view, lower for small planets
 varying vec3 vObj;
 varying vec3 vNormalW;
 varying vec3 vPosW;
+varying vec3 vSun;
+uniform float uDrift; // how far the clouds are ahead of the ground, in turns
 ${NOISE_GLSL}
+${RING_GLSL}
+${RELIEF_GLSL}
+const vec3 LUM = vec3(0.3, 0.59, 0.11);
 
 vec3 bumpNormal(vec3 n, float h, float strength) {
   vec3 dpdx = dFdx(vPosW), dpdy = dFdy(vPosW);
@@ -520,11 +550,17 @@ void main() {
   float h = 0.0;
   float bump = 0.0;
   float wet = 0.0;
+  float slope = 0.0;
+  float icy = 0.0; // light sinks in and comes out blue; smooth parts shine
   int oct = uDetail > 0.5 ? 6 : 4;
 
   if (uUseMap > 0.5) {
     // ---- real map; fine noise only stands in for detail below the map's resolution ----
     col = texture2D(uMap, vMapUv).rgb;
+    vec2 off = vec2(0.0008, 0.0016) * mix(1.6, 1.0, uDetail);
+    slope = relief(o, vSun, dot(col, LUM), dot(texture2D(uMap, vMapUv + vec2(off.x, 0.0)).rgb, LUM), dot(texture2D(uMap, vMapUv + vec2(0.0, off.y)).rgb, LUM));
+    slope *= uMode == 0 ? (uUseMap > 1.5 ? 1.6 : 3.4) : 1.1;
+    icy = uMode == 0 ? smoothstep(0.62, 0.9, dot(col, LUM)) * smoothstep(-0.02, 0.04, col.b - col.r + 0.03) : 0.0;
     if (uMode == 0) {
       float fine = uDetail > 0.5 ? fbm(o * 45.0, 4) : 0.0;
       if (uUseMap > 1.5) wet = texture2D(uCloudsWater, vMapUv).g;
@@ -589,6 +625,7 @@ void main() {
       float crev = smoothstep(0.62, 0.8, r);
       col = mix(col, vec3(0.22, 0.42, 0.62), crev * 0.75 * uCrevasses);
       bump -= crev * 0.05 * uCrevasses;
+      icy = uCrevasses * (1.0 - 0.5 * crev);
       // faint blue subsurface tint in lowlands
       col = mix(col, vec3(0.55, 0.72, 0.9), (1.0 - e) * 0.3 * uCrevasses);
     }
@@ -619,6 +656,7 @@ void main() {
       float cap = smoothstep(1.0 - uIce - 0.03, 1.0 - uIce + 0.03, lat + 0.12 * q.y + 0.02 * detail);
       col = mix(col, vec3(0.93, 0.96, 1.0), cap);
       wet *= 1.0 - cap;
+      icy = max(icy, cap);
     }
   } else {
     // ---- banded envelope: latitude bands, turbulence, storms ----
@@ -661,18 +699,39 @@ void main() {
 
   // heights are fractions of the radius: relief is a few % at most
   vec3 N = bumpNormal(N0, bump, uMode == 0 ? 0.035 : 0.004);
-  float ndl = dot(N, L);
   float ndl0 = dot(N0, L);
+  // relief shows most where the light comes in low
+  float ndl = dot(N, L) + clamp(slope * (1.0 - wet), -0.45, 0.45) * (1.0 - 0.8 * smoothstep(0.1, 0.75, ndl0));
   // soft terminator, scattered light reddens it on planets with air
   float diff = clamp((ndl + 0.04) / 1.04, 0.0, 1.0) * smoothstep(-0.12, 0.08, ndl0);
   float term = exp(-sq(ndl0 / 0.18)) * min(uAtmStrength, 1.0);
   vec3 light = uLightColor * diff * mix(vec3(1.0), vec3(1.0, 0.55, 0.35), term * 0.6);
+  if (uUseMap > 1.5) {
+    // the clouds' shadows fall away from the sun
+    vec3 s = normalize(o + (vSun - o * ndl0) * 0.014 / max(ndl0, 0.16));
+    vec2 at = vMapUv + vec2(dot(s - o, normalize(vec3(o.z, 1e-5, -o.x))) / (6.2832 * max(length(o.xz), 0.05)) - uDrift, (s.y - o.y) / (3.1416 * max(length(o.xz), 0.05)));
+    light *= 1.0 - 0.6 * smoothstep(0.1, 0.8, textureGrad(uCloudsWater, at, dFdx(vMapUv), dFdy(vMapUv)).r) * smoothstep(0.0, 0.2, ndl0);
+  }
+  if (uOuter > 0.0 && vSun.y * o.y < 0.0) {
+    // the rings stand between this place and the sun
+    float n;
+    vec3 hit = o - vSun * (o.y / vSun.y);
+    light *= 1.0 - 0.72 * ringDensity(length(hit.xz), n);
+  }
+  // light that sank into ice comes out past the edge of day
+  light += uLightColor * icy * vec3(0.10, 0.2, 0.34) * smoothstep(-0.28, 0.12, ndl0) * (1.0 - smoothstep(0.12, 0.6, ndl0));
   vec3 lit = col * (light + 0.012);
   // water glint
   if (wet > 0.0) {
     vec3 H = normalize(L + V);
     float spec = pow(max(dot(N, H), 0.0), 90.0) * (uUseMap > 0.5 ? 0.45 : 0.9) + pow(max(dot(N, H), 0.0), 12.0) * 0.08;
     lit += uLightColor * spec * wet * smoothstep(0.0, 0.1, ndl0);
+  }
+  if (icy > 0.0) {
+    vec3 H = normalize(L + V);
+    float sleek = 0.5 + 0.5 * snoise(o * 14.0 + uSeedOff);
+    float nh = max(dot(N, H), 0.0);
+    lit += uLightColor * icy * (0.05 * pow(nh, 10.0) + 0.22 * sleek * pow(nh, 70.0)) * smoothstep(0.0, 0.1, ndl0);
   }
   // limb darkening for envelopes
   float mu = max(dot(N0, V), 0.0);
@@ -702,9 +761,12 @@ uniform float uDetail;
 varying vec3 vObj;
 varying vec3 vNormalW;
 varying vec3 vPosW;
+varying vec3 vSun;
 ${NOISE_GLSL}
+${RELIEF_GLSL}
 void main() {
   vec3 o = vObj;
+  float slope = 0.0;
   vec3 p = o * 2.4 + uSeedOff.yzx * 1.7;
   // latitude-dependent drift and swirls
   vec3 w = vec3(fbm(p + vec3(uTime * 0.01, 0.0, 0.0), 3), fbm(p + vec3(4.1, 2.2, uTime * 0.008), 3), 0.0);
@@ -712,13 +774,18 @@ void main() {
   float streak = fbm(vec3(o.x * 3.0, o.y * 18.0, o.z * 3.0) + uSeedOff, 3);
   float thr = (0.5 - uCover) * 0.55;
   float a = smoothstep(thr, thr + 0.28, c + 0.15 * streak) * 0.92;
-  if (uUseMap > 1.5) { c = texture2D(uCloudsWater, vMapUv).r; a = smoothstep(0.08, 0.85, c) * 0.95; }
+  if (uUseMap > 1.5) {
+    c = texture2D(uCloudsWater, vMapUv).r;
+    a = smoothstep(0.08, 0.85, c) * 0.95;
+    slope = 0.9 * relief(o, vSun, c, texture2D(uCloudsWater, vMapUv + vec2(0.0012, 0.0)).r, texture2D(uCloudsWater, vMapUv + vec2(0.0, 0.0024)).r);
+  }
   if (uCover >= 0.99) a = 0.92 + 0.08 * c;
   vec3 N = normalize(vNormalW);
   vec3 L = normalize(uLightDir);
   vec3 V = normalize(cameraPosition - vPosW);
   float ndl = dot(N, L);
   float diff = clamp((ndl + 0.1) / 1.1, 0.0, 1.0);
+  diff *= 1.0 + clamp(slope, -0.4, 0.3) * (1.0 - 0.6 * smoothstep(0.2, 0.9, ndl));
   float shade = 0.8 + 0.2 * c;
   vec3 col = uCloudColor * uLightColor * diff * shade;
   col *= mix(vec3(1.0), vec3(1.0, 0.6, 0.4), exp(-sq(ndl / 0.15)) * 0.6);
@@ -766,35 +833,35 @@ void main() {
 const RING_FRAG = /* glsl */ `
 ${LOGDEPTH_FRAG_HEAD}
 ${LIGHT_UNIFORMS}
-uniform float uInner, uOuter;
 uniform vec3 uRingColor;
 uniform vec3 uCenter;
 uniform float uRadius;
 uniform vec3 uRingNormal;
-uniform float uUseMap;
-uniform sampler2D uRingMap;
 varying vec3 vPosW;
 varying float vR;
 ${NOISE_GLSL}
+${RING_GLSL}
 void main() {
   float u = (vR - uInner) / (uOuter - uInner);
-  float n = snoise(vec3(u * 38.0, uSeedOff.x, 0.0)) * 0.5 + snoise(vec3(u * 140.0, uSeedOff.y, 1.0)) * 0.3;
-  float dens = smoothstep(0.0, 0.06, u) * (1.0 - smoothstep(0.9, 1.0, u)) * (0.55 + 0.45 * n);
-  dens *= 1.0 - 0.85 * exp(-sq((u - 0.63) / 0.025)); // a Cassini-like gap
-  dens = clamp(dens, 0.0, 1.0);
+  float n;
+  float dens = ringDensity(vR, n);
   vec3 ringCol = uRingColor * (0.75 + 0.35 * n);
-  if (uUseMap > 0.5) {
-    vec4 m = texture2D(uRingMap, vec2(u, 0.5));
-    ringCol = m.rgb * vec3(1.75, 1.66, 1.5);
-    dens = m.a * 1.1;
-  }
+  if (uUseRingMap > 0.5) ringCol = texture2D(uRingMap, vec2(u, 0.5)).rgb * vec3(1.75, 1.66, 1.5);
   vec3 L = normalize(uLightDir);
   // planet shadow: does the ray toward the star hit the planet?
   vec3 oc = vPosW - uCenter;
   float b = dot(oc, L);
   float c = dot(oc, oc) - uRadius * uRadius;
-  float shadow = (b < 0.0 && b * b - c > 0.0) ? 0.08 : 1.0;
-  float lit = 0.35 + 0.65 * abs(dot(normalize(uRingNormal), L));
+  // soft at the edge, softer the farther behind the planet
+  float past = sqrt(max(dot(oc, oc) - b * b, 0.0)) / uRadius;
+  float shadow = b < 0.0 ? mix(0.06, 1.0, smoothstep(0.985, 1.0 + 0.03 * -b / uRadius, past)) : 1.0;
+  vec3 rn = normalize(uRingNormal);
+  float lit = 0.35 + 0.65 * abs(dot(rn, L));
+  // seen from the dark side the ice shines through where the ring is thin, and glows toward the star
+  vec3 V = normalize(cameraPosition - vPosW);
+  float under = smoothstep(-0.05, 0.05, -dot(rn, V) * sign(dot(rn, L)));
+  lit *= mix(1.0, 0.42 + 0.9 * dens * (1.0 - dens) * 2.0, under);
+  lit += (0.25 + 0.75 * under) * 0.9 * pow(max(dot(-V, L), 0.0), 14.0) * (1.0 - 0.6 * dens);
   vec3 col = ringCol * uLightColor * lit * shadow;
   gl_FragColor = vec4(col, dens * 0.85);
   #include <logdepthbuf_fragment>
@@ -838,6 +905,16 @@ function mapUniforms(map?: SolarMap): Uniforms {
   };
 }
 
+/** The rings, for themselves and for the shadow they throw; 0 wide where there are none. */
+function ringUniforms(L: PlanetLook, map?: SolarMap): Uniforms {
+  return {
+    uInner: { value: L.rings?.inner ?? 0 },
+    uOuter: { value: L.rings?.outer ?? 0 },
+    uUseRingMap: { value: map?.ring ? 1 : 0 },
+    uRingMap: { value: map?.ring ?? null },
+  };
+}
+
 /** Surface ShaderMaterial for a planet of class `cls` (generated look, deterministic in seed). */
 export function planetMaterial(
   cls: PlanetClass,
@@ -852,6 +929,8 @@ export function planetMaterial(
     uniforms: {
       ...shared,
       ...mapUniforms(opts.map),
+      ...ringUniforms(L, opts.map),
+      uDrift: { value: 0 },
       uMode: { value: L.mode },
       uPal0: { value: v3(L.palette[0]) },
       uPal1: { value: v3(L.palette[1]) },
@@ -973,14 +1052,11 @@ export class PlanetObject {
           fragmentShader: RING_FRAG,
           uniforms: {
             ...this.shared,
-            uInner: { value: L.rings.inner },
-            uOuter: { value: L.rings.outer },
+            ...ringUniforms(L, map),
             uRingColor: { value: v3(L.rings.color) },
             uCenter: { value: new Vector3() },
             uRadius: { value: 1 },
             uRingNormal: { value: this.ringNormal },
-            uUseMap: { value: map?.ring ? 1 : 0 },
-            uRingMap: { value: map?.ring ?? null },
           },
           side: DoubleSide,
           transparent: true,
@@ -1015,6 +1091,7 @@ export class PlanetObject {
     this.drift += dt * spinRate * 0.15;
     this.body.rotation.y = this.spin;
     if (this.clouds) this.clouds.rotation.y = this.spin + this.drift;
+    (this.body.material as ShaderMaterial).uniforms.uDrift.value = this.drift / (2 * Math.PI);
     this.shared.uTime.value = time;
     if (this.ring) {
       this.group.updateMatrixWorld();

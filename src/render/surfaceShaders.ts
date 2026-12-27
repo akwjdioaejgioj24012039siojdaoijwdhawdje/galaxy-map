@@ -49,6 +49,9 @@ export const HEAD_F = /* glsl */ `
 precision highp sampler3D;
 uniform vec3 uEye;
 uniform sampler3D uNoise;
+uniform float uMirror; // while the picture in the water is drawn: the height of the water, else -1e6
+// nothing under the water belongs in its mirror
+void aboveWater(vec3 p) { if (p.y < uMirror - 0.25) discard; }
 ${AIR}
 `;
 
@@ -178,17 +181,53 @@ export const LIT = /* glsl */ `
 uniform float uFog; // 1 / metres
 uniform vec3 uGlow; // light from a planet in the sky
 uniform vec3 uGlowDir;
+uniform vec4 uLampAt;  // the ship's headlights, and how bright they are
+uniform vec3 uLampDir;
+uniform vec4 uParked;  // where the ship is, and how much it shades the ground right under it
+uniform samplerCube uSky;
+uniform mat3 uToScene;
+// set before light() is called: how open to the sky the place is, and how deep light sinks in (snow, ice)
+float gOpen = 1.0;
+float gDeep = 0.0;
+vec3 headlights(vec3 p, vec3 n) {
+  if (uLampAt.w <= 0.0) return vec3(0.0);
+  vec3 to = uLampAt.xyz - p;
+  float d = length(to);
+  to /= d;
+  float cone = smoothstep(0.78, 0.975, dot(-to, uLampDir));
+  return vec3(1.0, 0.95, 0.84) * cone * (0.25 + 0.75 * max(dot(n, to), 0.0)) * uLampAt.w * 60.0 / (60.0 + 0.03 * d * d + d);
+}
+float underShip(vec3 p) {
+  vec3 d = p - uParked.xyz;
+  return 1.0 - uParked.w * exp(-dot(d.xz, d.xz) / 14.0) * exp(-abs(d.y) / 5.0);
+}
+// the sky as a smooth surface mirrors it: air and, when it's dark, the real stars
+vec3 skyMirror(vec3 r) {
+  r.y = abs(r.y) + 0.004;
+  r = normalize(r);
+  float seen = (1.0 - clamp(uDensity * 2.4, 0.0, 1.0) * smoothstep(-0.32, -0.02, uSun.y)) * (1.0 - 0.92 * step(0.99, uClouds));
+  return airColor(r) + textureCube(uSky, uToScene * r).rgb * 0.8 * seen;
+}
+// how a rough or smooth surface throws back the sun (GGX, without its finer points)
+float glint(vec3 n, vec3 v, float rough) {
+  float a2 = sq(rough * rough) + 1e-5;
+  float nh = max(dot(n, normalize(uSun + v)), 0.0);
+  return min(a2 / (3.1416 * sq(nh * nh * (a2 - 1.0) + 1.0)), 60.0) * 0.25 * max(dot(n, uSun), 0.0);
+}
 vec3 light(vec3 n, float shade) {
   float up = 0.5 + 0.5 * n.y;
   float day = dayLight();
   float thick = step(0.99, uClouds);
   float high = smoothstep(-0.012, 0.035, uSun.y);
-  float direct = max(dot(n, uSun), 0.0) * shade * high * (1.0 - 0.88 * thick);
+  float facing = dot(n, uSun);
+  float direct = max(facing, 0.0) * shade * high * (1.0 - 0.88 * thick) * mix(1.0, gOpen, 0.35);
+  // light that went in elsewhere and comes out here, bluer the farther it went
+  vec3 sunk = gDeep * vec3(0.24, 0.4, 0.62) * smoothstep(-0.7, 0.5, facing) * (1.0 - 0.6 * max(facing, 0.0)) * (0.35 + 0.65 * shade) * high * (1.0 - 0.8 * thick);
   vec3 warm = mix(vec3(1.0), vec3(1.0, 0.68, 0.42), uDensity * exp(-max(uSun.y, 0.0) * 8.0) * (1.0 - thick));
   vec3 amb = mix(uHorizon, uZenith, 0.35 * up) * uVeil * day * (0.3 + 0.42 * up + 0.35 * thick);
   // light thrown back by the ground around you, and enough starlight to find your way
   vec3 bounce = uSunColor * 0.045 * high * (1.0 - 0.5 * n.y);
-  return uSunColor * warm * direct * 1.5 + amb + bounce + uGlow * (0.15 + max(dot(n, uGlowDir), 0.0)) + vec3(0.03, 0.034, 0.044) + vec3(0.4, 0.45, 0.6) * uFlash * up;
+  return uSunColor * warm * (direct * 1.5 + sunk) + gOpen * (amb + bounce + uGlow * (0.15 + max(dot(n, uGlowDir), 0.0)) + vec3(0.03, 0.034, 0.044)) + vec3(0.4, 0.45, 0.6) * uFlash * up;
 }
 vec3 haze(vec3 c, vec3 p, float dist) {
   if (uVeil <= 0.0) return c;
@@ -227,6 +266,7 @@ ${HEAD_F}
 ${SHADOW_F}
 ${LIT}
 ${PALETTE}
+${HEIGHT_GLSL}
 uniform float uTime;
 uniform float uWet;  // rain on the ground
 uniform float uBlow; // dust or snow blowing over it
@@ -244,8 +284,13 @@ vec3 slope(vec3 p, float h) {
   return (dFdx(h) * cross(py, m) + dFdy(h) * cross(m, px)) / max(area, 1e-12);
 }
 float grain(vec2 p, float z) { return texture(uNoise, vec3(p, z), -1.4).r; } // sharper than the default: the ground is seen edge-on
+// how much the land round about rises over a place: hollows get less light from the sky
+float hollow(vec2 p, float h, float r) {
+  return (groundAt(p + vec2(r, 0.0)) + groundAt(p - vec2(r, 0.0)) + groundAt(p + vec2(0.0, r)) + groundAt(p - vec2(0.0, r)) - 4.0 * h) / (4.0 * r);
+}
 void main() {
   vec3 p = vP;
+  aboveWater(p);
   float dist = length(p - uEye);
   vec3 n = normalize(vN);
   float steep = 1.0 - n.y;
@@ -265,7 +310,14 @@ void main() {
   g2 = g2 * mat2(0.8, 0.6, -0.6, 0.8);
   g3 = g3 * mat2(0.28, 0.96, -0.96, 0.28);
   float soft = uDunes * (1.0 - smoothstep(0.12, 0.3, steep));
-  vec2 g = g1 * 0.035 * f1 * (1.0 - 0.8 * soft) + g2 * 0.04 * f2 * (1.0 - 0.6 * soft) + g3 * 0.06 * f3;
+  vec2 g = g1 * 0.035 * f1 * (1.0 - 0.8 * soft) + g2 * 0.05 * f2 * (1.0 - 0.6 * soft) + g3 * 0.075 * f3;
+  // one size finer still, at your feet
+  float f4 = exp(-dist / 5.0);
+  if (f4 > 0.05 && uFine > 0.5) {
+    vec2 q4 = p.xz / 0.37;
+    float z4 = 0.1 + 2.9 * a2, a4 = grain(q4, z4);
+    g += vec2(grain(q4 + vec2(0.03, 0.0), z4) - a4, grain(q4 + vec2(0.0, 0.03), z4) - a4) / 0.03 * 0.055 * f4 * (1.0 - 0.5 * soft);
+  }
   // sand ripples
   if (soft > 0.0) {
     float w = dot(p.xz, uDuneDir) * 21.0 + 7.0 * grain(p.xz / 5.0, 0.4) + 3.0 * mid * 6.0;
@@ -302,7 +354,8 @@ void main() {
     grass = mix(grass, uGreen * vec3(1.45, 1.1, 0.75), smoothstep(0.5, 0.8, mid) * 0.5);
     col = mix(col, grass, green);
   }
-  col = mix(col, vec3(0.93, 0.95, 0.98), smoothstep(uSnow * 0.9, uSnow * 1.12, p.y + 130.0 * (wide - 0.5) + 30.0 * (mid - 0.5)) * (1.0 - smoothstep(0.3, 0.5, steep)));
+  float snow = smoothstep(uSnow * 0.9, uSnow * 1.12, p.y + 130.0 * (wide - 0.5) + 30.0 * (mid - 0.5)) * (1.0 - smoothstep(0.3, 0.5, steep));
+  col = mix(col, vec3(0.93, 0.95, 0.98), snow);
   col *= 0.82 + 0.36 * mix(0.5, a3, f3) + 0.12 * mix(0.0, a2 - 0.5, f2);
   col = mix(col, col * vec3(0.72, 0.88, 1.08), uIcy * smoothstep(0.08, 0.4, steep) * 0.7);
   // pebbles
@@ -314,10 +367,31 @@ void main() {
   wet = max(wet, uWet * (0.35 + 0.65 * smoothstep(0.42, 0.6, mid + 0.25 * (a2 - 0.5))) * (1.0 - smoothstep(0.05, 0.3, steep)));
   col *= 1.0 - 0.4 * wet;
   float shade = sunlight(p + n * 0.05, dist);
-  vec3 c = col * light(n, shade);
-  if (uIcy > 0.0 || wet > 0.0) {
-    vec3 h = normalize(uSun + normalize(uEye - p));
-    c += uSunColor * pow(max(dot(n, h), 0.0), 60.0) * 0.35 * max(uIcy, wet) * shade * smoothstep(-0.01, 0.05, uSun.y);
+  // shade in hollows, from the shape of the land near you and from its grain everywhere
+  gOpen = 1.0 - 0.35 * f1 * (1.0 - smoothstep(0.2, 0.55, a1)) - 0.3 * f3 * (1.0 - smoothstep(0.15, 0.5, a3)) - 0.3 * bare * f0 * (1.0 - smoothstep(0.25, 0.5, gully));
+  if (dist < 62.0 && uFine > 0.5) {
+    float dip = hollow(p.xz, groundAt(p.xz), 1.6) * 1.6 + hollow(p.xz, groundAt(p.xz), 6.0) * 1.3;
+    gOpen *= 1.0 - clamp(dip, -0.12, 0.6) * (1.0 - smoothstep(45.0, 62.0, dist));
+  }
+  gOpen = clamp(gOpen * underShip(p), 0.12, 1.1);
+  float frost = max(snow, uIcy);
+  gDeep = frost * (0.75 - 0.35 * bare);
+  vec3 c = col * (light(n, shade) + headlights(p, n));
+  if (frost > 0.0 || wet > 0.0) {
+    vec3 v = normalize(uEye - p);
+    // where it is smooth and where it isn't: bare ice and puddles shine, snow and mud don't
+    float sleek = max(uIcy * smoothstep(0.42, 0.68, 0.55 * mid + 0.45 * a1), wet * (0.55 + 0.45 * smoothstep(0.35, 0.6, a2)));
+    float rough = mix(0.62, 0.16, sleek);
+    vec3 flat_ = normalize(mix(n, vec3(0.0, 1.0, 0.0), 0.6 * sleek));
+    float day = smoothstep(-0.01, 0.05, uSun.y) * (1.0 - 0.9 * step(0.99, uClouds));
+    c += uSunColor * glint(flat_, v, rough) * max(frost, wet) * (0.12 + 0.25 * sleek) * shade * day;
+    float f = 0.03 + 0.97 * pow(1.0 - max(dot(flat_, v), 0.0), 5.0);
+    c = mix(c, skyMirror(reflect(-v, flat_)), min(f, 0.7) * sleek * gOpen);
+    // crystals that catch the sun as you move
+    vec2 k2 = floor(p.xz * 55.0);
+    float spark = fract(sin(dot(k2, vec2(12.9898, 78.233))) * 43758.5453);
+    float turn2 = fract(spark * 91.7 + dot(v, vec3(7.0, 5.0, 9.0)));
+    c += uSunColor * step(0.992, spark) * smoothstep(0.8, 1.0, turn2) * frost * shade * day * exp(-dist / 9.0) * 1.2;
   }
   if (uLava > 0.0) {
     float r = texture(uNoise, vec3(p.xz / 44.0, 0.17)).g;
@@ -364,11 +438,14 @@ ${HEAD_F}
 ${SHADOW_F}
 ${LIT}
 ${PALETTE}
+uniform float uWet;
 varying vec3 vP;
 varying vec3 vN;
 varying vec3 vO;
+${HEIGHT_GLSL}
 varying float vTint;
 void main() {
+  aboveWater(vP);
   float dist = length(vP - uEye);
   float near = exp(-dist / 14.0);
   vec3 q = vO * 0.45;
@@ -382,7 +459,14 @@ void main() {
   // dust settles on top
   col = mix(col, uMid, smoothstep(0.55, 0.95, n.y) * 0.45 * (1.0 - uIcy));
   float shade = sunlight(vP + n * 0.05, dist);
-  gl_FragColor = vec4(shoulder(haze(col * light(n, shade), vP, dist)), 1.0);
+  // less light reaches cracks, and the foot of the rock
+  gOpen = 0.62 + 0.38 * smoothstep(0.25, 0.55, mix(0.5, b, near));
+  if (dist < 60.0) gOpen *= mix(0.42, 1.0, smoothstep(-0.05, 0.55, vP.y - groundAt(vP.xz) + 0.25 * n.y));
+  gDeep = 0.6 * uIcy;
+  vec3 c = col * (light(n, shade) + headlights(vP, n));
+  vec3 v = normalize(uEye - vP);
+  c += uSunColor * glint(n, v, mix(0.7, 0.35, max(uIcy, uWet) * smoothstep(0.3, 0.6, a))) * (0.05 + 0.2 * max(uIcy, uWet)) * shade * smoothstep(-0.01, 0.05, uSun.y);
+  gl_FragColor = vec4(shoulder(haze(c, vP, dist)), 1.0);
   #include <logdepthbuf_fragment>
 }
 `;
@@ -431,11 +515,14 @@ ${LIT}
 ${WAVES}
 uniform float uTime, uLava, uFrozen, uStorm;
 uniform vec3 uDeep, uShallow;
+uniform sampler2D uReflection;
+uniform mat4 uReflect;    // world to the mirror picture
+uniform float uReflects;  // 0: there is none
 varying vec3 vP;
 varying float vCrest;
 float swell(vec2 p) {
   float t = uTime;
-  return texture(uNoise, vec3(p / 23.0 + t * 0.011, t * 0.012)).r + 0.45 * texture(uNoise, vec3(p.yx / 7.3 - t * 0.02, t * 0.021 + 0.4)).b + 0.2 * texture(uNoise, vec3(p / 2.1 + t * 0.05, t * 0.04 + 0.7)).r;
+  return texture(uNoise, vec3(p / 23.0 + t * 0.011, t * 0.012)).r + 0.45 * texture(uNoise, vec3(mat2(0.6, 0.8, -0.8, 0.6) * p / 7.9 - t * 0.02, t * 0.021 + 0.4)).b + 0.2 * texture(uNoise, vec3(mat2(0.94, -0.34, 0.34, 0.94) * p / 2.3 + t * 0.05, t * 0.04 + 0.7)).r;
 }
 void main() {
   float dist = length(vP - uEye);
@@ -475,7 +562,15 @@ void main() {
     float f = 0.02 + 0.98 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
     vec3 r = reflect(-v, n);
     r.y = abs(r.y);
-    vec3 sky = airColor(normalize(r));
+    vec3 sky = skyMirror(r);
+    if (uReflects > 0.0) {
+      // the shore, the hills and the ship, upside down and broken up by the waves
+      vec4 m = uReflect * vec4(vP + vec3(n.x, 0.0, n.z) * min(3.0 + dist * 0.12, 60.0), 1.0);
+      vec2 at = m.xy / max(m.w, 1e-4) * 0.5 + 0.5;
+      vec2 edge = smoothstep(vec2(0.0), vec2(0.03), at) * (1.0 - smoothstep(vec2(0.97), vec2(1.0), at));
+      vec4 seen = texture2D(uReflection, at);
+      sky = mix(sky, seen.rgb, seen.a * edge.x * edge.y * uReflects);
+    }
     vec3 body = mix(uShallow, uDeep, (0.35 + 0.65 * smoothstep(0.0, 0.5, v.y)) * smoothstep(-0.5, 5.0, depth)) * (light(vec3(0.0, 1.0, 0.0), 1.0));
     vec3 c = mix(body, sky, min(f, 0.85));
     vec3 hv = normalize(uSun + v);
@@ -582,6 +677,7 @@ varying vec3 vP;
 varying vec3 vN;
 varying vec4 vColor;
 void main() {
+  aboveWater(vP);
   float dist = length(vP - uEye);
   vec3 v = normalize(uEye - vP);
   vec3 n = normalize(vN);
@@ -592,7 +688,8 @@ void main() {
   vec3 col = vColor.rgb * (0.75 + 0.5 * fine);
   // light that comes through the leaves
   float through = pow(max(dot(-v, uSun), 0.0), 3.0) * 0.6 + 0.15 * max(-dot(n, uSun), 0.0);
-  vec3 c = col * (light(n, shade) + uSunColor * through * shade * smoothstep(-0.012, 0.035, uSun.y));
+  gOpen = 0.55 + 0.45 * smoothstep(-0.4, 0.6, n.y) * smoothstep(0.2, 0.6, fine);
+  vec3 c = col * (light(n, shade) + headlights(vP, n) + uSunColor * vec3(1.05, 1.1, 0.7) * through * 1.5 * shade * smoothstep(-0.012, 0.035, uSun.y));
   c += vColor.rgb * vColor.a * 1.5 * (1.0 - smoothstep(-0.12, 0.12, uSun.y));
   gl_FragColor = vec4(shoulder(haze(c, vP, dist)), 1.0);
   #include <logdepthbuf_fragment>

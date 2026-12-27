@@ -50,6 +50,9 @@ vec3 surroundings(vec3 r, float rough) {
   soil = 0.8 * mix(soil, vec3(dot(soil, vec3(0.33))), 0.4) * (uSunColor * sunUp * (0.35 + 0.4 * max(uSun.y, 0.0)) + uHorizon * uVeil * dayLight() * 0.3 + 0.02);
   vec3 up = normalize(vec3(r.x, abs(r.y) + 0.01 + 0.5 * rough, r.z));
   vec3 sky = airColor(up);
+  // the real stars of this place lie on polished metal when it's dark
+  float seen = (1.0 - clamp(uDensity * 2.4, 0.0, 1.0) * smoothstep(-0.32, -0.02, uSun.y)) * (1.0 - uClouds);
+  sky += textureCube(uSky, uToScene * up, 5.0 * rough).rgb * 0.8 * seen;
   if (uClouds > 0.0 && uClouds < 0.99) {
     float c = texture(uNoise, vec3(up.xz / (up.y + 0.09) * 0.16, 0.2), 1.0 + 4.0 * rough).r;
     sky = mix(sky, uCloudColor * dayLight() * 0.85, smoothstep(0.6 - 0.3 * uClouds - 0.15 * rough, 0.85 - 0.25 * uClouds + 0.15 * rough, c) * 0.75 * uVeil);
@@ -83,6 +86,7 @@ vec2 panels(vec2 p, float px) {
   return vec2(seam, cell(vec2(floor(along), row)));
 }
 void main() {
+  aboveWater(vP);
   vec3 v = normalize(uEye - vP);
   vec3 n = normalize(vN);
   float dist = length(vP - uEye);
@@ -202,6 +206,7 @@ varying vec3 vN;
 varying vec3 vO;
 varying vec4 vColor;
 void main() {
+  aboveWater(vP);
   vec3 v = normalize(uEye - vP);
   vec3 n = normalize(vN);
   float dist = length(vP - uEye);
@@ -334,6 +339,33 @@ void main() {
   if (a < 0.004) discard;
   vec3 c = uDust * (uSunColor * (0.75 + 0.35 * n - 0.2 * p.y) * smoothstep(-0.05, 0.1, uSun.y) + uHorizon * uVeil * dayLight() * 0.35 + 0.03);
   gl_FragColor = vec4(shoulder(c), a);
+  #include <logdepthbuf_fragment>
+}
+`;
+
+/** What the headlights light up in the air in front of the ship. */
+export const BEAM_AIR_V = /* glsl */ `
+${HEAD_V}
+varying vec3 vP;
+varying float vAlong, vEdge;
+void main() {
+  vec4 w = modelMatrix * vec4(position, 1.0);
+  vP = w.xyz;
+  vAlong = uv.y;
+  vEdge = abs(dot(normalize(mat3(modelMatrix) * normal), normalize(w.xyz - uEye)));
+  gl_Position = projectionMatrix * viewMatrix * vec4(bent(w.xyz), 1.0);
+  #include <logdepthbuf_vertex>
+}
+`;
+export const BEAM_AIR_F = /* glsl */ `
+${HEAD_F}
+uniform float uTime, uBeam;
+varying vec3 vP;
+varying float vAlong, vEdge;
+void main() {
+  float mist = 0.45 + 0.9 * texture(uNoise, vP * 0.035 + uTime * vec3(0.012, 0.004, 0.0)).r;
+  float a = uBeam * sq(vEdge) * pow(vAlong, 2.4) * mist;
+  gl_FragColor = vec4(vec3(1.0, 0.94, 0.8) * a, 1.0);
   #include <logdepthbuf_fragment>
 }
 `;

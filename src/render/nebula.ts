@@ -192,6 +192,13 @@ void main() {
       last = t;
       vec3 g = gas(uCam + dir * t, t);
       vec3 c = mix(uInner, uOuter, smoothstep(0.1, 0.85, g.z));
+      if (uShape == 0 || uShape == 4) {
+        // the stars at the heart shine out between the clumps, in shafts
+        vec3 p = uCam + dir * t;
+        float r = length(p) + 1e-3;
+        float gap = texture(uNoise, p / r * 0.42 + uSeed.zxy).g;
+        c *= mix(1.0, 0.45 + 1.9 * gap * gap * 1.6, smoothstep(0.12, 0.5, r) * 0.75);
+      }
       col += clear * c * g.x * dt * 0.62;
       clear *= exp(-(g.x * 0.35 + g.y * 5.5) * dt);
       if (clear < 0.02) break;
