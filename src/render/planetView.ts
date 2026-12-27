@@ -1,4 +1,4 @@
-import { BufferGeometry, Color, Float32BufferAttribute, Group, LineBasicMaterial, LineLoop, Scene, type Object3D, type PerspectiveCamera, Vector2, Vector3, type WebGLRenderer } from 'three';
+import { BufferGeometry, Color, type CubeTexture, Float32BufferAttribute, Group, LineBasicMaterial, LineLoop, Scene, type Object3D, type PerspectiveCamera, Vector2, Vector3, type WebGLRenderer } from 'three';
 import { PLANET_CLASS_LABELS, planetSeed, solarTypeLabel } from '../core/planetClass';
 import { UNKNOWN, type InfoRow } from '../ui/infoPanel';
 import { el, factNodes } from '../ui/plain';
@@ -183,6 +183,22 @@ interface Spot {
   screen: { x: number; y: number; r: number; seen: boolean };
 }
 
+/** Small choices that are kept in this browser. */
+const remembered = (key: string): string | null => {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null; // not allowed here
+  }
+};
+const remember = (key: string, value: string): void => {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    /* not allowed here */
+  }
+};
+
 /** Is the unit sphere at the origin between the camera and p? */
 export function behindPlanet(camera: Vector3, p: Vector3): boolean {
   const d = p.clone().sub(camera);
@@ -198,8 +214,10 @@ export class PlanetView {
   minDistance = 1.15;
   /** and the farthest */
   maxDistance = 40;
-  /** show the satellites as soon as the Earth is there */
+  /** open the list of satellites as soon as the Earth is there */
   wantSatellites = false;
+  /** the dots are drawn whenever the Earth is on screen */
+  private satellitesOn = remembered('satellites') !== 'off';
   private satellites: Satellites | null = null;
   private orbit: EarthOrbit | null = null;
   private sites: LandingSites | null = null;
@@ -328,7 +346,7 @@ export class PlanetView {
       moons: this.spots.length > 0 && !moon,
       land: canLand(p, moon, model.solar ? p.name : undefined),
     };
-    if (this.name === 'Earth' && model.solar && this.wantSatellites) void this.showSatellites();
+    if (this.name === 'Earth' && model.solar && (this.wantSatellites || this.satellitesOn)) void this.putUpSatellites();
     return this.scene;
   }
 
@@ -381,9 +399,36 @@ export class PlanetView {
     this.spots.push({ moon, obj, size, orbit, label, screen: { x: 0, y: 0, r: 0, seen: false } });
   }
 
-  /** Put up the satellites; the Moon steps aside. */
+  /** Satellites on or off, from now on. */
+  private toggleSatellites(): void {
+    this.satellitesOn = !this.satellitesOn;
+    remember('satellites', this.satellitesOn ? 'on' : 'off');
+    if (this.satellitesOn) void this.putUpSatellites();
+    else {
+      this.orbit?.dispose();
+      this.orbit = null;
+    }
+    this.showPanel();
+  }
+
+  /** Open the satellites' own panel, with the clock and the search; the Moon steps aside. */
   async showSatellites(): Promise<void> {
     this.wantSatellites = true;
+    await this.putUpSatellites();
+  }
+
+  private openList(): void {
+    if (!this.orbit || this.orbit.open) return;
+    this.orbit.open = true;
+    this.moonRoot.visible = false;
+    for (const s of this.spots) s.label.style.display = 'none';
+    if (!this.panel.hidden) {
+      this.showPanel();
+      this.handlers.onStandBack(4.2);
+    }
+  }
+
+  private async putUpSatellites(): Promise<void> {
     const { planet } = this;
     try {
       this.satellites ??= await loadSatellites();
@@ -392,43 +437,51 @@ export class PlanetView {
       this.wantSatellites = false;
       return;
     }
-    if (!this.wantSatellites || this.planet !== planet || !(planet instanceof PlanetObject) || this.orbit) return;
-    this.moonRoot.visible = false;
-    for (const s of this.spots) s.label.style.display = 'none';
-    this.orbit = new EarthOrbit(this.renderer, this.camera, this.scene, planet, this.toStar, this.labels, this.satellites, {
+    if (this.planet !== planet || this.name !== 'Earth' || !(planet instanceof PlanetObject) || !(this.wantSatellites || this.satellitesOn)) return;
+    this.orbit ??= new EarthOrbit(this.renderer, this.camera, this.scene, planet, this.toStar, this.labels, this.satellites, {
       onVisit: (name) => this.handlers.onVisit(name),
       onHide: () => this.hideSatellites(),
       onFace: (dir) => this.handlers.onStandBack(0, dir.applyAxisAngle(new Vector3(0, 1, 0), 0.35).negate()),
     });
-    if (!this.panel.hidden) {
-      this.showPanel();
-      this.handlers.onStandBack(4.2);
-    }
+    if (this.wantSatellites) this.openList();
   }
 
+  /** Back from the list to the Earth; the dots stay. */
   hideSatellites(): void {
     this.wantSatellites = false;
-    this.orbit?.dispose();
-    this.orbit = null;
+    if (this.orbit) {
+      this.orbit.open = false;
+      this.orbit.select(-1);
+    }
+    if (!this.satellitesOn) {
+      this.orbit?.dispose();
+      this.orbit = null;
+    }
     this.moonRoot.visible = true;
     this.showPanel();
   }
 
-  /** The satellites that are up, if any. */
+  /** The satellites, if their list is open. */
   get satellitesUp(): EarthOrbit | null {
-    return this.orbit;
+    return this.orbit?.open ? this.orbit : null;
   }
 
   /** A click at these canvas coordinates while the satellites are up. True: it was dealt with. */
   clickSatellite(x: number, y: number): boolean {
     if (!this.orbit) return false;
+    if (!this.orbit.open) {
+      if (this.pick(x, y) !== null && this.hovered >= 0) return false; // the Moon
+      if (!this.orbit.hover(x, y)) return false;
+      this.wantSatellites = true;
+      this.openList();
+    }
     this.orbit.click(x, y);
     return true;
   }
 
   /** The moon ('' for the planet) at these canvas coordinates, or null. Also marks it as hovered. */
   pick(x: number, y: number): string | null {
-    if (this.orbit) return this.orbit.hover(x, y) ? '' : null;
+    if (this.orbit?.open) return this.orbit.hover(x, y) ? '' : null;
     let bestD = Infinity;
     this.hovered = -1;
     const onDisc = Math.hypot(this.disc.x - x, this.disc.y - y) < this.disc.r;
@@ -440,7 +493,28 @@ export class PlanetView {
         this.hovered = i;
       }
     });
-    return this.hovered < 0 ? null : this.spots[this.hovered].moon;
+    if (this.hovered < 0) return this.orbit?.hover(x, y) ? '' : null;
+    this.orbit?.clearHover();
+    return this.spots[this.hovered].moon;
+  }
+
+  /** The real sky from here instead of invented stars. */
+  setSky(sky: CubeTexture, strength: number): void {
+    this.sky.visible = false;
+    this.scene.background = sky;
+    this.scene.backgroundIntensity = strength;
+  }
+
+  /** The moon at these canvas coordinates ('' for the planet of the moon you are at), or null. */
+  moonAt(x: number, y: number): string | null {
+    if (Math.hypot(this.disc.x - x, this.disc.y - y) < this.disc.r) return null;
+    const s = this.spots.find((q) => q.screen.seen && Math.hypot(q.screen.x - x, q.screen.y - y) < Math.max(28, q.screen.r * 1.3));
+    return s ? s.moon : null;
+  }
+
+  /** There is ground to fly down to. */
+  get landable(): boolean {
+    return !!this.info?.land;
   }
 
   clearHover(): void {
@@ -534,14 +608,14 @@ export class PlanetView {
       s.obj.update(dt, time, 0);
     }
     this.renderer.render(this.scene, this.camera);
-    if (this.orbit) this.ring.hidden = true;
+    if (this.orbit?.open) this.ring.hidden = true;
     else this.placeLabels();
     this.sites?.frame(dt);
   }
 
   private renderPanel(info: PlanetInfo, moons: boolean, land: boolean): void {
-    this.panel.classList.toggle('orbit', !!this.orbit);
-    if (this.orbit) {
+    this.panel.classList.toggle('orbit', !!this.orbit?.open);
+    if (this.orbit?.open) {
       this.panel.replaceChildren(...this.orbit.panel());
       this.panel.scrollTop = 0;
       this.panel.hidden = false;
@@ -561,7 +635,10 @@ export class PlanetView {
       b.addEventListener('click', () => this.handlers.onLand());
       actions.append(fly, b);
     }
-    if (this.name === 'Earth' && this.info?.panel.title === 'Earth' && !info.generated && info.source === 'In our Solar System') extra('Show satellites', () => void this.showSatellites());
+    if (this.name === 'Earth' && this.info?.panel.title === 'Earth' && !info.generated && info.source === 'In our Solar System') {
+      extra(this.satellitesOn ? 'Hide satellites' : 'Show satellites', () => this.toggleSatellites());
+      if (this.satellitesOn) extra('Find a satellite', () => void this.showSatellites());
+    }
     if (craft?.nearEarthKm && craft.nearEarthKm < 1e5) extra('See all the satellites', () => {
       this.wantSatellites = true;
       this.handlers.onVisit('Earth');

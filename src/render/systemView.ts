@@ -295,6 +295,19 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /** The system view (a local scene in its own frame, star at the origin) and, through PlanetView, the
  *  planet view. The galaxy is faded out while it is open and comes back at the same place. */
+export interface SystemOpts {
+  /** go straight to this planet */
+  planet?: string;
+  /** keep looking this way */
+  along?: Vector3;
+  /** where on screen the zoom that leads here is */
+  at?: { x: number; y: number };
+}
+
+const ORIGIN = new Vector3();
+/** the real sky behind the planets, darker than it is out in the galaxy so that they stand out */
+const SKY_DIM = 0.4;
+
 export class SystemView {
   /** a system (or planet) view is open or opening */
   isOpen = false;
@@ -303,6 +316,8 @@ export class SystemView {
   mode: LocalMode = 'galaxy';
   model: SystemModel | null = null;
   onModeChange: ((mode: LocalMode) => void) | null = null;
+  /** a line to show for a moment */
+  onHint: ((text: string) => void) | null = null;
 
   /** where the open system is in the galaxy (pc) */
   readonly site = new Vector3();
@@ -416,7 +431,7 @@ export class SystemView {
   }
 
   /** Show this system, or go straight to one of its planets or moons. */
-  async open(model: SystemModel, opts: { planet?: string } = {}): Promise<void> {
+  async open(model: SystemModel, opts: SystemOpts = {}): Promise<void> {
     if (this.busy || this.isOpen) return;
     this.busy = true;
     try {
@@ -425,13 +440,20 @@ export class SystemView {
       // screen meanwhile.
       if (model.solar) await this.loadMaps([...model.planets.map((p) => p.name), ...LITTLE_ONES.map((b) => b.name)]);
       this.build(model);
+      const sky = await this.starsHere();
+      this.sky.visible = false;
+      this.scene.background = sky;
+      this.scene.backgroundIntensity = SKY_DIM;
+      this.planetView.setSky(sky, SKY_DIM);
       await this.compile(this.scene);
       const moon = model.solar ? MOONS.find((m) => m.name === opts.planet)?.name : undefined;
       const host = moon ? MOONS.find((m) => m.name === moon)!.planet : opts.planet;
       const pi = host ? this.slots.findIndex((s) => s.p.name === host) : -1;
       await this.swap(1.5, async () => {
         this.enter();
-        this.frameSystem();
+        this.frameSystem(opts.along);
+        this.entry = opts.at ?? null;
+        if (opts.at) this.rest();
         if (pi >= 0) await this.enterPlanet(pi, moon);
         else this.setMode('system');
       });
@@ -626,6 +648,7 @@ export class SystemView {
     this.shift.w = 0; // no glide from a view that was not on screen
     this.controls?.dispose();
     this.controls = new Controls(this.camera, this.host.canvas);
+    this.controls.onZoom = this.onZoom;
     window.addEventListener('keydown', this.onKey);
     const c = this.host.canvas;
     c.addEventListener('pointermove', this.onPointerMove);
@@ -698,17 +721,19 @@ export class SystemView {
     else void this.close();
   }
 
-  /** Back to the galaxy, camera where it was. */
-  async close(): Promise<void> {
+  /** Back to the galaxy, camera where it was; `onward`: still looking the same way as here. */
+  async close(onward = false): Promise<void> {
     if (!this.isOpen || this.busy) return;
     this.busy = true;
     try {
+      const look = onward && this.controls ? { yaw: this.controls.yaw, pitch: this.controls.pitch } : null;
       await this.swap(0.8, () => {
         this.teardown();
         this.active = false;
         this.isOpen = false;
         const g = this.host.galaxyControls;
         const s = this.galaxySaved;
+        if (s && look) Object.assign(s, look, { distance: Math.max(s.distance, 0.02) });
         if (s) {
           g.focus.copy(s.focus);
           g.distance = s.distance;
@@ -901,11 +926,103 @@ export class SystemView {
       return;
     }
     if (c) c.distance = Math.min(400, c.distance);
-    this.simDays += dt * this.speed;
+    this.simDays += dt * this.speed * this.follow(dt);
     this.star?.update(this.time);
     this.placePlanets(dt);
     r.render(this.scene, this.camera);
     this.updateLabels(size.x, size.y);
+  }
+
+  /** where on screen the zoom that led here was; until the pointer moves, it isn't meant for a planet */
+  private entry: { x: number; y: number } | null = null;
+  private starR = 0.4;
+  /** the planet that zooming in is heading for, or -1 */
+  private aimed = -1;
+  /** how far the zoom has pushed on past the end of a view, and what for */
+  private push = { what: '', by: 0, at: 0 };
+
+  private readonly rest = (): void => {
+    if (this.controls) this.controls.restUntil = performance.now() + 700;
+  };
+
+  /** Keep pushing the same way for a moment to go on to the next view. */
+  private pushed(what: string, by: number, enough: number): boolean {
+    const now = performance.now();
+    if (this.push.what !== what || now - this.push.at > 1500) this.push = { what, by: 0, at: now };
+    this.push.at = now;
+    this.push.by += Math.abs(by);
+    if (this.push.by < enough) return false;
+    this.push = { what: '', by: 0, at: 0 };
+    return true;
+  }
+
+  /** Zooming goes on from one view to the next: star, planets, moons and ground, and back out. */
+  private readonly onZoom = (factor: number, x: number, y: number): void => {
+    const c = this.controls;
+    if (!c || this.busy || document.body.hasAttribute('data-tour')) return;
+    const by = Math.log(factor);
+    if (this.mode === 'system') {
+      if (by > 0) {
+        if (c.distance > this.outer * 1.1) this.aimed = -1;
+        if (c.distance > this.outer * 3.2 + 8 && this.pushed('galaxy', by, 0.4)) void this.close(true);
+        return;
+      }
+      if (this.aimed < 0) this.aimed = this.nearestPlanet(x, y);
+      const s = this.slots[this.aimed];
+      if (s && c.focus.distanceTo(s.obj.group.position) < s.size * 6 && c.distance < s.size * 1.6 * this.planetView.distanceFor(this.model!, s.p)) void this.openPlanet(this.aimed).then(this.rest);
+    } else if (this.mode === 'planet') {
+      c.distance = Math.max(this.planetView.minDistance, c.distance); // not through the ground
+      if (by > 0) {
+        if (c.distance < Math.min(this.planetView.maxDistance * 0.95, this.planetView.viewDistance * 2.2) || !this.pushed('out', by, 0.4)) return;
+        if (this.selectedMoon) void this.openPlanet(this.selected);
+        else void this.leavePlanet();
+        return;
+      }
+      const r = this.host.canvas.getBoundingClientRect();
+      const moon = this.planetView.satellitesUp ? null : this.planetView.moonAt(x - r.left, y - r.top);
+      if (moon !== null && c.distance > this.planetView.minDistance * 1.6) {
+        if (moon !== this.selectedMoon && this.pushed(moon, by, 0.35)) void this.openPlanet(this.selected, moon).then(this.rest);
+      } else if (c.distance <= this.planetView.minDistance * 1.02 && this.planetView.landable) {
+        if (this.push.what !== 'ground') this.onHint?.('Keep zooming in to fly down');
+        if (this.pushed('ground', by, 1.6)) void this.land(true);
+      }
+    } else if (this.mode === 'object' && by > 0 && this.closeUp === this.objectView) {
+      if (this.objectView.atEdge(c.distance) && this.pushed('galaxy', by, 0.4)) void this.close();
+    }
+  };
+
+  /** The planet to head for: the one near that place on screen, or else the Earth (the first planet, elsewhere). */
+  private nearestPlanet(x: number, y: number): number {
+    const rect = this.host.canvas.getBoundingClientRect();
+    const star = this.tmp.set(0, 0, 0).project(this.camera);
+    let best = this.slots.findIndex((s) => s.p.name === 'Earth' && this.model?.solar);
+    if (best < 0) best = this.slots.length ? 0 : -1;
+    if (this.entry && Math.hypot(this.entry.x - x, this.entry.y - y) < 12) return best;
+    this.entry = null;
+    if (Math.hypot((star.x * 0.5 + 0.5) * rect.width - (x - rect.left), (0.5 - star.y * 0.5) * rect.height - (y - rect.top)) < 40) return best;
+    let least = Infinity;
+    this.slots.forEach((s, i) => {
+      const d = Math.hypot(s.screen.x - (x - rect.left), s.screen.y - (y - rect.top));
+      // small bodies only when pointed at
+      if (!s.screen.front || d > 110 || (s.p.small && this.hovered !== i)) return;
+      if (d < least) [best, least] = [i, d];
+    });
+    return best;
+  }
+
+  /** Slide the view over to the planet being zoomed in on. Returns how fast time may run meanwhile. */
+  private follow(dt: number): number {
+    const c = this.controls;
+    if (!c || c.travelling || this.busy) return 1;
+    const s = this.slots[this.aimed];
+    // not into the star
+    if (!s && c.focus.lengthSq() < this.starR ** 2) c.distance = Math.max(c.distance, this.starR * 1.9);
+    const goal = s ? s.obj.group.position : ORIGIN;
+    const off = c.focus.distanceTo(goal);
+    if (!s && off < 1e-4) return 1;
+    if (!s && c.heading) return 1; // flying about by hand
+    c.focus.lerp(goal, 1 - Math.exp(-dt * (s ? 7 : 3)));
+    return s ? Math.min(1, (c.distance / (this.outer * 1.2)) ** 2) : 1;
   }
 
   // --- internals ---------------------------------------------------------------------------------
@@ -917,6 +1034,7 @@ export class SystemView {
     this.lightCol = lightColor(model.star.teff);
     const starR = 0.35 + 0.25 * Math.min(1, Math.log10(1 + (model.star.radiusSun ?? 1)));
     this.star = new StarGlow(teffColor(model.star.teff), starR, starR * 4.5);
+    this.starR = starR;
     this.root.add(this.star.group);
     const sizes = planetDisplayRadii(model.planets);
     let outer = 3;
@@ -958,16 +1076,17 @@ export class SystemView {
     this.setSpeedFromSlider();
     this.buildUi(model);
     this.systemSaved = null;
-    this.hovered = -1;
+    this.hovered = this.aimed = -1;
     this.select(-1);
     this.placePlanets(0);
   }
 
   /** All the planets in view. */
-  private frameSystem(): void {
+  private frameSystem(along?: Vector3): void {
     // tall screens need more distance to fit the orbits' width
     const narrow = Math.max(1, (0.85 * window.innerHeight) / Math.max(1, window.innerWidth));
-    this.controls?.setView(new Vector3(), (this.outer * 1.75 + 1) * narrow, new Vector3(0.15, -0.5, -1));
+    this.controls?.setView(new Vector3(), (this.outer * 1.75 + 1) * narrow, along ? along.clone().setY(Math.min(-0.3, along.y)) : new Vector3(0.15, -0.5, -1));
+    this.aimed = -1;
   }
 
   private smallSlot(p: SysPlanet, b: SmallBody, i: number): PlanetSlot {

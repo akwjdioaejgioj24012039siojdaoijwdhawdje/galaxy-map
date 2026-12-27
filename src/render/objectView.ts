@@ -198,6 +198,11 @@ export class ObjectView implements CloseUp {
   }
 
   /** Distance on the next frame: closer while falling. */
+  /** as far out as it goes */
+  atEdge(distance: number): boolean {
+    return !this.falling && distance >= this.maxDistance * 0.98;
+  }
+
   steer(dt: number, distance: number): number {
     if (!this.falling) return Math.min(this.maxDistance, Math.max(this.minDistance, distance));
     this.falling += dt;

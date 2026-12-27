@@ -18,6 +18,15 @@ export const orbitSpeedText = (x: number): string => (x < 1.05 ? 'Real time' : x
 /** Every satellite round the Earth, where it is now: the dots, the clock and the panel. */
 export class EarthOrbit {
   readonly layer: SatelliteLayer;
+  /** its own panel is showing */
+  get open(): boolean {
+    return this.opened;
+  }
+  set open(on: boolean) {
+    this.opened = on;
+    this.layer.quiet = !on;
+  }
+  private opened = false;
   private ms = Date.now();
   private speed = orbitSpeed(44);
   private readonly frameQ = new Quaternion();
@@ -47,6 +56,7 @@ export class EarthOrbit {
     private readonly handlers: { onVisit(name: string): void; onHide(): void; onFace(dir: Vector3): void },
   ) {
     this.layer = new SatelliteLayer(data, renderer.getPixelRatio());
+    this.layer.quiet = true;
     this.counts = GROUPS.map((_, g) => data.group.reduce((n, x) => n + (x === g ? 1 : 0), 0));
     scene.add(this.layer.group);
     this.ring.hidden = this.tag.hidden = this.tip.hidden = true;

@@ -26,7 +26,7 @@ import { loadCosmos, loadGalaxies, type Galaxy } from '../data/galaxies';
 import { Constellations } from './constellations';
 import { Warp } from './warp';
 import { SectorLayer } from './sectorLayer';
-import { SystemView, systemModelFor, TOUR_LIFT } from './systemView';
+import { SystemView, systemModelFor, TOUR_LIFT, type SystemOpts } from './systemView';
 import type { StarCounts } from '../ui/hud';
 import { ObjectLayer } from './objectLayer';
 import { hasCloseUp, objectById, OBJECTS } from '../data/objects';
@@ -331,7 +331,7 @@ export class App {
   openRef: StarRef | null = null;
 
   /** Fade to the system view of `ref` (optionally straight into one of its planets by name). */
-  async openSystem(ref: StarRef, opts: { planet?: string } = {}): Promise<void> {
+  async openSystem(ref: StarRef, opts: SystemOpts = {}): Promise<void> {
     const object = ref.kind === 'object' ? objectById(ref.id) : undefined;
     if (ref.kind === 'galaxy' || (object && !hasCloseUp(object))) return;
     // HYG stars learn their planets from systems.json

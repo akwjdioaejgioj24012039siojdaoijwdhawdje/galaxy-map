@@ -29,7 +29,9 @@ Things to try:
 
 - **Tours** fly you around by themselves: from Earth to the edge of the map, the most violent places, or through nebulae.
 - **Things to watch**, also under "Tours": the Big Bang to today, black holes colliding, a star torn apart, neutron stars merging. Dates and masses are measured; the pictures are simple models.
-- **Satellites:** open the Earth and press "Show satellites". Click a dot, or search for one.
+- **Zoom:** keep zooming in on a star to enter its system, then a planet, a moon and the ground. Zoom out to come back.
+- **Satellites:** they are around the Earth all the time; "Hide satellites" takes them away. Click a dot, or press "Find a satellite".
+- **Voyager 1 and 2**, both Pioneers and New Horizons are marked where they are in space. Click one to see it up close.
 - **Voyager**, the space station, Hubble and others are in the search box and under "Spacecraft" in the Solar System.
 - **Black holes** up close bend the real sky around them. "Fall in" does what it says.
 - **Nebulae** can be flown through, by hand or with "Fly through it".

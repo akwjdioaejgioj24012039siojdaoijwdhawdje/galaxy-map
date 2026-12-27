@@ -129,7 +129,7 @@ def test_proxima_and_eps_ind_link_and_pos_snaps(tmp_path):
     shutil.copy('public/data/hyg_stars.bin', out / 'hyg_stars.bin')
     ex.build(out_dir=str(out))
     data = json.load(open(out / 'systems.json'))
-    for nm in ('Alpha Centauri', 'Epsilon Indi'):  # OEC lists Proxima Cen under 'Alpha Centauri'
+    for nm in ('Proxima Centauri', 'Epsilon Indi'):  # listed under 'Alpha Centauri' in the catalogue
         s = next(x for x in data if x['name'] == nm)
         assert s['hyg'] is not None, nm
         assert s['pos'] == [pytest.approx(float(c), rel=1e-3, abs=1e-3) for c in h['pos'][s['hyg']]]

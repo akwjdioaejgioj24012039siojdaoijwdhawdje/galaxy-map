@@ -25,7 +25,7 @@ const MAX_SECTORS_PER_FRAME = 32;
 const MAX_GEN_MS = 4;
 const REBUILD_MS = 200;
 const CHUNK = 4; // sectors per chunk side
-const CACHE_MAX_STARS = 240_000;
+const CACHE_MAX_STARS = 140_000;
 const CACHE_MAX_SECTORS = 30_000;
 
 const key = (i: SectorIndex): string => `${i[0]},${i[1]},${i[2]}`;

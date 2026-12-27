@@ -6,6 +6,7 @@ import { equatorialToScene, GALACTIC_CENTER_SCENE } from './core/coords';
 import { describeStar, InfoPanel, starName, type StarInfo } from './ui/infoPanel';
 import { Picker } from './ui/picking';
 import { flyThrough, joinFrom } from './render/flyThrough';
+import { CraftMarks } from './ui/craftMarks';
 import { StarMarker } from './ui/marker';
 import { systemModelFor } from './render/systemView';
 import { refKey, SearchBox, type StarRef } from './ui/search';
@@ -122,6 +123,7 @@ const sound: Sound = new Sound(document.getElementById('sound') as HTMLButtonEle
   const view = local?.active ? local.viewing : 'galaxy';
   if (local) {
     local.surface.onStep = onStep;
+    local.onHint = hint;
     local.onFeed = () => void watch('torn');
     local.surface.onLightning = (s) => sound.thunder(s);
   }
@@ -137,16 +139,48 @@ const sound: Sound = new Sound(document.getElementById('sound') as HTMLButtonEle
 const labelRoot = document.getElementById('labels') as HTMLElement;
 const hoverMarker = new StarMarker(labelRoot, 'hovered', false);
 const selectedMarker = new StarMarker(labelRoot, 'selected', true);
+const craftMarks = new CraftMarks(labelRoot, (name) => {
+  const sol: StarRef = { kind: 'hyg', index: 0 };
+  select(sol);
+  void openFrom(sol, name);
+});
+const hint = (text: string): void => {
+  const line = document.getElementById('hint')!;
+  line.textContent = text;
+  setTimeout(() => line.textContent === text && (line.textContent = ''), 2500);
+};
 app.onFrame = (camera, w, h) => {
   document.body.toggleAttribute('data-jump', app.controls.warp > 0.05);
   app.controls.drift = tours.running ? DRIFT : 0;
   hoverMarker.update(camera, w, h);
   selectedMarker.update(camera, w, h);
+  craftMarks.update(camera, w, h, app.outside);
   // zoomed right in to a black hole or neutron star
   const o = selected?.kind === 'object' && !opening ? objectById(selected.id) : undefined;
   if (o && hasCloseUp(o) && !app.local?.isOpen && !app.controls.travelling && app.refPosition(selected!, near).distanceTo(camera.position) < 0.006) void app.openSystem(selected!);
 };
 const near = new Vector3();
+
+/** Closer than this (pc), zooming in goes on into the star's own system. */
+const ENTER_PC = 0.012;
+const isStar = (ref: StarRef | null): ref is StarRef => !!ref && ref.kind !== 'object' && ref.kind !== 'galaxy';
+let lookedFor = 0;
+app.controls.onZoom = (factor, x, y) => {
+  if (factor >= 1 || opening || tours.running || app.local?.isOpen || app.controls.warp) return;
+  const eye = app.camera.position;
+  const atSun = eye.length() < 3 * HOME_DISTANCE;
+  if (!selected && !atSun && app.controls.distance < 2 && performance.now() - lookedFor > 250) {
+    // out in space with nothing selected: head for the star being pointed at
+    lookedFor = performance.now();
+    const ref = picker.pickAt(x, y);
+    if (isStar(ref)) select(ref);
+  }
+  const ref: StarRef | null = isStar(selected) ? selected : !selected && atSun ? { kind: 'hyg', index: 0 } : null;
+  if (!ref || !(app.refPosition(ref, near).distanceTo(eye) < ENTER_PC)) return;
+  void app.openSystem(ref, { along: app.camera.getWorldDirection(new Vector3()), at: { x, y } }).then(() => {
+    if (!selected && app.local?.isOpen) select(ref);
+  });
+};
 
 const panel = new InfoPanel(document.getElementById('info') as HTMLElement, {
   onFly: (ref) => void flyTo(ref),

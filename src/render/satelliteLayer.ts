@@ -65,7 +65,7 @@ export class SatelliteLayer {
   private readonly points: Points;
   private readonly v = new Vector3();
 
-  constructor(readonly data: Satellites, pixelRatio: number) {
+  constructor(readonly data: Satellites, private readonly pixelRatio: number) {
     const g = new BufferGeometry();
     g.setAttribute('position', new BufferAttribute(new Float32Array(data.count * 3), 3));
     g.setAttribute('aPath', (this.path = new BufferAttribute(new Float32Array(data.count * 4), 4)));
@@ -84,6 +84,19 @@ export class SatelliteLayer {
   show(group: number, on: boolean): void {
     this.shown[group] = on;
     (this.material.uniforms.uShown.value as number[])[group] = on ? 1 : 0;
+  }
+
+  /** Finer and fainter, for when they only go with the Earth. */
+  set quiet(on: boolean) {
+    this.soft = on;
+    this.shine();
+  }
+  private soft = false;
+  private chosen = false;
+  private shine(): void {
+    const u = this.material.uniforms;
+    u.uDim.value = this.chosen ? 0.42 : this.soft ? 0.5 : 1;
+    u.uSize.value = this.pixelRatio * (this.soft ? 0.72 : 1);
   }
 
   update(ms: number, sun: Vector3): void {
@@ -123,7 +136,8 @@ export class SatelliteLayer {
   select(i: number): void {
     this.selected = i;
     this.orbit.visible = i >= 0;
-    this.material.uniforms.uDim.value = i >= 0 ? 0.42 : 1;
+    this.chosen = i >= 0;
+    this.shine();
     if (i >= 0) this.drawOrbit();
   }
 

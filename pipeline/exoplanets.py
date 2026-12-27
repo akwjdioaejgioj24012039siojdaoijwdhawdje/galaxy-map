@@ -217,6 +217,10 @@ def build(oec=OEC, hyg_csv=HYG_SRC, out_dir=OUT_DIR, solar=SOLAR) -> dict:
     pos = equatorial_to_scene(ra, dec, dist) if len(systems) else np.zeros((0, 3))
     links = link_hyg(ra, dec, h['ra_deg'], h['dec_deg'], pos=pos, hyg_pos=h['pos'])
     pos = pos.copy()
+    for i, s in enumerate(systems):  # listed under Alpha Centauri, but the planets are Proxima's
+        if s['planets'][0]['name'].startswith('Proxima Centauri'):
+            s.update(name='Proxima Centauri', alt=['Proxima Cen', 'GJ 551'])
+            links[i] = next(k for k, hip in enumerate(h['hip']) if hip == '70890')
     for i, k in enumerate(links):
         if k >= 0:
             pos[i] = h['pos'][k]  # linked: system sits exactly on its HYG star

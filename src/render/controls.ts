@@ -111,6 +111,10 @@ export class Controls {
   circling = false;
   /** a game controller: -1..1 each */
   readonly pad = { x: 0, y: 0, up: 0, roll: 0, lookX: 0, lookY: 0, zoom: 0, boost: false };
+  /** told of every zoom by wheel, fingers or controller: the factor (< 1: closer) and where on screen */
+  onZoom: ((factor: number, x: number, y: number) => void) | null = null;
+  /** zooming waits until then: a swipe that led to a new view should not run on in it */
+  restUntil = 0;
   private readonly keys = new Set<string>();
   private flight: Flight | null = null;
   /** Pointers currently down (id -> last position): one drags the view, two pinch-zoom. */
@@ -278,6 +282,11 @@ export class Controls {
     this.clampPitch();
   }
 
+  /** flying ahead with the keys or a stick */
+  get heading(): boolean {
+    return this.held > 0;
+  }
+
   /** on the way somewhere by itself */
   get travelling(): boolean {
     return !!this.flight;
@@ -297,7 +306,10 @@ export class Controls {
     if (!this.enabled) return;
     if ((x || y || up || zoom) && this.flight) this.cancelFlight();
     if ((lookX || lookY) && !this.flight?.warp) this.look(lookX * dt * 1.9, lookY * dt * 1.5);
-    if (zoom) this.zoom(Math.exp(-zoom * dt * 1.6));
+    if (zoom) {
+      this.zoom(Math.exp(-zoom * dt * 1.6));
+      this.onZoom?.(Math.exp(-zoom * dt * 1.6), innerWidth / 2, innerHeight / 2);
+    }
   }
 
   /** Swing the view, by radians on screen. */
@@ -385,6 +397,7 @@ export class Controls {
   /** Scale the orbit distance; zooming in with a star selected first makes that star the focus. The camera
    *  stays where it is and turns toward the star. */
   private zoom(factor: number): void {
+    if (performance.now() < this.restUntil) return;
     if (this.minSpeed > 0) factor = Math.max(0.3, Math.min(3.3, factor ** zoomGain(this.distance)));
     const t = this.target;
     if (factor < 1 && this.flying && !(t && this.inView(t))) {
@@ -459,7 +472,11 @@ export class Controls {
     if (this.pointers.size === 2) {
       // pinch: finger spread scales the orbit distance (spread x2 -> half as far)
       const d = this.pointerSpread();
-      if (this.pinchDist > 0 && d > 0) this.zoom(this.pinchDist / d);
+      if (this.pinchDist > 0 && d > 0) {
+        this.zoom(this.pinchDist / d);
+        const [a, b] = [...this.pointers.values()];
+        this.onZoom?.(this.pinchDist / d, (a.x + b.x) / 2, (a.y + b.y) / 2);
+      }
       this.pinchDist = d;
     }
   };
@@ -479,7 +496,9 @@ export class Controls {
     if (!this.enabled) return;
     this.cancelFlight();
     const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY;
-    this.zoom(Math.exp(Math.max(-1, Math.min(1, dy * 0.0015))));
+    const factor = Math.exp(Math.max(-1, Math.min(1, dy * 0.0015)));
+    this.zoom(factor);
+    this.onZoom?.(factor, e.clientX, e.clientY);
   };
 
   private readonly onKeyDown = (e: KeyboardEvent): void => {

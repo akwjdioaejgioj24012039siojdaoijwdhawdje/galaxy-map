@@ -98,6 +98,7 @@ def load_hyg(path: str) -> dict:
         'dec_deg': df['dec'].to_numpy(np.float64),
         'mag': df['mag'].to_numpy(np.float64),
         'dist': df['dist'].to_numpy(np.float64),
+        'hip': [_s(x) for x in df['hip']],
     }
 
 

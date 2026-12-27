@@ -333,3 +333,9 @@ body[data-photo] .sites, body[data-view='surface'] .sites, body[data-menus='off'
 .trace figcaption { margin-top: 6px; color: var(--quiet); font-size: 13px; }
 #tour .second { margin-top: 20px; }
 #tour:has(.tour-list) { max-height: calc(100vh - 100px); overflow: auto; }
+.craft-mark { position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: 6px; padding: 2px 6px 2px 0; border: 0; background: none; color: #d9e4f2; font: inherit; font-size: 13px; white-space: nowrap; pointer-events: auto; cursor: pointer; text-shadow: 0 0 4px #000, 0 0 2px #000; }
+.craft-mark[hidden] { display: none; }
+.craft-mark svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.5; }
+.craft-mark:hover, .craft-mark:focus-visible { color: #fff; text-decoration: underline; }
+#hint { position: fixed; z-index: 3; left: 50%; top: 24px; transform: translateX(-50%); padding: 10px 16px; border-radius: 12px; background: var(--slip); font-size: 14px; pointer-events: none; white-space: nowrap; }
+#hint:empty { display: none; }

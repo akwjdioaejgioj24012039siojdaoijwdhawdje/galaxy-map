@@ -290,6 +290,7 @@ export function searchEntries(names: Map<number, HygNameEntry>, systems: readonl
   for (const [i, n] of names) {
     const ref: StarRef = { kind: 'hyg', index: i };
     if (n.name) out.push({ key: n.name, label: n.name, ref, rank: /^(HD|HIP|HR|Gliese) /.test(n.name) ? 1 : 0 });
+    if (/^Alpha[12] Cen;/.test(n.altNames)) out.push({ key: 'Alpha Centauri', label: n.name, ref, rank: 0 });
     if (n.altNames) for (const a of n.altNames.split('; ')) if (a) out.push({ key: a, label: n.name || a, ref, rank: 1 });
   }
   systems.forEach((s, i) => {
