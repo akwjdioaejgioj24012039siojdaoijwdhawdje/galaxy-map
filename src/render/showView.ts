@@ -51,6 +51,8 @@ export class ShowView implements CloseUp {
   private show: Show | null = null;
   private t = 0;
   private playing = true;
+  /** true while the show is still fading in: it waits at its first moment */
+  held = false;
   private from = 1;
   private readonly panel = el('aside', 'hud planet-panel object-panel death');
   private readonly title = el('h2');
@@ -104,7 +106,7 @@ export class ShowView implements CloseUp {
     return this.t;
   }
   get tone(): { hz: number; gain: number } | null {
-    return (this.playing && this.show?.tone?.(this.t)) || null;
+    return (this.playing && !this.held && this.show?.tone?.(this.t)) || null;
   }
 
   go(t: number): void {
@@ -116,7 +118,7 @@ export class ShowView implements CloseUp {
   steer(dt: number, distance: number): number {
     const s = this.show;
     if (!s) return distance;
-    if (this.playing) {
+    if (this.playing && !this.held) {
       const before = this.t;
       this.t = Math.min(s.seconds, this.t + Math.min(dt, 0.1));
       if (s.bangs?.some((b) => before < b && this.t >= b)) this.onBang?.();
@@ -126,7 +128,7 @@ export class ShowView implements CloseUp {
     const from = s.distance(this.t);
     const next = (distance * from) / this.from;
     this.from = from;
-    const [near, far] = s.reach ?? [0.3, 2.6];
+    const [near, far] = s.reach ?? [0.3, 4];
     return Math.min(from * far, Math.max(from * near, next));
   }
 

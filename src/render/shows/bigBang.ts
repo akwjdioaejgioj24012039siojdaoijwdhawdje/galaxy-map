@@ -17,7 +17,8 @@ const ease = (x: number): number => {
 /** 0, up to 1 between a and b, back to 0 between c and d */
 const during = (t: number, a: number, b: number, c: number, d: number): number => ease((t - a) / (b - a)) * (1 - ease((t - c) / (d - c)));
 
-/** The glowing fog that filled everything, and its afterglow once it had cleared. */
+/** The glowing fog that filled everything, drawn as a ball seen from outside (or from inside, zoomed in), the point it
+ *  came from, and its afterglow once it had cleared. */
 const FOG_F = /* glsl */ `
 #include <common>
 precision highp sampler3D;
@@ -26,32 +27,62 @@ uniform mat4 uInvProj;
 uniform mat4 uCamWorld;
 uniform vec3 uCamPos;
 uniform float uTime;
+uniform float uBall;   // how big the ball is
+uniform float uWild;   // 1: ragged, just burst; 0: smooth
 uniform float uGlow;
-uniform float uClear;  // 0: fog, 1: you can see to the far wall of light
+uniform float uClear;  // 0: fog, 1: only the light it left behind
+uniform float uSpark;  // the point in the middle
 uniform vec3 uHot, uCool;
 in vec2 vUv;
 out vec4 fragColor;
+const int STEPS = 14;
+float grain(vec3 q) {
+  return texture(uNoise, q).r * 0.6 + texture(uNoise, q * 2.7 + 0.3).g * 0.4;
+}
+vec3 afterglow(vec3 n) {
+  // tiny differences in warmth, one part in 100,000, shown much stronger
+  float f = texture(uNoise, n * 0.55 + 0.2).r * 0.5 + texture(uNoise, n * 1.5).g * 0.33 + texture(uNoise, n * 3.6).b * 0.17;
+  f = smoothstep(0.28, 0.72, f);
+  return mix(uCool, uHot, f) * (0.45 + 0.85 * f);
+}
 void main() {
   vec4 e = uInvProj * vec4(vUv, 1.0, 1.0);
   vec3 v = normalize(mat3(uCamWorld) * (e.xyz / e.w));
   vec3 col = vec3(0.0);
-  if (uGlow > 0.001) {
-    float s = 0.0;
-    float w = 0.0;
-    for (int i = 0; i < 9; i++) {
-      float d = 0.05 + 0.075 * float(i) * (1.0 + float(i) * 0.12);
-      vec3 q = v * d + vec3(0.013, 0.02, -0.017) * uTime * (1.0 - uClear);
-      float n = texture(uNoise, q).r * 0.62 + texture(uNoise, q * 2.7 + 0.3).g * 0.38;
-      float k = exp(-float(i) * 0.24);
-      s += smoothstep(0.3, 0.82, n) * k;
-      w += k;
+  float mid = -dot(uCamPos, v);
+  float miss = length(uCamPos + v * max(mid, 0.0));
+  float outer = uBall * (1.0 + 0.3 * uWild);
+  float h = outer * outer - (dot(uCamPos, uCamPos) - mid * mid);
+  if (uGlow > 0.001 && h > 0.0 && mid + sqrt(h) > 0.0) {
+    h = sqrt(h);
+    float t0 = max(0.0, mid - h);
+    float t1 = mid + h;
+    float len = (t1 - t0) / float(STEPS);
+    float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    float through = 1.0;
+    if (uClear < 0.999) for (int i = 0; i < STEPS; i++) {
+      vec3 q = (uCamPos + v * (t0 + (float(i) + jit) * len)) / uBall;
+      float r = length(q);
+      vec3 out1 = q / max(r, 0.05);
+      // rays and lumps thrown outward at different speeds
+      float ragged = uWild > 0.01 ? 1.0 + uWild * (grain(out1 * 0.42 + 0.1) - 0.5) * 1.3 : 1.0;
+      float n = grain(q * 0.36 - out1 * uTime * 0.012);
+      float d = (1.0 - smoothstep(0.62 * ragged, ragged, r)) * (0.35 + 1.3 * smoothstep(0.32, 0.7, n));
+      float a = 1.0 - exp(-d * len / uBall * 4.2);
+      float f = smoothstep(0.34, 0.72, n) * (1.0 - (0.35 + 0.4 * uWild) * smoothstep(0.25, 0.95, r)) + uWild * 0.7 * (1.0 - smoothstep(0.0, 0.45, r));
+      col += through * a * mix(uCool, uHot, min(f, 1.0)) * (0.22 + 1.0 * f) * (1.4 - 0.4 * uWild);
+      through *= 1.0 - a;
+      if (through < 0.02) break;
     }
-    s /= w;
-    // the far wall: tiny differences in warmth, one part in 100,000, shown much stronger
-    float far = texture(uNoise, v * 0.55 + 0.2).r * 0.5 + texture(uNoise, v * 1.5).g * 0.33 + texture(uNoise, v * 3.6).b * 0.17;
-    float f = mix(s, smoothstep(0.28, 0.72, far), uClear);
-    col = mix(uCool, uHot, f) * (0.45 + 0.85 * f) * uGlow;
+    // clear: the light of the near side of the ball, or of the far wall when you are in it
+    float size = uBall * 0.9;
+    float h2 = sqrt(max(0.0, size * size - (dot(uCamPos, uCamPos) - mid * mid)));
+    float hit = mid - h2 > 0.0 ? mid - h2 : mid + h2;
+    float rim = smoothstep(0.0, 0.45, h2 / size);
+    col = mix(col, afterglow((uCamPos + v * hit) / size) * rim * 0.8, uClear) * uGlow;
   }
+  float b2 = miss * miss;
+  col += vec3(0.9, 0.95, 1.0) * uSpark * (0.0025 / (b2 + 0.0012) + 0.05 * uSpark / (b2 + 0.25)) * step(0.0, mid);
   col = col / (1.0 + 0.3 * max(col.r, max(col.g, col.b)));
   fragColor = vec4(min(col * 1.2, vec3(1.0)), 1.0);
 }
@@ -80,9 +111,12 @@ uniform float uShow;
 uniform float uLit;    // how many stars there are
 uniform float uPx;
 uniform float uTime;
+uniform float uBurst;  // 1: flying apart at all kinds of speeds, 0: evenly spread
+uniform vec3 uSparks;  // colour of the hot bits
 varying vec3 vC;
 void main() {
-  vec3 p = (position + aPull.xyz * uGrown) * uSize;
+  float lot = fract(sin(dot(position, vec3(39.346, 11.135, 83.155))) * 24634.6345);
+  vec3 p = (position + aPull.xyz * uGrown) * uSize * mix(1.0, 0.3 + 1.15 * lot, uBurst);
   vec4 mv = modelViewMatrix * vec4(p, 1.0);
   float d = -mv.z;
   float crowd = clamp(aPull.w * 0.45, -0.9, 1.0) * min(1.0, uGrown);
@@ -93,7 +127,8 @@ void main() {
   float flash = star * (1.0 - smoothstep(0.25, 0.6, uLit)) * step(0.9, seed) * (1.0 + sin(uTime * 3.0 + seed * 90.0));
   vec3 gas = mix(vec3(0.1, 0.07, 0.2), vec3(0.36, 0.3, 0.7), smoothstep(-0.4, 0.7, crowd));
   vec3 light = mix(vec3(0.62, 0.76, 1.0), vec3(1.0, 0.8, 0.56), fract(seed * 7.0) * smoothstep(0.4, 1.0, uLit));
-  vC = (gas * (1.5 - 0.8 * uLit) * (0.3 + 1.2 * smoothstep(-0.4, 0.6, crowd)) + light * (star * 1.25 + flash * 2.4)) * edge * uShow * smoothstep(0.2, 1.2, d) * (1.0 / (1.0 + d * d * 0.004));
+  vC = (gas * (1.5 - 0.8 * uLit) * (0.3 + 1.2 * smoothstep(-0.4, 0.6, crowd)) + light * (star * 1.25 + flash * 2.4)) * edge * uShow * smoothstep(0.2, 1.2, d) * (1.0 / (1.0 + min(d, 24.0) * min(d, 24.0) * 0.004));
+  vC += uSparks * step(0.86, seed) * (0.4 + 0.6 * lot) * smoothstep(0.1, 0.6, d);
   gl_PointSize = clamp(uPx * (0.04 + 0.03 * star + 0.12 * flash) / max(d, 0.1), 1.0, 14.0);
   gl_Position = projectionMatrix * mv;
   #include <logdepthbuf_vertex>
@@ -232,6 +267,9 @@ function buildDisc(n: number): BufferGeometry {
   return g;
 }
 
+/** How big the ball of everything is: a point, a burst, then ever slower growth. */
+const ballAt = (t: number): number => (t < 3 ? 0.001 : t < 20 ? 0.001 + 4.25 * (1 - Math.exp(-(t - 3) * 0.4)) + 0.089 * (t - 3) : R * (0.36 + 0.3 * ease((t - 22) / 40)));
+
 /** From the first moment to today. */
 export const bigBangShow =
   (go: { map(): void; web(): void }): MakeShow =>
@@ -239,7 +277,7 @@ export const bigBangShow =
     const scene = new Scene();
     const fogU: Record<string, IUniform> = {
       uNoise: { value: noiseVolume() }, uInvProj: { value: new Matrix4() }, uCamWorld: { value: new Matrix4() }, uCamPos: { value: new Vector3() },
-      uTime: { value: 0 }, uGlow: { value: 0 }, uClear: { value: 0 }, uHot: { value: new Color() }, uCool: { value: new Color() },
+      uTime: { value: 0 }, uBall: { value: 1 }, uWild: { value: 1 }, uSpark: { value: 0 }, uGlow: { value: 0 }, uClear: { value: 0 }, uHot: { value: new Color() }, uCool: { value: new Color() },
     };
     const fog = new Mesh(new PlaneGeometry(2, 2), new ShaderMaterial({ glslVersion: GLSL3, vertexShader: FULLSCREEN_V, fragmentShader: FOG_F, depthTest: false, depthWrite: false, uniforms: fogU }));
     fog.frustumCulled = false;
@@ -249,7 +287,7 @@ export const bigBangShow =
     const webG = new BufferGeometry();
     webG.setAttribute('position', new BufferAttribute(web.start, 3));
     webG.setAttribute('aPull', new BufferAttribute(web.pull, 4));
-    const webU: Record<string, IUniform> = { uGrown: { value: 0 }, uSize: { value: 1 }, uShow: { value: 0 }, uLit: { value: 0 }, uPx: { value: 1 }, uTime: { value: 0 } };
+    const webU: Record<string, IUniform> = { uGrown: { value: 0 }, uSize: { value: 1 }, uShow: { value: 0 }, uLit: { value: 0 }, uPx: { value: 1 }, uTime: { value: 0 }, uBurst: { value: 1 }, uSparks: { value: new Color(0, 0, 0) } };
     const webP = cloudOf(webG, WEB_V, webU);
 
     const galU: Record<string, IUniform> = { uT: { value: 0 }, uTurn: { value: 0 }, uShow: { value: 0 }, uPx: { value: 1 } };
@@ -268,22 +306,24 @@ export const bigBangShow =
     const stars = createLocalSky(1500, renderer.getPixelRatio());
     scene.add(fog, webP, galaxy, home, stars);
     const white = new Color(1, 1, 1);
-    const BLAZE = new Color(0.86, 0.92, 1);
+    const BLAZE = new Color(0.3, 0.44, 1);
+    const GOLD = new Color(1, 0.86, 0.5);
     const ORANGE = new Color(1, 0.62, 0.26);
     const DEEP = new Color(0.5, 0.08, 0.02);
     const tint = new Color();
     const v = new Vector3();
     const towards = new Vector3();
     return {
-      name: 'The Big Bang to today', seconds: 112, scene, from: new Vector3(-0.35, -0.5, -1), reach: [0.35, 1.5], bangs: [3],
-      distance: (t) => 11 - 3 * during(t, 26, 56, 62, 72),
+      name: 'The Big Bang to today', seconds: 112, scene, from: new Vector3(-0.35, -0.5, -1), reach: [0.02, 7], bangs: [3],
+      distance: (t) => Math.min(1.75, Math.max(1, 0.8 / camera.aspect)) * (8 + 5 * ease((t - 3) / 7) + 7 * ease((t - 26) / 18) - 12 * ease((t - 52) / 13) + 3 * ease((t - 65) / 8)),
       after: [
         { label: 'See today’s Milky Way', act: go.map },
         { label: 'See today’s cosmic web', act: go.web },
       ],
-      clock: (t) => sinceText(yearsAt(t)),
+      clock: (t) => (t < 3 ? 'The very first moment' : sinceText(yearsAt(t))),
       stages: [
-        { at: 0, title: 'The beginning', text: 'Nobody knows what came before, or whether there was a before. What we do know: everything we can see was once squeezed together, hotter than anything since. Then it grew. It didn’t explode from one place. It happened everywhere.' },
+        { at: 0, title: 'Everything in one point', text: 'All the stuff in every star and galaxy we can see was once squeezed into something smaller than a speck of dust. Nobody knows what came before, or whether there was a before.' },
+        { at: 3, title: 'The Big Bang', text: 'It bursts and spreads apart, hotter than anything since. You’re looking on from outside, which nobody really could: space itself was growing, everywhere at once.' },
         { at: 8, title: 'The first few minutes', text: 'The whole universe is as hot as the inside of a star. Tiny particles stick together and make the cores of hydrogen and helium. Most of the stuff in today’s stars was made right here.' },
         { at: 13, title: 'Hundreds of thousands of years of fog', text: 'Everything glows, but you couldn’t see a thing. Light can’t get far before it bumps into something, like car headlights in thick fog.' },
         { at: 18, title: 'Light gets out', text: 'It has cooled to about 3,000 °C, and the glowing fog turns clear. That light is still travelling. Telescopes see it in every direction, and its faint spots are where galaxies would grow.' },
@@ -296,6 +336,7 @@ export const bigBangShow =
         { at: 102, title: 'Today', text: '13.8 billion years later, on the third planet, some of that stardust is looking at a map of it all.' },
       ],
       notes: [
+        'Zoom in to go inside, or out to see all of it. The ball is the part of the universe we can see today; as far as we know, the real one has no edge and no middle.',
         'The times are measured. The pictures are a simple model: the web really is worked out by letting gravity pull on random ripples, but it isn’t our own piece of the universe, and the Milky Way’s and the Sun’s beginnings are drawn by hand. Time runs at very different speeds.',
       ],
       tone: (t) => ({ hz: 38 + 24 * ease(t / 18), gain: 0.75 * during(t, 2.6, 3.4, 12, 26) }),
@@ -304,20 +345,28 @@ export const bigBangShow =
         // fog: white-hot, then yellow, orange and deep red as it cools
         const cool = ease((t - 5) / 14);
         const red = ease((t - 20) / 8);
-        (fogU.uHot.value as Color).copy(white).lerp(ORANGE, cool).lerp(DEEP, red * 0.75);
-        (fogU.uCool.value as Color).copy(BLAZE).multiplyScalar(0.75).lerp(tint.setRGB(0.75, 0.26, 0.07), cool).lerp(tint.setRGB(0.12, 0.01, 0.01), red);
-        fogU.uGlow.value = t < 3 ? 0 : (0.75 + 0.8 * Math.exp(-(t - 3) * 0.5)) * Math.min(1, (t - 3) * 5) * (1 - ease((t - 21) / 9));
+        (fogU.uHot.value as Color).copy(white).lerp(GOLD, ease((t - 5) / 6)).lerp(ORANGE, cool).lerp(DEEP, red * 0.75);
+        (fogU.uCool.value as Color).copy(BLAZE).lerp(tint.setRGB(0.85, 0.34, 0.3), ease((t - 4.5) / 5)).lerp(tint.setRGB(0.7, 0.22, 0.05), cool).lerp(tint.setRGB(0.12, 0.01, 0.01), red);
+        fogU.uGlow.value = t < 3 ? 0 : (0.8 + 0.5 * Math.exp(-(t - 3) * 0.7)) * Math.min(1, (t - 3) * 5) * (1 - ease((t - 21) / 8));
+        const ball = ballAt(t);
+        fogU.uBall.value = ball;
+        fogU.uWild.value = 1 - ease((t - 4) / 12);
+        // the point: it trembles, bursts, and is lost in the glow
+        fogU.uSpark.value = t < 3 ? (0.25 + 0.75 * ease(t / 3)) * (1 + 0.12 * Math.sin(time * 9)) : 5 * Math.exp(-(t - 3) * 1.5) * (1 - ease((t - 5) / 3));
         fogU.uClear.value = ease((t - 17.5) / 3);
         fogU.uTime.value = t * 1.6 + time * 0.2;
         seeFrom(fogU, camera);
 
         webU.uShow.value = during(t, 24, 32, 70, 76) * 0.95;
+        const sparks = t < 3 ? 0 : 0.5 * Math.min(1, (t - 3) * 4) * (1 - ease((t - 9) / 13));
+        (webU.uSparks.value as Color).copy(fogU.uCool.value as Color).lerp(fogU.uHot.value as Color, 0.4).multiplyScalar(sparks);
+        webU.uBurst.value = 1 - ease((t - 4) / 18);
         webU.uGrown.value = 0.05 + 1.3 * ease((t - 20) / 48);
-        webU.uSize.value = 0.36 + 0.3 * ease((t - 22) / 40);
+        webU.uSize.value = ball / R;
         webU.uLit.value = ease((t - 37) / 26);
         webU.uPx.value = galU.uPx.value = discU.uPx.value = px;
         webU.uTime.value = time;
-        webP.visible = webU.uShow.value > 0.001;
+        webP.visible = webU.uShow.value > 0.001 || sparks > 0.001;
         webP.rotation.y = t * 0.012 + time * 0.004;
 
         galU.uT.value = t;

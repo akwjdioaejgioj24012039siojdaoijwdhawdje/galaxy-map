@@ -540,6 +540,7 @@ export class SystemView {
     if (this.busy || (this.isOpen && this.mode !== 'object')) return;
     const inside = this.isOpen;
     this.busy = true;
+    this.showView.held = true;
     try {
       if (!inside) this.leaveGalaxy();
       const sky = await this.starsHere();
@@ -565,6 +566,7 @@ export class SystemView {
       await this.recover();
       throw err;
     } finally {
+      this.showView.held = false;
       this.busy = false;
     }
   }
