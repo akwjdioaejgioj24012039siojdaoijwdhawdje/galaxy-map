@@ -1,16 +1,9 @@
 import { BufferAttribute, BufferGeometry, Group, LineBasicMaterial, LineSegments, Vector3 } from 'three';
 import { starAt } from '../core/time';
+import { SHAPES } from '../data/constellationShapes';
+import { hipIndex } from '../data/nightSky';
 import type { DecodedStars } from '../data/decode';
 import type { HygNameEntry } from '../data/hyg';
-
-/** A few well-known shapes, as lines from star to star (Hipparcos numbers). */
-export const SHAPES: { name: string; lines: number[][] }[] = [
-  { name: 'Big Dipper', lines: [[67301, 65378, 62956, 59774, 54061, 53910, 58001, 59774]] },
-  { name: 'Cassiopeia', lines: [[746, 3179, 4427, 6686, 8886]] },
-  { name: 'Leo', lines: [[57632, 54872, 50583, 49583, 49669, 54879, 57632], [54872, 54879], [50583, 50335, 48455, 47908]] },
-  { name: 'Orion', lines: [[27989, 26727, 27366, 24436, 25930, 25336, 26207, 27989, 25336], [26727, 26311, 25930]] },
-  { name: 'Southern Cross', lines: [[60718, 61084], [62434, 59747]] },
-];
 
 /** The shapes are only right as seen from near the Sun (pc). */
 const FADE_FROM = 1;
@@ -28,11 +21,7 @@ export class Constellations {
 
   constructor(names: ReadonlyMap<number, HygNameEntry>, private readonly stars: DecodedStars) {
     const wanted = new Set(SHAPES.flatMap((s) => s.lines.flat()));
-    const index = new Map<number, number>();
-    for (const [i, n] of names) {
-      const hip = /(?:^|; )HIP (\d+)/.exec(n.altNames) ?? /^HIP (\d+)$/.exec(n.name);
-      if (hip && wanted.has(Number(hip[1]))) index.set(Number(hip[1]), i);
-    }
+    const index = hipIndex(names, wanted);
     for (const { name, lines } of SHAPES) {
       const all: number[] = [];
       for (const line of lines) {

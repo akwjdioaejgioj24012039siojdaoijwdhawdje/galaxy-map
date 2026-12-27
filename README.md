@@ -28,7 +28,8 @@ Fly a ship down through the clouds to any rocky world, land, walk around and tak
 Things to try:
 
 - **Tours** fly you around by themselves: from Earth to the edge of the map, the most violent places, or through nebulae.
-- **Things to watch**, also under "Tours": the Big Bang to today, black holes colliding, a star torn apart, neutron stars merging. Dates and masses are measured; the pictures are simple models.
+- **Things to watch**, also under "Tours": the Big Bang to today, black holes colliding, a star torn apart, neutron stars merging, a total eclipse, the night sky from TRAPPIST-1 e, constellations seen from the side, the Milky Way meeting Andromeda, a ride on Halley's Comet and the three visitors from other stars, our radio bubble, a size line-up, and a ride at light speed. Dates, sizes and masses are measured; the pictures are simple models.
+- **Night sky:** on any world with a clear sky, press "Night sky" to see the real stars from there, with their names and a ring round our Sun.
 - **Zoom:** keep zooming in on a star to enter its system, then a planet, a moon and the ground. Zoom out to come back.
 - **Satellites:** they are around the Earth all the time; "Hide satellites" takes them away. Click a dot, or press "Find a satellite".
 - **Voyager 1 and 2**, both Pioneers and New Horizons are marked where they are in space. Click one to see it up close.

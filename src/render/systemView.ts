@@ -36,6 +36,7 @@ import { Crossfade } from './crossfade';
 import { ObjectView, type CloseUp } from './objectView';
 import { DEATH_VIEW, DeathView, type DyingStar } from './deathView';
 import { PlanetView } from './planetView';
+import type { SkyGuide } from '../data/nightSky';
 import { ShowView, type MakeShow } from './showView';
 import { CraftObject } from './craft';
 import { Belts, CometTail, RockObject } from './smallBodyObjects';
@@ -268,6 +269,8 @@ export interface LocalViewHost {
   /** ask for the stars around a place (pc), then a picture of the sky from there */
   loadSky(at: Vector3): void;
   skyFrom(at: Vector3): CubeTexture;
+  /** what to point out in that sky */
+  guide(at: Vector3): SkyGuide | null;
 }
 
 interface PlanetSlot {
@@ -834,7 +837,7 @@ export class SystemView {
       this.host.loadSky(this.site);
       await nextFrame();
       const au = p.small ? Math.hypot(...smallBodyAt(p.small, this.simDays)) : p.orbitKnown ? p.drawA : null;
-      this.surface.open({ model: this.model, planet: p, moon, toStar, up, light: this.lightCol, body: seen.body, sky, au, stars: this.host.skyFrom(this.site), byShip });
+      this.surface.open({ model: this.model, planet: p, moon, toStar, up, light: this.lightCol, body: seen.body, sky, au, stars: this.host.skyFrom(this.site), guide: this.host.guide(this.site), byShip });
       await this.surface.compile();
       this.setMode('surface');
       this.surface.start();

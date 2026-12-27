@@ -51,6 +51,7 @@ h3 { margin-top: 20px; font-size: 15px; font-weight: 650; }
 .actions button:hover, .back:hover { background: rgba(255, 255, 255, 0.17); }
 .actions button:disabled { opacity: 0.5; cursor: default; }
 .flight { margin-top: 10px; color: var(--quiet); font-size: 14px; font-variant-numeric: tabular-nums; }
+p.sky-line { margin-top: 12px; }
 .flight:empty { display: none; }
 .actions .primary { background: var(--text); color: #161719; }
 .actions .primary:hover { background: #fff; }
@@ -328,6 +329,9 @@ body[data-photo] .sites, body[data-view='surface'] .sites, body[data-menus='off'
 .show-choices button { padding: 8px 12px; border: 0; border-radius: 8px; background: var(--raised); text-align: left; }
 .show-choices button:hover { background: rgba(255, 255, 255, 0.17); }
 .show-choices [aria-pressed] { background: var(--text); color: #161719; }
+.ride-map { margin: 18px 0 0; }
+.ride-map canvas { display: block; width: 100%; height: 190px; }
+.ride-map figcaption { margin-top: 6px; color: var(--quiet); font-size: 13px; }
 .trace { margin: 18px 0 0; }
 .trace canvas { display: block; width: 100%; height: 65px; border-bottom: 1px solid var(--rule); }
 .trace figcaption { margin-top: 6px; color: var(--quiet); font-size: 13px; }
@@ -339,3 +343,5 @@ body[data-photo] .sites, body[data-view='surface'] .sites, body[data-menus='off'
 .craft-mark:hover, .craft-mark:focus-visible { color: #fff; text-decoration: underline; }
 #hint { position: fixed; z-index: 3; left: 50%; top: 24px; transform: translateX(-50%); padding: 10px 16px; border-radius: 12px; background: var(--slip); font-size: 14px; pointer-events: none; white-space: nowrap; }
 #hint:empty { display: none; }
+.sky-names { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 1; pointer-events: none; }
+body[data-photo] .sky-names { display: none; }

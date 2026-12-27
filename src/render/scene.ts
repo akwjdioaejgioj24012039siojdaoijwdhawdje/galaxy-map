@@ -23,6 +23,7 @@ import { driftOf, setYears, starAt, storeSpeed } from '../core/time';
 import { genVelocity } from '../gen/sectors';
 import { GalaxyLayer, OUTSIDE_PC } from './galaxyLayer';
 import { loadCosmos, loadGalaxies, type Galaxy } from '../data/galaxies';
+import { nightSky } from '../data/nightSky';
 import { Constellations } from './constellations';
 import { Warp } from './warp';
 import { SectorLayer } from './sectorLayer';
@@ -373,7 +374,7 @@ export class App {
   readonly nova = new Nova();
 
   private localView(): SystemView {
-    return (this.local ??= new SystemView({ renderer: this.renderer, canvas: this.el.canvas, galaxyControls: this.controls, drawGalaxy: this.drawGalaxy, post: this.post, skyFrom: this.skyFrom, loadSky: this.loadSky }));
+    return (this.local ??= new SystemView({ renderer: this.renderer, canvas: this.el.canvas, galaxyControls: this.controls, drawGalaxy: this.drawGalaxy, post: this.post, skyFrom: this.skyFrom, guide: (at) => (this.hyg && this.hygNames ? nightSky([at.x, at.y, at.z], this.hyg, this.hygNames) : null), loadSky: this.loadSky }));
   }
 
   private updateStatus(): void {

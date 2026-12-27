@@ -1,4 +1,10 @@
+export { andromedaShow } from './andromeda';
 export { bigBangShow } from './bigBang';
+export { cometShow } from './comet';
+export { constellationShow } from './constellation';
 export { holesShow } from './holes';
 export { kilonovaShow } from './kilonova';
+export { LIGHT_PLANETS, lightShow } from './light';
+export { radioShow } from './radio';
+export { sizesShow } from './sizes';
 export { tornShow } from './torn';

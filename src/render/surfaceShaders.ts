@@ -12,8 +12,9 @@ uniform vec3 uZenith, uHorizon, uSunset;
 uniform float uClouds;
 uniform vec3 uCloudColor;
 uniform float uFlash; // lightning, 0..1
+uniform float uDim;   // daylight left during an eclipse, 1: no eclipse
 float sq(float x) { return x * x; }
-float dayLight() { return smoothstep(-0.2, 0.12, uSun.y); }
+float dayLight() { return smoothstep(-0.2, 0.12, uSun.y) * uDim; }
 // from high up the sky overhead is black, but a bright band of air still lies along the horizon
 float airIn(vec3 dir) { return mix(uDensity, uVeil, exp(-max(dir.y, 0.0) * 13.0)); }
 // light scattered by the air in this direction
@@ -22,12 +23,14 @@ vec3 airColor(vec3 dir) {
   float day = dayLight();
   float mu = dot(dir, uSun);
   vec3 c = mix(uHorizon, uZenith, pow(up, 0.42)) * day;
-  float low = exp(-sq(max(uSun.y, -0.1) / 0.17)) * smoothstep(-0.3, -0.02, uSun.y);
+  float low = exp(-sq(max(uSun.y, -0.1) / 0.17)) * smoothstep(-0.3, -0.02, uSun.y) * uDim;
   float side = 0.5 + 0.5 * dot(normalize(vec3(dir.x, 0.001, dir.z)), normalize(vec3(uSun.x, 0.001, uSun.z)));
   c *= 1.0 - 0.45 * low * (1.0 - side);
   c = mix(c, uSunset * (0.35 + 0.65 * smoothstep(-0.25, 0.05, uSun.y)), low * pow(side, 2.5) * exp(-up * 4.5) * 0.85 * (1.0 - step(0.99, uClouds) * 0.6));
   float veil = 1.0 - 0.75 * step(0.99, uClouds);
   c += uSunColor * (0.32 * pow(max(mu, 0.0), 90.0) + 0.14 * pow(max(mu, 0.0), 7.0)) * veil * smoothstep(-0.25, 0.1, uSun.y);
+  // outside the Moon's shadow it is still day: a sunset all the way round
+  c += (uSunset * vec3(1.0, 0.8, 0.7) * 0.62 * exp(-up * 6.0) + uZenith * 0.09) * sq(1.0 - uDim);
   return c * airIn(dir) + vec3(0.5, 0.56, 0.72) * uFlash * (0.35 + 0.65 * up);
 }
 vec3 shoulder(vec3 c) { // keep bright things from clipping to flat white
@@ -72,7 +75,7 @@ varying vec3 vDir;
 ${AIR}
 void main() {
   vec3 d = normalize(vDir);
-  float seen = 1.0 - clamp(uDensity * 2.4, 0.0, 1.0) * smoothstep(-0.32, -0.02, uSun.y);
+  float seen = 1.0 - clamp(uDensity * 2.4, 0.0, 1.0) * smoothstep(-0.32, -0.02, uSun.y) * mix(0.72, 1.0, pow(uDim, 0.3));
   seen *= 1.0 - 0.92 * step(0.99, uClouds);
   vec3 col = textureCube(uSky, uToScene * d).rgb * 0.9 * seen;
   gl_FragColor = vec4(col, 1.0);
@@ -85,6 +88,8 @@ precision highp sampler3D;
 uniform sampler3D uNoise;
 uniform float uTime;
 uniform vec3 uBolt; // way to the lightning (x, z) and its shape
+uniform vec4 uMoonAt; // the Moon before the Sun, and how large; 0: no eclipse
+uniform vec3 uStarlight; // the sun's own colour, which no eclipse changes
 varying vec3 vDir;
 ${AIR}
 void main() {
@@ -98,12 +103,32 @@ void main() {
   // sun: disc, then glare
   float disc = 1.0 - smoothstep(size * 0.96, size * 1.03, ang);
   float limb = sqrt(max(0.0, 1.0 - sq(min(ang / size, 1.0))));
-  vec3 hot = mix(uSunColor, vec3(1.0), 0.55);
+  vec3 hot = mix(uStarlight, vec3(1.0), 0.55);
   float redden = uDensity * exp(-max(uSun.y, 0.0) * 9.0);
   vec3 sunCol = mix(hot, hot * vec3(1.0, 0.62, 0.32), redden * 0.8);
   vec3 sun = sunCol * disc * (0.75 + 0.5 * limb);
   float g = max(ang - size, 0.0);
-  sun += sunCol * (0.55 * exp(-g * 55.0) + 0.16 * exp(-g * 11.0)) * mix(0.75, 1.0, uDensity) * smoothstep(0.0, 0.004, uSunSize + 0.0028);
+  float moon = 0.0;
+  if (uMoonAt.w > 0.0) {
+    float off = acos(clamp(dot(d, uMoonAt.xyz), -1.0, 1.0));
+    moon = 1.0 - smoothstep(uMoonAt.w * 0.985, uMoonAt.w * 1.005, off);
+    sun *= 1.0 - moon;
+    // the corona: threads of gas along the Sun's magnetic field
+    vec3 e = normalize(cross(uSun, vec3(0.2, 1.0, 0.1)));
+    vec2 q = vec2(dot(d, e), dot(d, cross(e, uSun)));
+    vec2 w = q / max(length(q), 1e-6);
+    float x = max(ang / size - 1.0, 0.0);
+    float threads = 0.45 + 1.1 * texture(uNoise, vec3(w * 0.8, 0.3 + x * 0.04)).r * texture(uNoise, vec3(w * 2.6, 0.7 + x * 0.02)).g * 2.0;
+    float wide = 0.55 + 0.75 * sq(w.x) + 0.35 * (texture(uNoise, vec3(w * 0.35, 0.9)).b - 0.5);
+    float total = pow(1.0 - uDim, 14.0);
+    sun += vec3(0.86, 0.92, 1.0) * total * (1.0 - moon) * (0.95 * exp(-x * 3.4 / wide) + 0.3 * threads * exp(-x * 1.05 / wide)) * threads;
+    sun += vec3(1.0, 0.25, 0.3) * total * (1.0 - moon) * exp(-x * 26.0) * smoothstep(0.55, 0.8, texture(uNoise, vec3(w * 1.7, 0.15)).r) * 2.0;
+    // the last bit of the Sun shines like a diamond on a ring
+    vec3 rim = normalize(uSun + normalize(uSun - uMoonAt.xyz + 1e-6) * size * 0.98);
+    float bead = acos(clamp(dot(d, rim), -1.0, 1.0)) / size;
+    sun += sunCol * (1.0 - smoothstep(0.05, 0.24, uDim)) * smoothstep(0.006, 0.016, uDim) * (3.2 * exp(-bead * 3.4) + 0.4 * exp(-bead * 1.1));
+  }
+  sun += sunCol * pow(uDim, 0.6) * (0.55 * exp(-g * 55.0) + 0.16 * exp(-g * 11.0)) * mix(0.75, 1.0, uDensity) * smoothstep(0.0, 0.004, uSunSize + 0.0028);
   float ground = smoothstep(-0.02, 0.004, d.y);
   if (uClouds > 0.0 && d.y > 0.0) {
     if (thick > 0.5) {
@@ -128,6 +153,8 @@ void main() {
     }
   }
   col += sun * ground;
+  col *= 1.0 - 0.97 * moon * sq(1.0 - uDim);
+  cover = max(cover, moon * ground); // no stars through the Moon
   if (uFlash > 0.02 && d.y > -0.02) {
     vec2 h = normalize(d.xz);
     float side = h.x * uBolt.y - h.y * uBolt.x;
@@ -145,7 +172,15 @@ export const SHADOW_F = /* glsl */ `
 uniform sampler2D uShadow;
 uniform float uFine; // 1: soft shadows, 0: plain ones for slower machines
 uniform mat4 uShadowMatrix;
+// the edge of the Moon's shadow sweeping over the land: its way (x, z), where it starts and where it ends
+uniform vec4 uUmbra;
 float sunlight(vec3 p, float dist) {
+  if (uUmbra.w > uUmbra.z) {
+    float s = dot(p.xz - uEye.xz, uUmbra.xy);
+    float dark = smoothstep(uUmbra.z - 900.0, uUmbra.z + 900.0, s) * (1.0 - smoothstep(uUmbra.w - 900.0, uUmbra.w + 900.0, s));
+    if (dark > 0.98) return 0.02;
+    if (dist > 85.0) return 1.0 - 0.98 * dark;
+  }
   if (dist > 85.0) return 1.0;
   vec4 s = uShadowMatrix * vec4(p, 1.0);
   vec3 c = s.xyz * 0.5 + 0.5;
@@ -227,7 +262,7 @@ vec3 light(vec3 n, float shade) {
   vec3 amb = mix(uHorizon, uZenith, 0.35 * up) * uVeil * day * (0.3 + 0.42 * up + 0.35 * thick);
   // light thrown back by the ground around you, and enough starlight to find your way
   vec3 bounce = uSunColor * 0.045 * high * (1.0 - 0.5 * n.y);
-  return uSunColor * warm * (direct * 1.5 + sunk) + gOpen * (amb + bounce + uGlow * (0.15 + max(dot(n, uGlowDir), 0.0)) + vec3(0.03, 0.034, 0.044)) + vec3(0.4, 0.45, 0.6) * uFlash * up;
+  return uSunColor * warm * (direct * 1.5 + sunk) + gOpen * (amb + bounce + uGlow * (0.15 + max(dot(n, uGlowDir), 0.0)) + vec3(0.03, 0.034, 0.044) + (uSunset * 0.1 + uZenith * 0.05) * sq(1.0 - uDim)) + vec3(0.4, 0.45, 0.6) * uFlash * up;
 }
 vec3 haze(vec3 c, vec3 p, float dist) {
   if (uVeil <= 0.0) return c;

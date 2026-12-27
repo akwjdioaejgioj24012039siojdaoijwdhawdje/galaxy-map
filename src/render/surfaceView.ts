@@ -58,6 +58,9 @@ import { solarMap } from './solarMaps';
 import { AIR_F, DECK_F, DEPTH_F, DEPTH_V, GROUND_F, GROUND_V, LIQUID_F, LIQUID_V, ROCKS_F, ROCKS_V, SKY_V, STARS_F } from './surfaceShaders';
 import type { SysPlanet, SystemModel } from './systemView';
 import { HeightField, TileField } from './terrain';
+import { covered, ECLIPSE_S, ECLIPSE_STAGES, MOON_SIZE, moonPath } from '../core/eclipse';
+import type { SkyGuide } from '../data/nightSky';
+import { SkyLabels } from '../ui/skyLabels';
 import { Weather } from './weather';
 
 const EYE = 1.75; // m
@@ -86,6 +89,8 @@ export interface Landing {
   au: number | null;
   /** the real stars around this place */
   stars: CubeTexture | Texture;
+  /** what to point out among them */
+  guide: SkyGuide | null;
   /** come in from space at the controls of the ship, instead of standing there */
   byShip?: boolean;
 }
@@ -293,6 +298,10 @@ export class SurfaceView {
       uHaze: { value: new Color() },
       uFlash: { value: 0 },
       uBolt: { value: new Vector3(1, 0, 0) },
+      uDim: { value: 1 },
+      uMoonAt: { value: new Vector4() },
+      uStarlight: { value: new Color() },
+      uUmbra: { value: new Vector4() },
       uMirror: { value: -1e6 },
       uReflection: { value: this.mirror.texture },
       uReflect: { value: new Matrix4() },
@@ -330,6 +339,7 @@ export class SurfaceView {
     this.setAir(air);
     const u = this.u;
     (u.uSunColor.value as Color).copy(l.light);
+    (u.uStarlight.value as Color).copy(l.light);
     const { au } = l;
     u.uSunSize.value = au === null ? SUN_FROM_EARTH : Math.min(0.6, ((l.model.star.radiusSun ?? 1) * AU_PER_RSUN) / Math.max(au, 1e-4));
     u.uBend.value = 1 / (2 * Math.max(3000, facts.radiusKm * 1000));
@@ -449,6 +459,13 @@ export class SurfaceView {
     const sea = t.sea;
     const field = this.field;
     const ceiling = Math.min(16000, Math.max(900, facts.radiusKm * 150));
+    this.night = false;
+    this.eclipse = -1;
+    this.turning = null;
+    u.uDim.value = 1;
+    (u.uMoonAt.value as Vector4).w = 0;
+    (u.uUmbra.value as Vector4).set(0, 0, 0, 0);
+    this.names.guide = l.guide;
     this.flight = new Flight(sea === null ? (a, b) => field.height(a, b) : (a, b) => Math.max(sea, field.height(a, b)), ceiling);
     if (this.deck) this.deck.height = (sea ?? 0) + Math.min(3000, ceiling * 0.2);
     this.aboard = !!l.byShip;
@@ -506,6 +523,7 @@ export class SurfaceView {
       this.stick.removeEventListener('pointerdown', this.onStick);
     }
     this.onBlur();
+    this.names.hide();
     this.panel.hidden = this.stick.hidden = true;
     this.tiles?.dispose();
     this.tiles = null;
@@ -554,6 +572,7 @@ export class SurfaceView {
     // for photos everything holds still, and the camera leaves you or the ship and flies where you like
     const free = this.still;
     const clock = free ? 0 : dt;
+    this.skyTime(clock);
     if (free) this.hover(dt);
     else if (this.aboard) zoom = this.fly(dt);
     if (free) {
@@ -624,6 +643,9 @@ export class SurfaceView {
       dust: this.isWater(flight.x, flight.z) ? this.spray : (u.uMid.value as Color),
     });
     for (const b of this.bodies) b.object.update(clock, time, 0);
+    const dark = 1 - Math.min(1, (u.uDensity.value as number) * 2.4) * smooth(-0.32, -0.02, (u.uSun.value as Vector3).y);
+    this.skyCamera.updateMatrixWorld();
+    this.names.update(this.skyCamera, this.frameOf, this.night && !free ? smooth(0.5, 0.95, dark) : 0, w, h);
     const r = this.renderer;
     this.lamps();
     this.castShadows();
@@ -719,7 +741,7 @@ export class SurfaceView {
       const air = Math.min(1, 0.25 + 1.2 * (u.uVeil.value as number));
       post.sun = {
         x: 0.5 + (0.5 * ahead.x * e[0]) / -ahead.z, y: 0.5 + (0.5 * ahead.y * e[5]) / -ahead.z,
-        strength: air * (0.45 + 0.55 * (1 - smooth(0.1, 0.5, sun.y))) * ((u.uClouds.value as number) > 0.98 ? 0.2 : 1),
+        strength: (u.uDim.value as number) * air * (0.45 + 0.55 * (1 - smooth(0.1, 0.5, sun.y))) * ((u.uClouds.value as number) > 0.98 ? 0.2 : 1),
       };
     }
     const f = this.flight!;
@@ -735,6 +757,156 @@ export class SurfaceView {
   }
 
   // --- the place ---------------------------------------------------------------------------------
+
+  // --- night sky and eclipses ----
+  private readonly names = new SkyLabels();
+  private night = false;
+  private slider: HTMLInputElement | null = null;
+  private nightButton: HTMLButtonElement | null = null;
+  private eclipseButton: HTMLButtonElement | null = null;
+  private skyLine: HTMLElement | null = null;
+  /** the hour is on its way from .. to, and the eyes turn along */
+  private turning: { from: number; to: number; k: number; yaw: number; pitch: number; goal: { yaw: number; pitch: number } } | null = null;
+  /** seconds into the eclipse; -1: none */
+  private eclipse = -1;
+
+  /** Can you see the stars from here at night? */
+  private get canStargaze(): boolean {
+    return !!this.landing && (this.air?.clouds ?? 0) < 0.99;
+  }
+  private get canEclipse(): boolean {
+    return this.landing?.planet.name === 'Earth' && !this.landing.moon && this.landing.model.solar;
+  }
+
+  private turnTo(hour: number, towards: Vector3, pitch?: number): void {
+    const full = Math.PI * 2;
+    const by = ((((hour - this.hour) % full) + full * 1.5) % full) - Math.PI;
+    const yaw = Math.atan2(-towards.x, -towards.z);
+    const round = ((((yaw - this.yaw) % full) + full * 1.5) % full) - Math.PI;
+    this.turning = { from: this.hour, to: this.hour + by, k: 0, yaw: this.yaw, pitch: this.pitch, goal: { yaw: this.yaw + round, pitch: pitch ?? Math.min(0.75, Math.asin(Math.min(1, Math.max(0, towards.y))) - 0.12) } };
+  }
+
+  /** The hour that suits `score` best (its arguments: the sun, and a direction in the sky). */
+  private bestHour(dir: Vector3, score: (sun: Vector3, at: Vector3) => number): { hour: number; at: Vector3 } {
+    let best = -Infinity;
+    let out = { hour: this.hour, at: dir };
+    for (let i = 0; i < 180; i++) {
+      const hour = (i / 180) * Math.PI * 2 - Math.PI;
+      const f = this.frameAt(hour);
+      const at = dir.clone().transformDirection(f);
+      const s = score(this.landing!.toStar.clone().transformDirection(f), at);
+      if (s > best) [best, out] = [s, { hour, at }];
+    }
+    return out;
+  }
+
+  /** Wait for the dark and look up; or go back to the day. */
+  stargaze(on = !this.night): void {
+    if (!this.landing || !this.canStargaze) return;
+    this.stopEclipse();
+    this.night = on;
+    if (this.aboard && on && this.flight?.state === 'parked') this.useShip();
+    if (this.weather) this.weather.mode = on ? 'calm' : 'changing';
+    const g = this.landing.guide;
+    const orion = g?.shapes.find((s) => s.name === 'Orion')?.lines ?? [];
+    const what = new Vector3();
+    if (g?.sun) what.set(...g.sun.dir);
+    else for (const [a, b] of orion) what.add(new Vector3(a[0] + b[0], a[1] + b[1], a[2] + b[2]));
+    if (!what.lengthSq()) what.set(1, 0, 0);
+    what.normalize();
+    const { hour, at } = on
+      ? this.bestHour(what, (sun, p) => Math.min(0, -0.36 - sun.y) * 4 - Math.abs(p.y - 0.5))
+      : this.bestHour(this.landing.toStar, (sun) => -Math.abs(sun.y - 0.5));
+    this.turnTo(hour, on && innerWidth > 760 ? at.clone().applyAxisAngle(new Vector3(0, 1, 0), -0.24) : at, on ? undefined : 0.05);
+    this.tellSky();
+  }
+
+  /** Stand in the Moon's shadow. */
+  startEclipse(): void {
+    if (!this.landing || !this.canEclipse) return;
+    this.night = false;
+    if (this.weather) this.weather.mode = 'calm';
+    const { hour, at } = this.bestHour(this.landing.toStar, (sun) => -Math.abs(sun.y - 0.36));
+    // left of the panel, over land without trees in front
+    const wide = innerWidth > 760;
+    this.turnTo(hour, at.clone().applyAxisAngle(new Vector3(0, 1, 0), wide ? -0.2 : 0), 0.2);
+    const flat = Math.hypot(at.x, at.z);
+    this.plants?.clearView({ x: this.pos.x, z: this.pos.z, dx: at.x / flat, dz: at.z / flat });
+    this.fovGoal = 42;
+    this.eclipse = 0;
+    this.tellSky();
+  }
+
+  private stopEclipse(): void {
+    if (this.eclipse < 0) return;
+    this.eclipse = -1;
+    this.fovGoal = FOV;
+    this.plants?.clearView(null);
+    const { u } = this;
+    u.uDim.value = 1;
+    (u.uMoonAt.value as Vector4).w = 0;
+    (u.uUmbra.value as Vector4).set(0, 0, 0, 0);
+    (u.uSunColor.value as Color).copy(this.landing!.light);
+    u.uSunSize.value = SUN_FROM_EARTH;
+    for (const b of this.bodies) b.object.group.visible = true;
+    this.tellSky();
+  }
+
+  private tellSky(): void {
+    if (this.nightButton) this.nightButton.textContent = this.night ? 'Back to day' : 'Night sky';
+    if (this.eclipseButton) this.eclipseButton.textContent = this.eclipse >= 0 ? 'Stop the eclipse' : 'Watch an eclipse';
+    if (!this.skyLine) return;
+    const sun = this.landing?.guide?.sun;
+    let text = '';
+    if (this.eclipse >= 0) text = [...ECLIPSE_STAGES].reverse().find((s) => s.at <= this.eclipse)!.text;
+    else if (this.night && sun) {
+      const far = sun.ly < 100 ? sun.ly.toFixed(sun.ly < 20 ? 1 : 0) : Number(sun.ly.toPrecision(2)).toLocaleString('en-US');
+      text = `The ring marks our Sun, ${far} light-years away. ${sun.mag < 2 ? 'From here it’s one of the brighter stars.' : sun.mag < 4.5 ? 'From here it’s just another star.' : sun.mag < 6.5 ? 'You could only just see it without a telescope.' : 'You’d need a telescope to see it.'}`;
+    } else if (this.night) text = 'These are the real stars and their names.';
+    if (this.skyLine.textContent !== text) this.skyLine.textContent = text;
+    this.skyLine.hidden = !text;
+  }
+
+  /** Move the sky along; once a frame. */
+  private skyTime(dt: number): void {
+    const { u, turning: go } = this;
+    if (go) {
+      go.k = Math.min(1, go.k + dt / 3.2);
+      const s = smooth(0, 1, go.k);
+      this.hour = go.from + (go.to - go.from) * s;
+      this.yaw = go.yaw + (go.goal.yaw - go.yaw) * s;
+      this.pitch = go.pitch + (go.goal.pitch - go.pitch) * s;
+      if (go.k >= 1) this.turning = null;
+      if (this.slider) this.slider.value = String(((((this.hour * 180) / Math.PI + 540) % 360) + 360) % 360 - 180);
+      this.turnSky();
+    }
+    if (this.eclipse < 0) return;
+    if (!go) this.eclipse += dt;
+    if (this.eclipse >= ECLIPSE_S) {
+      this.stopEclipse();
+      return;
+    }
+    const m = moonPath(this.eclipse);
+    const open = Math.max(0, 1 - covered(Math.hypot(m.x, m.y), 1, MOON_SIZE));
+    // eyes get used to the dark, so half a Sun still looks like day
+    const dim = 0.006 + 0.994 * open ** 0.42;
+    u.uDim.value = dim;
+    (u.uSunColor.value as Color).copy(this.landing!.light).multiplyScalar(open ** 0.42);
+    const sun = u.uSun.value as Vector3;
+    const size = (u.uSunSize.value = SUN_FROM_EARTH * 2.6);
+    const side = new Vector3(0, 1, 0).cross(sun).normalize().addScaledVector(new Vector3(0, 1, 0), -0.35).normalize();
+    const over = new Vector3().crossVectors(sun, side).normalize();
+    const at = sun.clone().addScaledVector(side, m.x * size).addScaledVector(over, m.y * size).normalize();
+    (u.uMoonAt.value as Vector4).set(at.x, at.y, at.z, size * MOON_SIZE);
+    // the shadow comes over the hills from one side and leaves to the other
+    const edge = (32 - this.eclipse) * 5200;
+    const back = (50 - this.eclipse) * 5200;
+    const flat = Math.hypot(side.x, side.z);
+    (u.uUmbra.value as Vector4).set(-side.x / flat, -side.z / flat, edge, edge + 1e6);
+    if (this.eclipse > 41) (u.uUmbra.value as Vector4).set(-side.x / flat, -side.z / flat, -1e6, back);
+    for (const b of this.bodies) b.object.group.visible = false;
+    this.tellSky();
+  }
 
   /** Matrix from scene directions to the walker's (x east, y up, -z north), at `hour` (radians of turning). */
   private frameAt(hour: number): Matrix4 {
@@ -809,6 +981,7 @@ export class SurfaceView {
       const inside = Math.exp(-(((y - deck.height) / 150) ** 2)) * Math.min(1, cover * 1.4) ** 1.5;
       u.uFog.value = Math.max(u.uFog.value * Math.exp(-Math.max(0, y) / (0.9 * H)), inside / 80);
     } else u.uFog.value *= Math.exp(-Math.max(0, y) / (0.9 * H));
+    if (this.eclipse >= 0) u.uClouds.value *= 0.3;
     u.uVeil.value = u.uDensity.value;
     u.uDensity.value *= 1 - 0.97 * smooth(0.22 * H, 0.95 * H, y);
   }
@@ -1364,10 +1537,13 @@ export class SurfaceView {
     slider.max = '180';
     slider.value = '0';
     slider.addEventListener('input', () => {
+      this.turning = null;
+      this.stopEclipse();
       this.hour = (Number(slider.value) * Math.PI) / 180;
       this.turnSky();
     });
     time.append(el('span', '', 'Time of day'), slider);
+    this.slider = slider;
     const sky = this.weather && this.weatherChoice(this.weather);
     const title = el('h2');
     this.where = document.createTextNode('');
@@ -1384,6 +1560,20 @@ export class SurfaceView {
     });
     const actions = el('div', 'actions');
     actions.append(this.shipButton);
+    const act = (label: string, does: () => void): HTMLButtonElement => {
+      const b = el('button', '', label) as HTMLButtonElement;
+      b.addEventListener('click', () => {
+        does();
+        b.blur();
+      });
+      actions.append(b);
+      return b;
+    };
+    this.nightButton = this.canStargaze ? act('Night sky', () => this.stargaze()) : null;
+    this.eclipseButton = this.canEclipse ? act('Watch an eclipse', () => (this.eclipse >= 0 ? this.stopEclipse() : this.startEclipse())) : null;
+    this.skyLine = el('p', 'sky-line');
+    this.skyLine.hidden = true;
+    this.skyLine.setAttribute('aria-live', 'polite');
     this.showControls();
     this.panel.replaceChildren(
       back,
@@ -1391,6 +1581,7 @@ export class SurfaceView {
       this.lead,
       actions,
       this.shipLine,
+      this.skyLine,
       ...factNodes(rows),
       time,
       ...(matchMedia('(any-pointer: fine)').matches ? [this.mouseChoice()] : []),

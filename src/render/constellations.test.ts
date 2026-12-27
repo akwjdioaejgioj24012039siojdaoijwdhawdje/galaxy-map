@@ -5,7 +5,8 @@ import { Vector3 } from 'three';
 import { decodeHyg } from '../data/decode';
 import type { HygNameEntry } from '../data/hyg';
 import { setYears, starAt, whenText } from '../core/time';
-import { Constellations, SHAPES } from './constellations';
+import { SHAPES } from '../data/constellationShapes';
+import { Constellations } from './constellations';
 
 const file = (name: string): ArrayBuffer => new Uint8Array(readFileSync(`public/data/${name}`)).buffer;
 const stars = { ...decodeHyg(file('hyg_stars.bin')), vel: new Int16Array(file('hyg_motion.bin')) };

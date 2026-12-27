@@ -26,13 +26,15 @@ import { saveFile, syncLog } from './data/host';
 import { encodeTiff } from './data/tiff';
 import { PhotoMode } from './ui/photo';
 import { buttonNames, Gamepads } from './ui/gamepad';
-import { bigBangShow, holesShow, kilonovaShow, tornShow } from './render/shows';
+import type { MakeShow } from './render/showView';
+import { loadSolarMaps } from './render/solarMaps';
+import { andromedaShow, bigBangShow, cometShow, constellationShow, holesShow, kilonovaShow, LIGHT_PLANETS, lightShow, radioShow, sizesShow, tornShow } from './render/shows';
 import { TourBar } from './ui/tourBar';
 import type { TourStop } from './data/tours';
 import { TimePanel } from './ui/timePanel';
 import { galaxyArrival } from './render/galaxyLayer';
 import { KIND_WORDS } from './data/galaxies';
-import { SHAPES } from './render/constellations';
+import { SHAPES } from './data/constellationShapes';
 import { starAt } from './core/time';
 import { LY_PER_PC } from './core/starPhysics';
 import { legendCounts, showIntroHint, startFpsCounter } from './ui/hud';
@@ -288,15 +290,44 @@ async function watch(id: string): Promise<void> {
     });
     return;
   }
+  if (kind === 'eclipse' || kind === 'nightsky') {
+    await app.loadNames();
+    const systems = await app.loadSystems();
+    const i = kind === 'eclipse' ? 0 : systems.findIndex((s) => s.name === 'TRAPPIST-1');
+    const h = systems[i]?.hyg ?? null;
+    const ref: StarRef = kind === 'eclipse' ? { kind: 'hyg', index: 0 } : h !== null ? { kind: 'hyg', index: h } : { kind: 'system', index: i };
+    await toGalaxy();
+    select(ref);
+    await openFrom(ref, kind === 'eclipse' ? 'Earth' : 'TRAPPIST-1 e');
+    if (!app.local?.isOpen) return; // stopped on the way
+    await app.local.land();
+    if (kind === 'eclipse') app.local.surface.startEclipse();
+    else app.local.surface.stargaze(true);
+    return;
+  }
   // a show can take over from another close-up; from anywhere else the way leads through the galaxy
   if (app.local?.isOpen && app.local.viewing !== 'object') await toGalaxy();
   panel.hide();
-  const make = kind === 'holes' ? holesShow(version) : kind === 'torn' ? tornShow(() => void app.local?.toRemnant(sgr)) : kind === 'kilonova' ? kilonovaShow : bigBangShow({
+  if (kind === 'constellation' || kind === 'radio') await app.loadNames();
+  if (kind === 'sizes') await loadSolarMaps(['Moon', 'Earth', 'Jupiter']);
+  if (kind === 'light') await loadSolarMaps(LIGHT_PLANETS);
+  const makers: Record<string, () => MakeShow> = {
+    holes: () => holesShow(version),
+    torn: () => tornShow(() => void app.local?.toRemnant(sgr)),
+    kilonova: () => kilonovaShow,
+    constellation: () => constellationShow(version, app.hyg!, app.hygNames!),
+    radio: () => radioShow(app.hyg!, app.hygNames!),
+    andromeda: () => andromedaShow(version),
+    comet: () => cometShow(version),
+    sizes: () => sizesShow,
+    light: () => lightShow(version),
+  };
+  const make = makers[kind]?.() ?? bigBangShow({
     map: () => void visit({ title: '', text: '', place: { kind: 'galaxy', id: 'milky-way', radii: 3.1, dir: [0.45, -0.85, -0.25] } }, () => true),
     web: () => void visit({ title: '', text: '', place: { kind: 'galaxy', id: 'milky-way', radii: 160_000, dir: [0.2, -0.5, 0.6] } }, () => true),
   });
   const [x, y, z] = sgr.pos;
-  const at = kind === 'torn' ? sgr.pos : ([x * 0.72, y * 0.72, z * 0.72] as const);
+  const at = kind === 'torn' ? sgr.pos : kind === 'comet' || kind === 'light' || kind === 'sizes' ? ([0, 0, 0] as const) : ([x * 0.72, y * 0.72, z * 0.72] as const);
   await app.openShow(make, at);
   const s = app.local!.showView;
   s.onBang = () => sound.boom();

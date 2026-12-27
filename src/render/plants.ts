@@ -172,6 +172,21 @@ export class Plants {
     return list;
   }
 
+  private open: { x: number; z: number; dx: number; dz: number } | null = null;
+  /** Keep tall plants out of the view from here toward (dx, dz); null: let them stand. */
+  clearView(view: { x: number; z: number; dx: number; dz: number } | null): void {
+    if (view === this.open) return;
+    this.open = view;
+    for (const l of this.layers) if (l.tall) l.at = '';
+  }
+  private inTheWay(p: { x: number; z: number }): boolean {
+    const o = this.open;
+    if (!o) return false;
+    const [x, z] = [p.x - o.x, p.z - o.z];
+    const ahead = x * o.dx + z * o.dz;
+    return ahead > -3 && ahead < 140 && Math.abs(x * o.dz - z * o.dx) < 5 + ahead * 0.45;
+  }
+
   /** Follow the walker. True when what stands around them changed. */
   update(x: number, z: number): boolean {
     let changed = false;
@@ -187,7 +202,7 @@ export class Plants {
         for (let j = -l.reach; j <= l.reach; j++) {
           if (i * i + j * j > (l.reach + 0.5) ** 2) continue;
           for (const p of this.fill(l, cx + i, cz + j)) {
-            if (counts[p.v] >= l.max || p.keep > this.growth) continue;
+            if (counts[p.v] >= l.max || p.keep > this.growth || (l.tall && this.inTheWay(p))) continue;
             const mesh = l.meshes[p.v];
             (mesh.geometry.getAttribute('aTint') as InstancedBufferAttribute).setX(counts[p.v], p.tint);
             mesh.setMatrixAt(counts[p.v]++, p.m);
