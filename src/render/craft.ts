@@ -494,28 +494,26 @@ export class CraftObject {
   readonly body = new Mesh();
   readonly look = { rings: null, tilt: 0 };
   readonly mapped = false;
-  private readonly kit: Kit | null;
+  private kit: Kit | null = null;
   private readonly sun = new DirectionalLight(0xffffff, 2.4);
   private readonly dot: Mesh<BufferGeometry, MeshBasicMaterial> | null = null;
-  private turn = 0;
+  /** how far it has turned by itself */
+  spin = 0;
   private readonly pose: P;
 
-  constructor(b: SmallBody, near: boolean) {
+  constructor(private readonly b: SmallBody, near: boolean) {
     const { model } = b.craft!;
     this.pose = POSE[model] ?? [0, 0, 0];
     this.group.add(this.body);
     if (!near) {
-      this.kit = null;
       this.dot = new Mesh(new IcosahedronGeometry(0.7, 1), new MeshBasicMaterial({ color: 0xe8eefc }));
       this.body.add(this.dot);
       return;
     }
-    this.kit = new Kit();
-    BUILD[model](this.kit);
-    this.kit.weld();
-    this.body.add(this.kit.root);
+    this.build();
+    this.body.add(this.kit!.root);
     // one part throws a soft shadow on the next
-    this.kit.root.traverse((m) => (m.castShadow = m.receiveShadow = true));
+    this.kit!.root.traverse((m) => (m.castShadow = m.receiveShadow = true));
     this.sun.castShadow = true;
     const { shadow } = this.sun;
     shadow.mapSize.set(2048, 2048);
@@ -523,8 +521,44 @@ export class CraftObject {
     shadow.radius = 3;
     shadow.normalBias = 0.012;
     shadow.bias = -0.0006;
-    this.group.add(this.sun, this.sun.target, new HemisphereLight(0x8fa9d6, 0x46525f, b.craft!.nearEarthKm && b.craft!.nearEarthKm < 1e5 ? 0.75 : 0.6));
+    this.group.add(this.sun, this.sun.target, this.fill());
     this.pointing();
+  }
+
+  private build(): void {
+    this.kit = new Kit();
+    BUILD[this.b.craft!.model](this.kit);
+    this.kit.weld();
+  }
+  private fill(): HemisphereLight {
+    const { nearEarthKm } = this.b.craft!;
+    return new HemisphereLight(0x8fa9d6, 0x46525f, nearEarthKm && nearEarthKm < 1e5 ? 0.75 : 0.6);
+  }
+
+  private upClose: Group | null = null;
+  private asked = false;
+  /** For one that is only a dot so far. `px`: how big it is on screen, as a radius. A dot stays a small dot; when there is
+   *  enough room for the real thing, that is built out of sight, and shows once `warm` is done with it. */
+  fit(px: number, mirror: () => void, warm: (o: Scene) => Promise<void>): void {
+    if (!this.dot) return;
+    if (px > 7 && !this.asked) {
+      this.asked = true;
+      mirror();
+      this.build();
+      const g = new Group().add(this.kit!.root, this.sun, this.sun.target, this.fill());
+      const aside = new Scene().add(g);
+      void warm(aside as Scene).then(() => {
+        if (!this.kit) return;
+        this.upClose = g;
+        g.visible = false;
+        this.body.add(this.kit.root);
+        this.group.add(g);
+      });
+    }
+    const real = !!this.upClose && px > 5;
+    if (this.upClose) this.upClose.visible = this.kit!.root.visible = real;
+    this.dot.visible = !real;
+    this.dot.scale.setScalar(Math.min(1, 2.4 / (0.7 * Math.max(px, 1e-3))));
   }
 
   showMapCentre(): void {}
@@ -541,16 +575,17 @@ export class CraftObject {
 
   private pointing(): void {
     const [x, y, z] = this.pose;
-    this.body.rotation.set(x + 0.05 * Math.sin(this.turn * 0.7), y + this.turn, z);
+    this.body.rotation.set(x + 0.05 * Math.sin(this.spin * 0.7), y + this.spin, z);
   }
 
   update(dt: number): void {
-    this.turn += dt * 0.045;
-    this.pointing();
+    this.spin += dt * 0.045;
+    if (this.kit) this.pointing();
   }
 
   dispose(): void {
     this.kit?.dispose();
+    this.kit = null;
     this.dot?.geometry.dispose();
     this.dot?.material.dispose();
     this.sun.dispose();

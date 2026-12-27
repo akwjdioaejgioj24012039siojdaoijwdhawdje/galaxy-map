@@ -149,7 +149,7 @@ function describeCraft(b: SmallBody, c: NonNullable<SmallBody['craft']>): Planet
   } else if (c.nearEarthKm) {
     const a = EARTH_KM + c.nearEarthKm;
     if (c.nearEarthKm < 1e5) rows.push(row('Height', `about ${c.nearEarthKm.toLocaleString('en-US')} km`), row('Goes round the Earth in', b.name === 'Vanguard 1' ? '132 minutes' : goesRound((2 * Math.PI * Math.sqrt(a ** 3 / 398600.44)) / 86400)));
-    else rows.push(row('Distance from the Earth', '1.5 million km, away from the Sun'));
+    else rows.push(row('Distance from the Earth', '1.5 million km, about 4 times as far as the Moon'));
   } else {
     rows.push(row('Goes round the Sun in', `${Math.round(periodDays(b)!)} days`), row('Closest to the Sun', `${Number((b.q * 149.6).toPrecision(3))} million km`));
   }
@@ -165,11 +165,13 @@ function describeCraft(b: SmallBody, c: NonNullable<SmallBody['craft']>): Planet
 
 const EARTH_KM = 6371;
 /** Closest moon orbit drawn (planet radii): clear of the rings. */
-const moonsFrom = (edge: number): number => Math.max(1.8, edge + 0.3);
+export const moonsFrom = (edge: number): number => Math.max(1.8, edge + 0.3);
 /** Outer edge of the rings as drawn; Saturn's follow its map. */
-const ringEdge = (p: SysPlanet, outer = 1): number => (p.name === 'Saturn' && solarMap('Saturn')?.ring ? 2.35 : outer);
+export const ringEdge = (p: SysPlanet, outer = 1): number => (p.name === 'Saturn' && solarMap('Saturn')?.ring ? 2.35 : outer);
 /** Distance at which a moon's planet is drawn behind it, at its true apparent size. */
 const PARENT_DIST = 300;
+const MOON_KM = 1737;
+const MOON_ORBIT_KM = 384_400;
 const STAR_DIST = 600;
 const AU_PER_RSUN = 0.00465047;
 
@@ -232,6 +234,8 @@ export class PlanetView {
   private readonly along = new Vector3();
   private info: { panel: PlanetInfo; moons: boolean; land: boolean } | null = null;
   private parent: PlanetObject | null = null;
+  /** the Moon, seen from Webb */
+  private second: PlanetObject | null = null;
   private star: StarGlow | null = null;
   private readonly panel: HTMLElement;
   /** the moons and their orbits, in the plane of the planet's equator */
@@ -304,7 +308,17 @@ export class PlanetView {
       this.parent = parent;
       this.scene.add(parent.group);
       if (low) this.maxDistance = 12;
-      else this.addSpot('', 'Earth', parent, parent.group.scale.x, null);
+      else {
+        this.addSpot('', 'Earth', parent, parent.group.scale.x, null);
+        // and the Moon at its true size and distance from it
+        const moon = new PlanetObject('unknown-rocky', planetSeed('Moon'), { solarName: 'Moon', segments: 24, detail: 0, moon: true });
+        moon.group.scale.setScalar((PARENT_DIST * MOON_KM) / near);
+        moon.group.position.copy(parent.group.position).addScaledVector(this.away.crossVectors(toStar, new Vector3(0, 1, 0)).normalize(), (PARENT_DIST * MOON_ORBIT_KM) / near);
+        moon.setLight(this.toStar, light);
+        this.second = moon;
+        this.scene.add(moon.group);
+        this.addSpot('Moon', 'The Moon', moon, moon.group.scale.x, null);
+      }
     }
     toStar = this.toStar;
     if (moon) {
@@ -346,7 +360,7 @@ export class PlanetView {
     this.scene.add(this.star.group);
     this.info = {
       panel: small ? describeSmall(small, planet.mapped) : moon ? describeMoon(moon, planet.mapped) : describePlanet(p, model, planet.mapped),
-      moons: this.spots.length > 0 && !moon,
+      moons: this.spots.length > 0 && !moon && !small,
       land: canLand(p, moon, model.solar ? p.name : undefined),
     };
     if (this.name === 'Earth' && model.solar && (this.wantSatellites || this.satellitesOn)) void this.putUpSatellites();
@@ -518,7 +532,12 @@ export class PlanetView {
 
   /** Turned like this body that it takes over from. */
   matchTurn(spin: number): void {
-    if (this.planet instanceof PlanetObject) this.planet.spin = spin;
+    if (this.planet instanceof PlanetObject || this.planet instanceof CraftObject) this.planet.spin = spin;
+  }
+  /** The moons stand where they stood in the view that this one takes over from. */
+  matchMoons(time: number): void {
+    this.moonStart = 0;
+    this.moonTime = time;
   }
   get turn(): number {
     return this.planet instanceof PlanetObject ? this.planet.spin : 0;
@@ -610,6 +629,11 @@ export class PlanetView {
       this.scene.remove(this.parent.group);
       this.parent.dispose();
       this.parent = null;
+    }
+    if (this.second) {
+      this.scene.remove(this.second.group);
+      this.second.dispose();
+      this.second = null;
     }
     if (this.star) {
       this.scene.remove(this.star.group);

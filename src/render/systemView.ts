@@ -1,5 +1,5 @@
 import {
-  type ShaderMaterial,
+  ShaderMaterial,
   type Texture,
   BufferGeometry,
   Color,
@@ -41,10 +41,11 @@ import { PlanetObject } from './planetMaterial';
 import { Crossfade } from './crossfade';
 import { ObjectView, type CloseUp } from './objectView';
 import { DEATH_VIEW, DeathView, type DyingStar } from './deathView';
-import { PlanetView } from './planetView';
+import { moonsFrom, PlanetView, ringEdge } from './planetView';
+import { NearMoons } from './nearMoons';
 import type { SkyGuide } from '../data/nightSky';
 import { ShowView, type MakeShow } from './showView';
-import { CraftObject } from './craft';
+import { CraftObject, mirrorSpace } from './craft';
 import { Belts, CometTail, RockObject } from './smallBodyObjects';
 import { loadSolarMaps, solarMap } from './solarMaps';
 import { canLand, moonSite, SurfaceView, type Landing } from './surfaceView';
@@ -319,6 +320,22 @@ export interface SystemOpts {
 const ORIGIN: Readonly<Vector3> = new Vector3();
 /** where the camera stops when it comes to a moon, in the moon's radii */
 const MOON_AT = 3.2;
+/** plain balls, lit by the star in the middle; never quite dark, so that they can be found */
+const MOON_DOT_V = `varying vec3 vN; varying vec3 vP;
+void main() {
+  vec4 p = modelMatrix * instanceMatrix * vec4(position, 1.0);
+  vN = mat3(modelMatrix) * mat3(instanceMatrix) * normal;
+  vP = p.xyz;
+  gl_Position = projectionMatrix * viewMatrix * p;
+}`;
+const MOON_DOT_F = `varying vec3 vN; varying vec3 vP;
+void main() {
+  float lit = dot(normalize(vN), normalize(-vP));
+  gl_FragColor = vec4(vec3(0.584, 0.565, 0.521) * mix(0.16, 1.0, smoothstep(-0.05, 0.7, lit)), 1.0);
+  #include <colorspace_fragment>
+}`;
+/** a planet this big on screen (radius in pixels) gets its moons in full */
+const MOONS_FROM_PX = 22;
 /** the Milky Way's glow behind the planets; the stars themselves are as bright as out in the galaxy */
 const HAZE = 0.6;
 /** the galaxy's lens, taken over on the way in */
@@ -356,7 +373,10 @@ export class SystemView {
   /** all moons of the system, drawn in one go */
   private moonDots: InstancedMesh | null = null;
   private readonly moonGeo = new SphereGeometry(1, 12, 8);
-  private readonly moonMat = new MeshBasicMaterial({ color: 0xc9c6bf });
+  private readonly moonMat = new ShaderMaterial({ vertexShader: MOON_DOT_V, fragmentShader: MOON_DOT_F });
+  /** the moons of the planet that is close by, as they really look */
+  private nearMoons!: NearMoons;
+  private hoveredMoon = '';
   private simDays = 0;
   private speed = 1;
   private baseSpeed = 1;
@@ -419,6 +439,7 @@ export class SystemView {
     this.slider.addEventListener('input', () => this.setSpeedFromSlider());
     this.speedOut = el('span', 'speed');
     this.labels.append(this.hoverRing, this.selectRing);
+    this.nearMoons = new NearMoons(this.labels);
     this.labels.hidden = true;
     document.body.append(this.labels, this.ui);
     const planetView = (): PlanetView => new PlanetView(host.renderer, this.camera, {
@@ -1280,7 +1301,8 @@ export class SystemView {
       c.focus.sub(s.obj.group.position).divideScalar(s.size);
       c.distance /= s.size;
       this.lag.copy(c.focus);
-      if (s.obj instanceof PlanetObject) this.planetView.matchTurn(s.obj.spin);
+      if (s.obj instanceof PlanetObject || s.obj instanceof CraftObject) this.planetView.matchTurn(s.obj.spin);
+      if (this.nearMoons.planet === s.p.name) this.planetView.matchMoons(this.time);
       this.select(this.aimed);
       this.moonAim = '';
     });
@@ -1458,7 +1480,7 @@ export class SystemView {
       const label = nameEl('div', model.generated ? 'sys-label gen' : 'sys-label', p.name);
       this.labels.append(label);
       const li = this.planetListItem(p, i);
-      const moons = model.solar ? moonOrbits(p.name, 6371 * (p.radiusE ?? 1), (obj.look.rings?.outer ?? 1.3) + 0.4, 0.4) : [];
+      const moons = model.solar ? moonOrbits(p.name, 6371 * (p.radiusE ?? 1), moonsFrom(ringEdge(p, obj.look.rings?.outer)), 0.4) : [];
       return { p, obj, orbit, tail: null, A, size: sizes[i], label, li, moons, screen: { x: 0, y: 0, r: 0, front: false } };
     });
     this.outer = outer;
@@ -1466,7 +1488,7 @@ export class SystemView {
     this.moonDots = dots ? new InstancedMesh(this.moonGeo, this.moonMat, dots) : null;
     if (this.moonDots) {
       this.moonDots.frustumCulled = false; // they are spread all over
-      this.root.add(this.moonDots);
+      this.root.add(this.moonDots, this.nearMoons.group);
     }
     // tall screens need more distance to fit the orbits' width
     this.overview = Math.min(FAR_OUT / 3, (outer * 1.75 + 1) * Math.max(1, (0.85 * window.innerHeight) / Math.max(1, window.innerWidth)));
@@ -1573,15 +1595,31 @@ export class SystemView {
       this.tmp.copy(at).negate();
       s.obj.setLight(this.tmp, this.lightCol);
       s.obj.update(dt, this.time, 0.4);
-      for (const o of s.moons) {
+      if (s.obj instanceof CraftObject && s.obj.group.visible) {
+        const px = (s.size * this.pxScale()) / Math.max(1e-6, this.camera.position.distanceTo(at)) / this.host.renderer.getPixelRatio();
+        if (px > 5) s.obj.face(this.arrival(s).viewDir);
+        s.obj.fit(px, () => mirrorSpace(this.host.renderer, () => this.host.skyFrom(this.site)), (o) => this.warm(o));
+      }
+      const near2 = s.moons.length > 0 && this.nearMoons.planet === s.p.name;
+      for (const [k, o] of s.moons.entries()) {
         const a = o.phase - this.time * o.rate;
         const dot = this.tmp.set(Math.cos(a) * o.orbit, 0, Math.sin(a) * o.orbit).applyQuaternion(s.obj.group.quaternion).multiplyScalar(s.size).add(s.obj.group.position);
         // at least a pixel or so wide, however far away
-        const size = Math.max(o.size * s.size * 0.6, this.camera.position.distanceTo(dot) * 0.0017);
+        const size = near2 ? 0 : Math.max(o.size * s.size, this.camera.position.distanceTo(dot) * 0.0017);
+        if (near2) this.nearMoons.place(k, dot, o.size * s.size, s.obj.group.quaternion, dt, this.time);
         this.moonDots!.setMatrixAt(moon++, this.dotAt.makeScale(size, size, size).setPosition(dot));
       }
     }
     if (this.moonDots) this.moonDots.instanceMatrix.needsUpdate = true;
+  }
+
+  /** Swap a planet's dots for its real moons when it comes close. */
+  private watchMoons(): void {
+    if (!this.model?.solar) return;
+    let big: PlanetSlot | null = null;
+    for (const s of this.slots) if (s.moons.length && s.screen.front && s.screen.r > MOONS_FROM_PX && s.screen.r > (big?.screen.r ?? 0)) big = s;
+    if (big) void this.nearMoons.show(big.p.name, big.moons, this.lightCol, (n) => this.loadMaps(n), (o) => this.warm(o));
+    else if (this.nearMoons.planet && (this.slots.find((s) => s.p.name === this.nearMoons.planet)?.screen.r ?? 0) < MOONS_FROM_PX * 0.7) this.nearMoons.clear();
   }
 
   private updateLabels(w: number, h: number): void {
@@ -1612,6 +1650,18 @@ export class SystemView {
         s.label.classList.toggle('hover', i === this.hovered);
         s.label.classList.toggle('selected', i === this.selected);
       }
+    }
+    this.watchMoons();
+    const home = this.slots.find((s) => s.p.name === this.nearMoons.planet);
+    if (home) {
+      const far = cam.position.distanceTo(home.obj.group.position);
+      let behind = false;
+      this.nearMoons.name((at, size) => {
+        const d = cam.position.distanceTo(at);
+        behind = d > far;
+        const v = this.tmp.copy(at).project(cam);
+        return { x: (v.x * 0.5 + 0.5) * w, y: (0.5 - v.y * 0.5) * h, r: (size * pxPerUnit) / Math.max(d, 1e-6), front: v.z < 1 && v.z > -1 };
+      }, (q) => behind && Math.hypot(q.x - home.screen.x, q.y - home.screen.y) < home.screen.r, this.hoveredMoon);
     }
     const starLabel = this.labels.querySelector<HTMLElement>('[data-star]');
     if (starLabel) {
@@ -1669,6 +1719,12 @@ export class SystemView {
       }
     });
     return best;
+  }
+
+  /** A moon in the system view, or ''. */
+  private pickNearMoon(e: PointerEvent): string {
+    const rect = this.host.canvas.getBoundingClientRect();
+    return this.nearMoons.at(e.clientX - rect.left, e.clientY - rect.top);
   }
 
   private pickMoon(e: PointerEvent): string | null {
@@ -1839,6 +1895,7 @@ export class SystemView {
   private clear(): void {
     if (!this.model) return;
     this.scene.remove(this.root);
+    this.nearMoons.clear();
     for (const s of this.slots) {
       s.obj.dispose();
       s.tail?.dispose();
@@ -1866,9 +1923,10 @@ export class SystemView {
       this.host.canvas.style.cursor = this.pickMoon(e) !== null ? 'pointer' : '';
       return;
     }
-    const i = this.pickPlanet(e.clientX, e.clientY);
+    this.hoveredMoon = this.pickNearMoon(e);
+    const i = this.hoveredMoon ? -1 : this.pickPlanet(e.clientX, e.clientY);
     this.hovered = i;
-    this.host.canvas.style.cursor = i >= 0 ? 'pointer' : '';
+    this.host.canvas.style.cursor = i >= 0 || this.hoveredMoon ? 'pointer' : '';
   };
 
   private readonly onPointerLeave = (): void => {
@@ -1890,14 +1948,17 @@ export class SystemView {
       const moon = this.pickMoon(e);
       if (moon !== null) {
         this.host.canvas.style.cursor = '';
-        void this.openPlanet(this.selected, moon);
+        // seen from a spacecraft, the Earth and the Moon are somewhere else to go
+        const earth = this.slots[this.selected]?.p.small?.craft ? this.slots.findIndex((s) => s.p.name === 'Earth') : -1;
+        void this.openPlanet(earth >= 0 ? earth : this.selected, moon);
       }
       return;
     }
-    const i = this.pickPlanet(e.clientX, e.clientY);
+    const moon = this.pickNearMoon(e);
+    const i = moon ? this.slots.findIndex((s) => s.p.name === this.nearMoons.planet) : this.pickPlanet(e.clientX, e.clientY);
     if (i >= 0) {
       this.host.canvas.style.cursor = '';
-      void this.openPlanet(i);
+      void this.openPlanet(i, moon);
     }
   };
 }
