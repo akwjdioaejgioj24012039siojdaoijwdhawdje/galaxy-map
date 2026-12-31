@@ -41,7 +41,7 @@ import { climateOf, type WeatherMode } from '../data/weather';
 import type { Moon } from '../data/moons';
 import { mulberry32 } from '../gen/rng';
 import type { InfoRow } from '../ui/infoPanel';
-import { el, factNodes } from '../ui/plain';
+import { el, factNodes, sidebar } from '../ui/plain';
 import { nameEl } from '../ui/names';
 import { Flight, STANCE, type FlightState } from './flight';
 import { HeightMap } from './heightMap';
@@ -311,12 +311,13 @@ export class SurfaceView {
       uBeam: { value: 0 },
     };
     this.depthMaterial = new ShaderMaterial({ vertexShader: DEPTH_V, fragmentShader: DEPTH_F, uniforms: this.u });
-    this.panel = el('aside', 'hud planet-panel surface-panel');
+    this.panel = el('aside', 'planet-panel surface-panel');
     this.panel.hidden = true;
     this.stick = el('div', 'hud stick');
     this.stick.append(el('i'));
     this.stick.hidden = true;
-    document.body.append(this.panel, this.stick);
+    document.body.append(this.stick);
+    sidebar().append(this.panel);
     this.camera.layers.enable(1); // grass and rain: seen, but without a shadow
   }
 

@@ -1,6 +1,6 @@
 import { Vector3, type CubeTexture, type PerspectiveCamera, type Scene, type WebGLRenderer } from 'three';
 import type { InfoRow } from '../ui/infoPanel';
-import { el, factNodes } from '../ui/plain';
+import { el, factNodes, sidebar } from '../ui/plain';
 import type { CloseUp } from './objectView';
 
 export interface ShowStage {
@@ -66,7 +66,7 @@ export class ShowView implements CloseUp {
   /** true while the show is still fading in: it waits at its first moment */
   held = false;
   private from = 1;
-  private readonly panel = el('aside', 'hud planet-panel object-panel death');
+  private readonly panel = el('aside', 'planet-panel object-panel death');
   private readonly title = el('h2');
   private readonly text = el('p', 'lead');
   private readonly clock = el('p', 'show-clock');
@@ -98,7 +98,7 @@ export class ShowView implements CloseUp {
       this.tell();
     });
     this.title.setAttribute('aria-live', 'polite');
-    document.body.append(this.panel);
+    sidebar().append(this.panel);
   }
 
   open(make: MakeShow, sky: CubeTexture): Show {

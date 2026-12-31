@@ -1,4 +1,5 @@
 import '@fontsource-variable/atkinson-hyperlegible-next';
+import { relabel } from './ui/plain';
 import './style.css';
 import { Vector3 } from 'three';
 import { App } from './render/scene';
@@ -136,6 +137,7 @@ const sound: Sound = new Sound(document.getElementById('sound') as HTMLButtonEle
 });
 app.onLocal = (local) => {
   local.surface.onStep = onStep;
+  local.onPick = (craft) => craftMarks.select(craft);
   local.onHint = local.surface.onHint = hint;
   local.onFeed = () => void watch('torn');
   local.onRoute = (name) => void watch(`voyager:${name.slice(-1)}`);
@@ -144,12 +146,15 @@ app.onLocal = (local) => {
 const labelRoot = document.getElementById('labels') as HTMLElement;
 const hoverMarker = new StarMarker(labelRoot, 'hovered', false);
 const selectedMarker = new StarMarker(labelRoot, 'selected', true);
+const SOL: StarRef = { kind: 'hyg', index: 0 };
 const craftMarks = new CraftMarks(labelRoot, app.renderer.domElement, (name) => {
-  const sol: StarRef = { kind: 'hyg', index: 0 };
-  select(sol);
-  void openFrom(sol, name);
+  select(SOL);
+  void openFrom(SOL, name);
 }, (name) => {
   if (name) sound.select();
+  // it is reached by way of the Sun, so another star can't stay selected
+  if (name && selected && refKey(selected) !== refKey(SOL)) select(SOL, true);
+  else showSelection();
 }, (name) => void watch(`voyager:${name.slice(-1)}`));
 app.scene.add(craftMarks.paths);
 app.craftPaths = craftMarks.paths;
@@ -185,13 +190,13 @@ app.controls.onZoom = (factor, x, y) => {
   // only where a star's system can take over does the way in end
   app.controls.floor = 0;
   const atSun = app.controls.focus.lengthSq() < 1e-12 && app.controls.distance < 5;
-  if (!selected && !atSun && app.controls.distance < 2 && performance.now() - lookedFor > 250) {
+  if (!selected && !craftMarks.selected && !atSun && app.controls.distance < 2 && performance.now() - lookedFor > 250) {
     // out in space with nothing selected: head for the star being pointed at
     lookedFor = performance.now();
     const ref = picker.pickAt(x, y);
     if (isStar(ref)) select(ref);
   }
-  const ref: StarRef | null = isStar(selected) ? selected : !selected && atSun ? { kind: 'hyg', index: 0 } : null;
+  const ref: StarRef | null = isStar(selected) ? selected : !selected && (atSun || craftMarks.selected) ? SOL : null;
   if (!ref) return;
   app.controls.floor = ENTER_PC;
   const away = app.refPosition(ref, near).distanceTo(eye);
@@ -202,7 +207,6 @@ app.controls.onZoom = (factor, x, y) => {
   const still = (): boolean => app.controls.distance <= ENTER_PC * 1.05 && app.refPosition(ref, near).distanceTo(app.camera.position) < ENTER_PC * 1.1;
   void app.openSystem(ref, { still }).then(() => {
     if (!app.local?.isOpen) return;
-    app.local.onOut = (name) => craftMarks.select(name);
     if (craftMarks.selected) app.local.mark(craftMarks.selected);
     if (!selected) select(ref);
   });
@@ -215,6 +219,7 @@ const panel = new InfoPanel(document.getElementById('info') as HTMLElement, {
   onDeath: (ref, info) => void watchEnd(ref, info),
   onClose: () => {
     selected = null;
+    craftMarks.select('');
     showSelection();
   },
 });
@@ -222,6 +227,14 @@ const panel = new InfoPanel(document.getElementById('info') as HTMLElement, {
 /** Name beside a marker: Gaia stars only have a 19-digit number, so just its end is shown. */
 const markerName = (ref: StarRef): string =>
   ref.kind === 'gaia' ? (called(starName(ref, app.starContext)) !== starName(ref, app.starContext) ? called(starName(ref, app.starContext)) : ref.id ? `Gaia star …${ref.id.slice(-4)}` : 'Gaia star') : called(starName(ref, app.starContext));
+
+/** Nothing is selected any more. */
+function letGo(): void {
+  panel.hide(); // forgets the star
+  if (!craftMarks.selected) return;
+  craftMarks.select('');
+  showSelection();
+}
 
 /** star under the pointer, so that its marker is only reset when it changes */
 let hoverKey = '';
@@ -231,8 +244,9 @@ const radiusOf = (ref: StarRef | null): number => ref?.kind === 'galaxy' ? (app.
 
 function showSelection(): void {
   const at = selected && app.refPosition(selected);
-  app.controls.target = at && Number.isFinite(at.x) ? at.clone() : null;
-  selectedMarker.inset = hoverMarker.inset = selected && innerWidth > 720 && document.body.dataset.menus !== 'off' ? 340 : 0;
+  // zooming in on a far spacecraft goes to the Sun first
+  app.controls.target = at && Number.isFinite(at.x) ? at.clone() : craftMarks.selected ? new Vector3() : null;
+  selectedMarker.inset = innerWidth > 720 && document.body.dataset.menus !== 'off' ? 268 : 0;
   selectedMarker.radius = radiusOf(selected);
   selectedMarker.set(at, selected ? markerName(selected) : '');
   app.labels.skipObject = selected?.kind === 'object' ? selected.id : '';
@@ -243,10 +257,11 @@ function showSelection(): void {
   app.systemLayer?.setSelected(selected?.kind === 'system' ? selected.index : -1);
 }
 
-function select(ref: StarRef): void {
+function select(ref: StarRef, keepCraft = false): void {
   (document.getElementById('intro') as HTMLElement).hidden = true;
   if (!selected || refKey(ref) !== refKey(selected)) sound.select();
   selected = ref;
+  if (!keepCraft && refKey(ref) !== refKey(SOL)) craftMarks.select('');
   panel.show(ref, describeStar(ref, app.starContext));
   showSelection();
   if (ref.kind === 'gaia' && !ref.id && ref.node !== undefined) {
@@ -370,6 +385,7 @@ async function openFrom(ref: StarRef, planet?: string): Promise<void> {
     if (!near() || !selected || refKey(selected) !== refKey(ref)) return; // stopped or changed on the way
   }
   await app.openSystem(ref, { planet });
+  if (!planet && craftMarks.selected) app.local?.mark(craftMarks.selected);
 }
 
 // planets of HYG stars come from systems.json: refresh the panel once it is loaded
@@ -397,6 +413,9 @@ const picker = new Picker(
       if (app.local?.isOpen) return;
       select(ref);
       searchBox.clear();
+    },
+    onNothing: () => {
+      if (!app.local?.isOpen && !tours.running) letGo();
     },
   },
 );
@@ -430,7 +449,7 @@ window.addEventListener('keydown', (e) => {
   // in the system/planet view Escape goes back (handled there)
   if (e.key === 'Escape' && !(e.target instanceof HTMLInputElement) && !app.local?.isOpen) {
     if (tours.running) tours.stop();
-    else panel.hide();
+    else letGo();
   }
 });
 
@@ -439,8 +458,10 @@ const menuButton = document.getElementById('menus') as HTMLButtonElement;
 function toggleMenus(): void {
   const hide = document.body.dataset.menus !== 'off';
   document.body.dataset.menus = hide ? 'off' : '';
-  menuButton.textContent = hide ? 'Show menus' : 'Hide menus';
-  menuButton.setAttribute('aria-pressed', String(hide));
+  const does = hide ? 'Show sidebar' : 'Hide sidebar';
+  menuButton.setAttribute('aria-label', does);
+  menuButton.title = `${does} (H)`;
+  menuButton.setAttribute('aria-expanded', String(!hide));
   showSelection();
 }
 menuButton.addEventListener('click', () => {
@@ -611,8 +632,8 @@ shareButton.addEventListener('click', async () => {
   shareButton.blur();
   try {
     await navigator.clipboard.writeText(link);
-    shareButton.textContent = 'Copied';
-    setTimeout(() => (shareButton.textContent = 'Copy link'), 1800);
+    relabel(shareButton, 'Copied');
+    setTimeout(() => relabel(shareButton, 'Copy link'), 1800);
   } catch {
     // copying is not allowed here: show the link so that it can be copied by hand
     const box = document.createElement('input');

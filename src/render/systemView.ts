@@ -1,3 +1,4 @@
+import { zoomGoal } from './zoomGoal';
 import {
   ShaderMaterial,
   type Texture,
@@ -32,7 +33,7 @@ import { hasTail, LITTLE_ONES, periodDays, smallBodyAt, smallBodyPath, type Smal
 import type { SystemPlanet, SystemRecord } from '../data/systems';
 import { generatePlanets } from '../gen/planets';
 import { describeStar, matchSystemByPosition, type StarContext } from '../ui/infoPanel';
-import { el } from '../ui/plain';
+import { el, sidebar } from '../ui/plain';
 import { nameEl } from '../ui/names';
 import type { StarRef } from '../ui/search';
 import { Controls } from './controls';
@@ -260,6 +261,8 @@ const orbitOpacity = (p: SysPlanet): number => (p.small ? (p.small.kind === 'vis
 
 /** Phones: width (px) up to which panels are bottom sheets and the view is centred above them. */
 const PHONE_WIDTH = 720;
+/** width of the sidebar, as in style.css */
+const SIDEBAR = 268;
 
 // --- view ---------------------------------------------------------------------------------------
 
@@ -429,7 +432,7 @@ export class SystemView {
     this.selectRing.hidden = true;
     this.backBtn = el('button', 'back');
     this.backBtn.addEventListener('click', () => this.back());
-    this.ui = el('section', 'hud sys-ui');
+    this.ui = el('section', 'sys-ui');
     this.ui.hidden = true;
     this.slider = document.createElement('input');
     this.slider.type = 'range';
@@ -441,7 +444,8 @@ export class SystemView {
     this.labels.append(this.hoverRing, this.selectRing);
     this.nearMoons = new NearMoons(this.labels);
     this.labels.hidden = true;
-    document.body.append(this.labels, this.ui);
+    document.body.append(this.labels);
+    sidebar().append(this.ui);
     const planetView = (): PlanetView => new PlanetView(host.renderer, this.camera, {
       onBack: () => this.back(),
       onLand: () => void this.land(),
@@ -555,19 +559,28 @@ export class SystemView {
     const c = this.controls!;
     const { galaxyControls: g } = this.host;
     g.takeOver(c, this.site, toGalaxy(c.distance));
-    const mark = this.slots[this.selected]?.p.small?.craft?.away ? this.slots[this.selected].p.name : '';
     this.shut();
-    this.onOut?.(mark);
   }
-  /** zoomed out into the galaxy; `mark`: the far spacecraft that was picked, or '' */
   /** the route of a spacecraft was asked for */
   onRoute: ((name: string) => void) | null = null;
-  onOut: ((mark: string) => void) | null = null;
+  /** something was picked or gone to: the name of a spacecraft far from the Sun, or '' for anything else or nothing */
+  onPick: ((craft: string) => void) | null = null;
+
+  /** body that was picked to zoom in on, or -1; it stays so until it is reached or let go */
+  private fixed = -1;
+
+  /** Tell the galaxy view, which marks the far spacecraft too. */
+  private told(i: number): void {
+    this.fixed = -1;
+    this.onPick?.(this.slots[i]?.p.small?.craft?.away ? this.slots[i].p.name : '');
+  }
 
   /** Pick one of the small bodies, so that its path lights up. */
   mark(name: string): void {
     const i = this.slots.findIndex((s) => s.p.name === name);
-    if (i >= 0 && this.mode === 'system') this.select(i);
+    if (i < 0 || this.mode !== 'system') return;
+    this.select(i);
+    this.fixed = i;
   }
 
   /** The camera of the view that is open. */
@@ -1029,8 +1042,8 @@ export class SystemView {
     const mode = this.heading ?? this.mode;
     const phone = w <= PHONE_WIDTH;
     const clear = document.body.dataset.menus === 'off' || document.body.hasAttribute('data-tour');
-    // the system panel covers the left side: centre the orbits in what is left
-    const x = !clear && !phone && mode === 'system' ? -155 : !clear && !phone && mode === 'object' ? 170 : 0;
+    // the sidebar covers the left side: centre things in what is left
+    const x = !clear && !phone && mode !== 'galaxy' ? -SIDEBAR / 2 : 0;
     const y = document.body.hasAttribute('data-tour') ? h * TOUR_LIFT : !clear && phone ? h * 0.2 : 0;
     const s = this.shift;
     if (s.w < 0) Object.assign(s, { x: 0, y: 0 });
@@ -1210,9 +1223,9 @@ export class SystemView {
       return;
     }
     const s0 = this.slots[this.aimed];
-    const moved = Math.hypot(x - this.aimedFrom.x, y - this.aimedFrom.y) > 24;
+    const moved = Math.hypot(x - this.aimedFrom.x, y - this.aimedFrom.y) > 60;
     if (!s0 || (moved && c.distance > s0.size * 5 * this.arrivalAt(s0))) {
-      const i = this.nearestPlanet(x, y, !s0);
+      const i = this.nearestPlanet(x, y);
       this.aimedFrom = { x, y };
       if (i >= 0 && i !== this.aimed) this.aim(i, c);
     }
@@ -1304,6 +1317,7 @@ export class SystemView {
       if (s.obj instanceof PlanetObject || s.obj instanceof CraftObject) this.planetView.matchTurn(s.obj.spin);
       if (this.nearMoons.planet === s.p.name) this.planetView.matchMoons(this.time);
       this.select(this.aimed);
+      this.told(this.aimed);
       this.moonAim = '';
     });
   }
@@ -1381,25 +1395,19 @@ export class SystemView {
     this.fade.release(1, 380);
   }
 
-  /** The planet to head for: the one near that place on screen, or else (`any`) the Earth, or elsewhere the first planet. */
-  private nearestPlanet(x: number, y: number, any: boolean): number {
+  /** The planet to head for: see `zoomGoal`. With nothing near, back to the one seen last, or else the Earth, or the first. */
+  private nearestPlanet(x: number, y: number): number {
     const rect = this.host.canvas.getBoundingClientRect();
     [x, y] = [x - rect.left, y - rect.top];
-    const picked = this.slots[this.selected]?.p.small?.craft?.away ? this.selected : -1;
-    let best = !any ? -1 : picked >= 0 ? picked : this.slots.findIndex((s) => s.p.name === 'Earth' && this.model?.solar);
-    if (best < 0 && any) best = this.slots.length ? 0 : -1;
+    const earth = this.model?.solar ? this.slots.findIndex((s) => s.p.name === 'Earth') : 0;
     const star = this.tmp.set(0, 0, 0).project(this.camera);
-    // the zoom that led here was meant for the star
-    if (any && Math.hypot(this.aimedFrom.x - rect.left - x, this.aimedFrom.y - rect.top - y) < 24) return best;
-    if (Math.hypot((star.x * 0.5 + 0.5) * rect.width - x, (0.5 - star.y * 0.5) * rect.height - y) < 40) return best;
-    let least = Infinity;
-    this.slots.forEach((s, i) => {
-      const d = Math.hypot(s.screen.x - x, s.screen.y - y);
-      // small bodies only when pointed at
-      if (!s.screen.front || d > 110 || (s.p.small && this.hovered !== i)) return;
-      if (d < least) [best, least] = [i, d];
+    return zoomGoal(this.slots.map((s) => ({ ...s.screen, front: s.screen.front && !((s.p.small?.craft?.nearEarthKm ?? 1e9) < 1e5), small: !!s.p.small })), x, y, {
+      aimed: this.aimed,
+      fixed: this.fixed,
+      fallback: this.selected >= 0 ? this.selected : earth < this.slots.length ? earth : -1,
+      // the zoom that led here was meant for the star
+      atStar: Math.hypot(this.aimedFrom.x - rect.left - x, this.aimedFrom.y - rect.top - y) < 24 || Math.hypot((star.x * 0.5 + 0.5) * rect.width - x, (0.5 - star.y * 0.5) * rect.height - y) < 40,
     });
-    return best;
   }
 
   /** Slide the view over to the planet being zoomed in on. Returns how fast time may run meanwhile. */
@@ -1510,6 +1518,7 @@ export class SystemView {
     this.systemSaved = null;
     this.hovered = this.aimed = -1;
     this.select(-1);
+    this.fixed = -1;
     this.placePlanets(0);
   }
 
@@ -1816,6 +1825,7 @@ export class SystemView {
   /** Show the planet view. `ready`: its scene has been built already. */
   private async enterPlanet(i: number, moonName = '', ready = false): Promise<void> {
     this.select(i, moonName);
+    this.told(i);
     if (!ready) {
       await this.loadMaps(this.mapNames(i, moonName));
       this.planetView.open(...this.planetArgs(i, moonName));
@@ -1872,6 +1882,7 @@ export class SystemView {
     this.ui.hidden ||= mode === 'object' || mode === 'surface';
     this.backBtn.textContent = mode === 'planet' ? 'Back to system' : 'Back to the galaxy';
     this.labels.hidden = mode !== 'system';
+    sidebar().scrollTop = 0;
     this.onModeChange?.(mode);
   }
 
@@ -1889,6 +1900,7 @@ export class SystemView {
     this.systemSaved = null;
     this.hovered = -1;
     this.select(-1);
+    this.fixed = -1;
   }
 
   /** Take the system apart. */
@@ -1959,6 +1971,11 @@ export class SystemView {
     if (i >= 0) {
       this.host.canvas.style.cursor = '';
       void this.openPlanet(i, moon);
+    } else if (!this.busy) {
+      // a click on nothing lets go of what was picked
+      this.letGo();
+      this.select(-1);
+      this.told(-1);
     }
   };
 }

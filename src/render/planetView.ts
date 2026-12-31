@@ -1,7 +1,7 @@
 import { BufferGeometry, Color, type CubeTexture, Float32BufferAttribute, Group, LineBasicMaterial, LineLoop, Scene, type Object3D, type PerspectiveCamera, Vector2, Vector3, type Texture, type WebGLRenderer } from 'three';
 import { PLANET_CLASS_LABELS, planetSeed, solarTypeLabel } from '../core/planetClass';
 import { UNKNOWN, type InfoRow } from '../ui/infoPanel';
-import { el, factNodes } from '../ui/plain';
+import { el, factNodes, sidebar } from '../ui/plain';
 import { nameEl } from '../ui/names';
 import { moonCountText, moonOrbits, type Moon, type MoonOrbit } from '../data/moons';
 import { disposeTree, StarGlow, teffColor } from './localSky';
@@ -262,10 +262,11 @@ export class PlanetView {
     private readonly handlers: { onBack(): void; onLand(): void; onFlyDown(): void; onVisit(name: string): void; sky(): Texture; onStandBack(distance: number, from?: Vector3): void; onRoute(name: string): void },
   ) {
     this.panel = document.createElement('aside');
-    this.panel.className = 'hud planet-panel';
+    this.panel.className = 'planet-panel';
     this.panel.hidden = true;
     this.ring.hidden = true;
-    document.body.append(this.labels, this.panel);
+    document.body.append(this.labels);
+    sidebar().append(this.panel);
   }
 
   /** `viewDir`: where the camera will look, so that a moon's planet can hang in view behind it. */
@@ -694,7 +695,7 @@ export class PlanetView {
       this.handlers.onVisit('Earth');
     });
     const { sites } = this;
-    const back = el('button', 'back phone-only', 'Back to system');
+    const back = el('button', 'back', 'Back to system');
     back.addEventListener('click', () => this.handlers.onBack());
     this.panel.replaceChildren(
       back,

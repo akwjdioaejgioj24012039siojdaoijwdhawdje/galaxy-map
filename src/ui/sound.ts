@@ -1,3 +1,4 @@
+import { relabel } from './plain';
 import { mulberry32 } from '../gen/rng';
 
 /** What the map is doing right now, as far as sound goes. */
@@ -390,7 +391,7 @@ export class Sound {
   }
 
   private show(): void {
-    this.button.textContent = this.on ? 'Mute' : 'Sound on';
+    relabel(this.button, this.on ? 'Mute' : 'Unmute');
   }
 
   private start(): void {

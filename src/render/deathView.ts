@@ -1,7 +1,7 @@
 import { Color, Scene, Vector3, type CubeTexture, type PerspectiveCamera, type WebGLRenderer } from 'three';
 import { lookAt, novaWords, SHOW_S, stagesOf, type Fate, type Stage } from '../core/stellarFate';
 import type { SkyObject } from '../data/objects';
-import { el } from '../ui/plain';
+import { el, sidebar } from '../ui/plain';
 import { StarGlow, teffColor } from './localSky';
 import { Nebula, NebulaPass } from './nebula';
 import type { CloseUp } from './objectView';
@@ -56,7 +56,7 @@ export class DeathView implements CloseUp {
   private t = 0;
   private playing = true;
   private from = 7;
-  private readonly panel = el('aside', 'hud planet-panel object-panel');
+  private readonly panel = el('aside', 'planet-panel object-panel');
   private readonly title = el('h2');
   private readonly text = el('p', 'lead');
   private readonly slider = document.createElement('input');
@@ -85,7 +85,7 @@ export class DeathView implements CloseUp {
       if (this.t === 0) this.playing = true;
       this.tell();
     });
-    document.body.append(this.panel);
+    sidebar().append(this.panel);
   }
 
   open(s: DyingStar, sky: CubeTexture): Scene {

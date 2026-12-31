@@ -4,7 +4,7 @@ import {
 } from 'three';
 import { spinText, widthText, type SkyObject } from '../data/objects';
 import { LY_PER_PC } from '../core/starPhysics';
-import { el, factNodes } from '../ui/plain';
+import { el, factNodes, sidebar } from '../ui/plain';
 import type { InfoRow } from '../ui/infoPanel';
 import { disposeTree, StarGlow } from './localSky';
 import { HoleMesh } from './blackHole';
@@ -126,10 +126,11 @@ export class ObjectView implements CloseUp {
     private readonly camera: PerspectiveCamera,
     private readonly onBack: () => void,
   ) {
-    this.panel = el('aside', 'hud planet-panel object-panel');
+    this.panel = el('aside', 'planet-panel object-panel');
     this.panel.hidden = true;
     this.dark.hidden = true;
-    document.body.append(this.dark, this.panel);
+    document.body.append(this.dark);
+    sidebar().append(this.panel);
   }
 
   /** Builds the scene; returns it with its camera so that the caller can compile the shaders first. */

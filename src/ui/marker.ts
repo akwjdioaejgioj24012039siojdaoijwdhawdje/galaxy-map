@@ -47,7 +47,7 @@ export class StarMarker {
   private readonly name = document.createElement('span');
   private readonly v = new Vector3();
 
-  /** px at the right covered by a panel: names flip to the left before it */
+  /** px at the left covered by the sidebar: the arrow on the border stays clear of it */
   inset = 0;
   /** size (pc) of a target that is more than a point: from close by, the ring goes around it */
   radius = 0;
@@ -95,7 +95,8 @@ export class StarMarker {
     this.el.classList.toggle('wide', wide);
     if (wide) this.el.style.setProperty('--r', `${r.toFixed(1)}px`);
     this.el.classList.toggle('edge', p.edge);
-    this.el.classList.toggle('flip', p.x + 30 + this.name.offsetWidth > width - this.inset);
+    this.el.classList.toggle('flip', p.x + 30 + this.name.offsetWidth > width);
+    if (p.edge) p.x = Math.max(p.x, this.inset + 14);
     this.el.style.transform = `translate(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px)`;
     this.el.style.setProperty('--turn', `${p.angle.toFixed(3)}rad`);
   }

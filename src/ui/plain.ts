@@ -7,6 +7,11 @@ export function el(tag: string, cls = '', text = ''): HTMLElement {
   return e;
 }
 
+/** Where panels go: into the sidebar. */
+export const sidebar = (): HTMLElement => document.getElementById('side-body') ?? document.body;
+/** The words on a button that also has a picture. */
+export const relabel = (b: HTMLElement, text: string): void => void ((b.querySelector('span') ?? b).textContent = text);
+
 /** A row as people read it: "Temperature est." + "5770 K" -> "Temperature", "about 5770 K". Rows of an
  *  invented star lose their "(generated)": the panel says so once, at the top. */
 export function plainRow(r: InfoRow): { label: string; value: string } {

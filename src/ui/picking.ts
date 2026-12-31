@@ -90,6 +90,8 @@ export interface PickerHandlers {
   /** pointer over a star (or null), with client coordinates for the label */
   onHover(ref: StarRef | null, x: number, y: number): void;
   onSelect(ref: StarRef): void;
+  /** a click on empty space */
+  onNothing?(): void;
 }
 
 /** Hover (once per animation frame, not while dragging) and click (a press that did not drag) picking. */
@@ -150,5 +152,6 @@ export class Picker {
     if (e.button !== 0 || !(Math.hypot(e.clientX - this.downX, e.clientY - this.downY) <= 4)) return;
     const ref = this.pickAt(e.clientX, e.clientY);
     if (ref) this.handlers.onSelect(ref);
+    else this.handlers.onNothing?.();
   };
 }
