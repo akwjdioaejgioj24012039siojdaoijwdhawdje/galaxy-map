@@ -62,7 +62,7 @@ import type { SysPlanet, SystemModel } from './systemView';
 import { compact, Herd, type Member } from './herd';
 import { styleOf } from './cityStyle';
 import { CITY_F, CITY_V } from './cityShaders';
-import { TownHouses, type Quarter } from './townHouses';
+import { SUBURB, TownHouses, type Quarter } from './townHouses';
 import { Sight } from './sight';
 import { HeightField, LEVELS, TileField } from './terrain';
 import { EarthField, earthTerrain } from './earthField';
@@ -895,7 +895,7 @@ export class SurfaceView {
     }
     const f = this.flight!;
     const fast = this.aboard ? smooth(0.3, 1, f.speed / Math.max(1, f.topSpeed())) : 0;
-    post.motion = { camera, turn: 0.8, rush: this.still ? 0 : fast, keep: this.aboard ? 0.42 : 0 };
+    post.motion = { camera, turn: 0.4, rush: this.still ? 0 : 0.4 * fast, keep: this.aboard ? 0.55 : 0 };
     // shade takes a little of the sky's colour, sunlit parts a little of a low sun's
     const hue = (c: Color, k: number): RGB => {
       const l = Math.max(0.05, luma(c.toArray() as RGB));
@@ -1129,7 +1129,7 @@ export class SurfaceView {
     // round a real place the ground shows a picture from space instead of drawn streets
     if (this.city && this.houses) {
       this.houses.clear = 11000;
-      this.suburbs!.towns = [{ x: 0, z: 0, radius: 16000, own: 0.137, people: 3000, town: null }];
+      this.suburbs!.towns = [{ x: 0, z: 0, radius: 16000, own: SUBURB, people: 3000, town: null }];
     }
     if (this.houses) this.houses.towns = quarters;
   }

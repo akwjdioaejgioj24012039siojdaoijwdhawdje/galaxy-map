@@ -233,7 +233,7 @@ function draw(d: PlaceData, photo: ImageBitmap, half: number, size: number): HTM
   const streets = d.lines.filter((l) => l.kind !== 1).sort((a, b) => a.width - b.width);
   for (const l of d.lines) if (l.kind === 1) strokes(g, l.lines, l.width, '#b8ab95', half);
   for (const l of streets) if (l.kind === 0) strokes(g, l.lines, l.width + 5, '#a59b8b', half);
-  for (const l of streets) strokes(g, l.lines, l.width, l.kind === 2 ? '#6d655c' : l.width > 8 ? '#59544d' : '#686159', half);
+  for (const l of streets) strokes(g, l.lines, l.width, l.kind === 2 ? '#6d655c' : l.width > 8 ? '#4b4a48' : '#575552', half);
   // it is darker at the foot of walls
   g.beginPath();
   for (const s of d.solids) if (!s.low && Math.abs(s.rings[0][0]) < half + 100 && Math.abs(s.rings[0][1]) < half + 100) trace(g, [s.rings[0]]);

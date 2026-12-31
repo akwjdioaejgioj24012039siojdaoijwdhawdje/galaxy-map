@@ -14,6 +14,8 @@ const LOT = [92 / 6, 56 / 4] as const;
 const PIECE = [4, 6] as const;
 const SPAN = [PIECE[0] * BLOCK[0], PIECE[1] * BLOCK[1]] as const;
 const MOST = PIECE[0] * PIECE[1] * LOTS[0] * LOTS[1];
+/** how the streets round a real place lie, 0..1 of a turn */
+export const SUBURB = 0.137;
 export const HOUSES_REACH = 1700;
 /** trees with leaves of their own reach this far, m */
 const TREES = 230;
@@ -109,25 +111,29 @@ function template(pitched: boolean): BufferGeometry {
   }
   return b.geometry();
 }
-/** The crown of a tree seen from the air, one metre across. */
-function crown(): BufferGeometry {
+/** A tree, one metre across: near you with a trunk and a rounder crown, far away with as few corners as will do. */
+function crown(near: boolean): BufferGeometry {
   const b = new Bricks();
   b.small(6, [255, 255, 255], 0);
-  const ring = [[0.2, 0.2], [0.5, 0.48], [0.38, 0.86], [0.05, 1.04]];
-  const n = 5;
+  const ring = near ? [[0.05, 0.27], [0.36, 0.31], [0.52, 0.5], [0.5, 0.7], [0.34, 0.91], [0.03, 1.04]] : [[0.2, 0.2], [0.5, 0.48], [0.38, 0.86], [0.05, 1.04]];
+  const n = near ? 8 : 5;
   b.skin(Array.from({ length: n + 1 }, (_, i) => ring.map(([r, y], j) => {
     const a = (-i / n) * 2 * Math.PI + j * 0.4;
     const w = 1 + 0.16 * Math.sin((i % n) * 2.3 + j * 1.7);
     return new Vector3(Math.cos(a) * r * w, y, Math.sin(a) * r * w);
   })));
+  if (near) {
+    b.small(7, [255, 255, 255], 0);
+    b.skin(Array.from({ length: 5 }, (_, i) => [0, 0.4].map((y) => new Vector3(Math.cos((-i / 2) * Math.PI) * 0.035, y, Math.sin((-i / 2) * Math.PI) * 0.035))));
+  }
   return b.geometry();
 }
 
 export class TownHouses {
   readonly group = new Group();
-  private readonly shapes = [template(true), template(false), crown()];
+  private readonly shapes = [template(true), template(false), crown(true), crown(false)];
   private readonly pieces = new Map<string, Piece>();
-  private readonly spare: Mesh[][] = [[], [], []];
+  private readonly spare: Mesh[][] = [[], [], [], []];
   private quarters: Quarter[] = [];
   private at = '';
   /** what is still to be made, nearest first */
@@ -222,7 +228,7 @@ export class TownHouses {
       // in no order, so that any part of them is spread over the whole piece
       const order = Array.from({ length: n }, (_, i) => i).sort((a, b) => plot(a, 7, 3) - plot(b, 7, 3));
       const list = order.flatMap((i) => [found[2 * i], found[2 * i + 1]]);
-      const m = this.mesh(2, n);
+      const m = this.mesh(3, n);
       const g = m.geometry as InstancedBufferGeometry;
       const [place, size, wall] = ['iPlace', 'iSize', 'iWall'].map((k) => g.getAttribute(k).array);
       const [low, high] = [new Vector3(Infinity, Infinity, Infinity), new Vector3(-Infinity, -Infinity, -Infinity)];
@@ -311,7 +317,7 @@ export class TownHouses {
             const spot = land.seen?.(...world(u, v));
             if (spot && spot[3] !== 1) continue;
             const tall = 17 + r * 14 + style.tall * (r * r * 90 * big * centre + 14 * big);
-            const glass = style.tall > 0.4 && r > 0.45;
+            const glass = style.tall > 0.4 && r > 0.68;
             const wall = glass ? [[96, 116, 132], [120, 128, 134], [82, 98, 116], [146, 150, 152]][Math.floor(plot(bi, bj, 5 + k) * 4)] : pick(style.houses, plot(bi, bj, 5 + k));
             put(1, u, v, ground(u, v), 26 + 12 * plot(bi, bj, 7 + k), tall, 26 + 16 * plot(bi, bj, 9 + k), 3.2, wall, [128, 124, 118], r, glass ? 2 : 48);
           }

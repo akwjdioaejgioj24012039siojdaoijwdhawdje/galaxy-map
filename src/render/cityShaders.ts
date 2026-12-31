@@ -1,11 +1,12 @@
 import { HEAD_F, HEAD_V, LIT, SHADOW_F } from './surfaceShaders';
 import { EARTH_GLSL } from './earthShaders';
+import { SUBURB } from './townHouses';
 
 /** Real places: the ground from maps and satellite pictures, and the buildings on it. Metres from the middle, x to the east and z to the south. */
 
 /** Light that streets and walls throw at each other: shade in a city is grey and mild, not blue. */
 const BOUNCE = /* glsl */ `
-vec3 bounced(float shade) { return uSunColor * vec3(1.0, 0.94, 0.85) * 0.2 * smoothstep(-0.03, 0.3, uSun.y) * (1.0 - 0.5 * step(0.99, uClouds)) * (1.0 - 0.75 * shade); }
+vec3 bounced(float shade) { return uSunColor * vec3(1.0, 0.94, 0.85) * 0.27 * smoothstep(-0.03, 0.3, uSun.y) * (1.0 - 0.5 * step(0.99, uClouds)) * (1.0 - 0.75 * shade); }
 `;
 
 const MAPS = /* glsl */ `
@@ -38,6 +39,7 @@ void main() {
   vec3 p = vP;
   aboveWater(p);
   float dist = length(p - uEye);
+  gGrey = 0.6;
   vec3 col = plan(p.xz);
   #ifdef EARTH
   float out_ = smoothstep(9000.0, 13000.0, length(p.xz));
@@ -45,7 +47,8 @@ void main() {
   if (out_ > 0.0) {
     vec3 seen = earthPicture(p.xz);
     float size = max(length(dFdx(p.xz)), length(dFdy(p.xz)));
-    float leaf = leafy(seen), woods = smoothstep(0.5, 0.56, texture(uNoise, vec3(p.xz / 3300.0, 0.52)).r + 0.3 * (0.33 - dot(seen, vec3(0.33))));
+    float vast = texture(uNoise, vec3(p.xz / 43000.0, 0.23)).r; // so that nothing repeats
+    float leaf = leafy(seen), woods = smoothstep(0.5, 0.56, texture(uNoise, vec3(p.xz / 3300.0, 0.52 + 1.9 * vast)).r + 0.3 * (0.33 - dot(seen, vec3(0.33))));
     vec4 farm = fields(p.xz, size);
     vec3 land = mix(seen, seen * farm.rgb, leaf * (1.0 - woods) * (1.0 - smoothstep(90.0, 260.0, size)));
     land = mix(land, seen * vec3(0.62, 0.74, 0.58), leaf * woods);
@@ -56,6 +59,18 @@ void main() {
       lamps = town.a * built.x * out_;
     }
     col = mix(col, land, out_);
+  }
+  // the suburbs: streets and yards under the houses of townHouses.ts, which stand in the same rows. From high up the picture from space is better
+  float suburb = smoothstep(2150.0, 2390.0, max(abs(p.x), abs(p.z))) * (1.0 - out_);
+  if (suburb > 0.0) {
+    float size = max(length(dFdx(p.xz)), length(dFdy(p.xz)));
+    float lit_ = dot(col, vec3(0.3, 0.59, 0.11));
+    suburb *= (1.0 - smoothstep(3.0, 11.0, size)) * (1.0 - smoothstep(0.0, 0.05, col.g - max(col.r, col.b))) * (1.0 - smoothstep(0.0, 0.05, col.b - col.r)) * smoothstep(0.14, 0.22, lit_);
+    if (suburb > 0.0) {
+      vec4 town = streets(p.xz, vec2(1.0, ${SUBURB}), size);
+      col = mix(col, town.rgb * (0.75 + 0.6 * lit_), suburb);
+      lamps += town.a * suburb;
+    }
   }
   #endif
   // pictures from space are bright where the ground is pale; the light comes on top here
@@ -190,7 +205,11 @@ void main() {
       float cell = what == 2.0 ? 1.6 + 1.4 * fract(vSeed * 7.0) : 2.5 + 1.3 * fract(vSeed * 5.0);
       vWall = vec2(aWall.x * max(1.0, floor(w / cell + 0.5)) * cell, up * iSize.y - 2.5 * foot);
       if (up > 1.001) vWall.y = iSize.y + 0.3;
-    } else vPaint = iWall.rgb;
+    } else {
+      vPaint = aFace.w > 110.0 ? vec3(0.27, 0.21, 0.15) : iWall.rgb; // trunk, crown
+      // a crown is round, however few corners it has
+      if (aFace.w < 110.0) vN = normalize(vec3(vP.x - iPlace.x, 0.9 * (vP.y - iPlace.y - 0.62 * iSize.y), vP.z - iPlace.z));
+    }
   }
   #endif
   #ifdef USE_INSTANCING
@@ -246,10 +265,16 @@ vec2 courses(vec2 p, vec2 size, float joint, vec2 px) {
   float line = max(smoothstep(j.x - px.x, j.x + px.x, f.x), smoothstep(j.y - px.y, j.y + px.y, f.y));
   return vec2(line, rnd(floor(q)));
 }
+// what a window mirrors: the sky, and below the horizon the sunlit town across the street
+vec3 mirrored(vec3 r) {
+  vec3 town = vec3(0.4, 0.37, 0.33) * (uSunColor * 0.75 + vec3(0.25)) * smoothstep(-0.12, 0.3, uSun.y);
+  return mix(town, skyMirror(vec3(r.x, max(r.y, 0.02), r.z)), smoothstep(-0.12, 0.1, r.y));
+}
 void main() {
   aboveWater(vP);
   float dist = length(vP - uEye);
   vec3 v = (uEye - vP) / dist;
+  gGrey = 0.75;
   vec3 n = normalize(vN), flat_n = n;
   float code = floor(vKind + 0.5);
   float kind = mod(code, 8.0), mat_ = floor(code / 16.0);
@@ -302,7 +327,18 @@ void main() {
       float fade = 1.0 - smoothstep(0.04, 0.12, size);
       n = normalize(n - side * sin((fract(q.x) - 0.5) * 6.2832) * 0.5 * fade);
       col *= 1.0 + fade * (0.16 * hump - 0.4 * (1.0 - smoothstep(0.0, 0.14, fract(q.y))) + 0.34 * (rnd(floor(q)) - 0.5));
-    } else if (mat_ == 6.0) { col *= 0.55 + 0.9 * texture(uNoise, vP * 1.9).r; n = rough3(n, side, vP * 1.7, 2.2); }
+    } else if (mat_ == 6.0) {
+      #ifdef TOWN
+      // bunches of leaves with gaps at the edge, so that no straight outline is left
+      float bunch = texture(uNoise, vP / 5.5).r, leaf = texture(uNoise, vP / 1.3).r;
+      float seen = 1.0 - smoothstep(0.12, 0.6, size);
+      #ifndef FAR
+      if (abs(dot(n, v)) < (0.75 * bunch + 0.5 * leaf - 0.22) * seen) discard;
+      #endif
+      col *= mix(1.0, 0.45 + 1.1 * bunch, 1.0 - smoothstep(0.6, 2.5, size));
+      n = rough3(n, side, vP / 3.4, 1.8 * seen);
+      #endif
+      col *= 0.55 + 0.9 * texture(uNoise, vP * 1.9).r; n = rough3(n, side, vP * 1.7, 2.2); }
     else if (mat_ == 7.0) {
       float f = abs(fract(vWall.x / 0.6) - 0.5) * 0.6, e = px.x;
       float seam = (1.0 - smoothstep(0.02 - e, 0.02 + e, f)) * (1.0 - smoothstep(0.1, 0.25, e));
@@ -570,10 +606,10 @@ void main() {
           // panes are never quite true, so each mirrors its own bit of sky
           vec3 r = reflect(-v, flat_n);
           r = normalize(r + (vec3(rnd(id + 5.0), rnd(id + 9.0), 0.5) - 0.5) * 0.05 + 0.012 * (texture(uNoise, vP / 2.6).r - 0.5));
-          vec3 sky = skyMirror(vec3(r.x, max(r.y, 0.02), r.z)) * mix(0.35, 1.0, smoothstep(-0.12, 0.1, r.y));
-          sky = mix(sky, vec3(dot(sky, vec3(0.3, 0.59, 0.11))), 0.35);
+          vec3 sky = mirrored(r);
+          sky = mix(sky, vec3(dot(sky, vec3(0.3, 0.59, 0.11))), 0.45);
           vec3 tint = tower ? mix(vec3(1.0), vPaint * 1.5, 0.6) : vec3(0.88, 0.95, 0.93);
-          vec3 g = inner * tint * (1.0 - fres) + sky * mix(tower && deep < 0.2 ? 0.38 : 0.12, 1.0, fres) * mix(0.65, 1.0, gOpen);
+          vec3 g = inner * tint * (1.0 - fres) + sky * mix(tower && deep < 0.2 ? 0.55 : 0.12, 1.0, fres) * mix(0.65, 1.0, gOpen);
           g += uSunColor * min(glint(flat_n, v, 0.07), 14.0) * 0.12 * shade0 * day;
           c0 = mix(c0, g, pane * open);
         }
@@ -591,7 +627,7 @@ void main() {
     }
     // far away: the mean of wall and windows
     if (blur > 0.0 && any_) {
-      vec3 g = kind == 4.0 ? col * 0.2 : tower ? vPaint * 0.35 : mix(vec3(0.1, 0.11, 0.12), vPaint * 0.4, 0.4);
+      vec3 g = kind == 4.0 ? col * 0.2 : tower ? vPaint * 0.55 : mix(vec3(0.1, 0.11, 0.12), vPaint * 0.4, 0.4);
       float much = shareNow;
       col = mix(col, g, kind == 1.0 ? much * 0.7 : much);
       if (tower || house) {
@@ -612,7 +648,7 @@ void main() {
     vec3 r = reflect(-v, n);
     r = normalize(r + (vec3(rnd(floor(vWall / 3.0)), rnd(floor(vWall / 3.0) + 9.0), 0.5) - 0.5) * 0.035);
     // below the horizon it mirrors streets and other buildings
-    vec3 sky = skyMirror(vec3(r.x, max(r.y, 0.02), r.z)) * mix(0.42, 1.0, smoothstep(-0.12, 0.1, r.y));
+    vec3 sky = mirrored(r);
     sky = mix(sky, vec3(dot(sky, vec3(0.3, 0.59, 0.11))), 0.42);
     c = mix(c, sky, mirror * mix(0.42, 1.0, fres));
   }

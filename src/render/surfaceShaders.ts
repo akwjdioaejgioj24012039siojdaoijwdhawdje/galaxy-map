@@ -226,6 +226,7 @@ uniform mat3 uToScene;
 // set before light() is called: how open to the sky the place is, and how deep light sinks in (snow, ice)
 float gOpen = 1.0;
 float gDeep = 0.0;
+float gGrey = 0.0; // how much of the light in the shade comes from walls and streets instead of the blue sky
 vec3 headlights(vec3 p, vec3 n) {
   if (uLampAt.w <= 0.0) return vec3(0.0);
   vec3 to = uLampAt.xyz - p;
@@ -262,6 +263,7 @@ vec3 light(vec3 n, float shade) {
   vec3 sunk = gDeep * vec3(0.24, 0.4, 0.62) * smoothstep(-0.7, 0.5, facing) * (1.0 - 0.6 * max(facing, 0.0)) * (0.35 + 0.65 * shade) * high * (1.0 - 0.8 * thick);
   vec3 warm = mix(vec3(1.0), vec3(1.0, 0.68, 0.42), uDensity * exp(-max(uSun.y, 0.0) * 8.0) * (1.0 - thick));
   vec3 amb = mix(uHorizon, uZenith, 0.35 * up) * uVeil * day * (0.3 + 0.42 * up + 0.35 * thick);
+  amb = mix(amb, dot(amb, vec3(0.3, 0.59, 0.11)) * vec3(1.17, 1.1, 1.02), gGrey);
   // light thrown back by the ground around you, and enough starlight to find your way
   vec3 bounce = uSunColor * 0.045 * high * (1.0 - 0.5 * n.y);
   return uSunColor * warm * (direct * 1.5 + sunk) + gOpen * (amb + bounce + uGlow * (0.15 + max(dot(n, uGlowDir), 0.0)) + vec3(0.03, 0.034, 0.044) + (uSunset * 0.1 + uZenith * 0.05) * sq(1.0 - uDim)) + vec3(0.4, 0.45, 0.6) * uFlash * up;
@@ -297,6 +299,7 @@ ${HEAD_V}
 attribute vec4 aSlope; // lean of the ground in x and z, and how hollow it is
 #ifdef FAR
 uniform float logDepthBufFC;
+uniform float uSea;
 #endif
 varying vec3 vP;
 varying vec3 vN;
@@ -308,7 +311,9 @@ void main() {
   vHollow = aSlope.z;
   gl_Position = projectionMatrix * viewMatrix * vec4(bent(w.xyz), 1.0);
   #ifdef FAR
-  gl_Position.z = (log2(max(1e-6, 1.0 + gl_Position.w)) * logDepthBufFC - 1.0) * gl_Position.w;
+  // the bottom of the sea counts as a little farther off: seen from high up, some metres of water are less than what depths between corners are out by
+  float away = gl_Position.w * (1.0 + 0.006 * smoothstep(0.2, 2.5, uSea - w.y));
+  gl_Position.z = (log2(max(1e-6, 1.0 + away)) * logDepthBufFC - 1.0) * gl_Position.w;
   #else
   #include <logdepthbuf_vertex>
   #endif
