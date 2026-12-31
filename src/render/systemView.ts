@@ -49,7 +49,10 @@ import { ShowView, type MakeShow } from './showView';
 import { CraftObject, mirrorSpace } from './craft';
 import { Belts, CometTail, RockObject } from './smallBodyObjects';
 import { loadSolarMaps, solarMap } from './solarMaps';
-import { canLand, moonSite, SurfaceView, type Landing } from './surfaceView';
+import { City } from './city';
+import { siteAt } from './landingSites';
+import { earthPlace, loadPlace } from '../data/places';
+import { canLand, cityTerrain, moonSite, SurfaceView, type Landing } from './surfaceView';
 
 // --- model (pure) -------------------------------------------------------------------------------
 
@@ -450,6 +453,7 @@ export class SystemView {
       onBack: () => this.back(),
       onLand: () => void this.land(),
       onFlyDown: () => void this.land(true),
+      onPlace: (id) => void this.land(false, id),
       onVisit: (name) => void this.goToBody(name),
       sky: () => host.skyFrom(this.site),
       onRoute: (name) => this.onRoute?.(name),
@@ -461,6 +465,7 @@ export class SystemView {
     this.planetView = planetView();
     this.spare = planetView();
     this.surface = new SurfaceView(host.renderer, host.canvas, () => this.back());
+    this.surface.onPlace = (id) => void this.land(false, id);
     this.objectView = new ObjectView(host.renderer, this.camera, () => this.back());
     this.closeUp = this.objectView;
     this.deathView = new DeathView(host.renderer, this.camera, {
@@ -744,11 +749,11 @@ export class SystemView {
   }
 
   /** What is being looked at, for share links; null while on the way somewhere. */
-  get visiting(): { body?: string; ground: boolean } | null {
+  get visiting(): { body?: string; ground: boolean; place?: string } | null {
     if (this.busy || this.mode === 'galaxy') return null;
     if (this.mode === 'object' && this.closeUp === this.showView) return null; // not a place
     if (this.mode === 'system' || this.mode === 'object') return { ground: false };
-    return { body: this.selectedMoon || this.slots[this.selected]?.p.name, ground: this.mode === 'surface' && this.surface.onFoot };
+    return { body: this.selectedMoon || this.slots[this.selected]?.p.name, ground: this.mode === 'surface' && this.surface.onFoot, place: this.mode === 'surface' ? this.surface.placeId : undefined };
   }
 
   private leaveGalaxy(): void {
@@ -939,18 +944,21 @@ export class SystemView {
   }
 
   /** Come down on the planet or moon being visited, on foot or flying the ship: on the side facing you, or where a moon's planet stands in the sky. */
-  async land(byShip = false): Promise<void> {
+  async land(byShip = false, place = ''): Promise<void> {
     const c = this.controls;
     const s = this.slots[this.selected];
     const seen = this.planetView.visited;
-    if (this.busy || this.mode !== 'planet' || !c || !s || !seen || !this.model) return;
+    const fromGround = this.mode === 'surface' && !!place;
+    if (this.busy || (this.mode !== 'planet' && !fromGround) || !c || !s || !seen || !this.model) return;
     this.busy = true;
     try {
       const { p } = s;
+      const city = place ? await this.city(place) : undefined;
+      if (place && !city) return;
       const moon = MOONS.find((m) => m.name === this.selectedMoon);
       if (!canLand(p, moon, this.model.solar ? p.name : undefined)) return;
       const { toStar } = this.arrival(s);
-      const up = this.camera.position.clone().normalize();
+      const up = city ? siteAt(earthPlace(place)!).transformDirection(seen.body.matrixWorld) : this.camera.position.clone().normalize();
       const sky: Landing['sky'] = [];
       if (moon) {
         const parent = seen.spots.find((q) => q.name === '')!;
@@ -971,16 +979,18 @@ export class SystemView {
       }
       this.host.loadSky(this.site);
       c.enabled = false;
-      const down = c.flyTo(new Vector3(), this.planetView.minDistance, 1100, up.clone().negate());
-      await sleep(250);
-      this.host.loadSky(this.site);
-      await down;
+      if (!fromGround) {
+        const down = c.flyTo(new Vector3(), this.planetView.minDistance, 1100, up.clone().negate());
+        await sleep(250);
+        this.host.loadSky(this.site);
+        await down;
+      }
       this.fade.hold(() => this.draw(0), 1.35);
       this.paused = true;
       this.host.loadSky(this.site);
       await nextFrame();
       const au = p.small ? Math.hypot(...smallBodyAt(p.small, this.simDays)) : p.orbitKnown ? p.drawA : null;
-      this.surface.open({ model: this.model, planet: p, moon, toStar, up, light: this.lightCol, body: seen.body, sky, au, stars: this.host.skyFrom(this.site), guide: this.host.guide(this.site), byShip });
+      this.surface.open({ model: this.model, planet: p, moon, toStar, up, light: this.lightCol, body: seen.body, sky, au, stars: this.host.skyFrom(this.site), guide: this.host.guide(this.site), byShip, city });
       await this.surface.compile();
       this.setMode('surface');
       this.surface.start();
@@ -999,6 +1009,21 @@ export class SystemView {
     } finally {
       this.paused = false;
       this.busy = false;
+    }
+  }
+
+  /** Fetch a real place and put it together. */
+  private async city(id: string): Promise<City | undefined> {
+    const name = earthPlace(id)?.name;
+    if (!name) return undefined;
+    this.onHint?.(`Loading ${name}…`);
+    try {
+      const { data, photo } = await loadPlace(id);
+      return await City.make(id, data, photo, cityTerrain(data.areas[0].length > 0));
+    } catch (err) {
+      console.error('could not load a place', err);
+      this.onHint?.(`Couldn’t load ${name}. Check your connection and try again.`);
+      return undefined;
     }
   }
 

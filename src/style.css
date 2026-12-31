@@ -80,6 +80,9 @@ p.sky-line { margin-top: 8px; }
 .sys-planets button { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; width: 100%; padding: 3px 8px;
   border: 0; border-radius: 6px; background: none; text-align: left; }
 .sys-planets button:hover { background: var(--raised); }
+.sys-planets li > .site-words { margin: 6px 8px 0; }
+.sys-planets button.primary { width: auto; margin: 8px; padding: 6px 12px; border-radius: 7px; background: var(--text); color: #161719; font-weight: 650; }
+.sys-planets button.primary:hover { background: #fff; }
 .sys-planets .type { color: var(--quiet); font-size: 12.5px; text-align: right; }
 .sys-planets [aria-current], .sys-planets [aria-current]:hover { background: var(--pick); color: #1d1503; font-weight: 650; }
 .sys-planets [aria-current] .type { color: inherit; font-weight: 400; }
@@ -251,6 +254,7 @@ body[data-view='surface'] .planet-panel:not(.surface-panel) { display: none; }
   .stick { bottom: calc(30vh + 24px); }
   body[data-menus='off'] .stick { bottom: 26px; }
   .actions button, .planet-list button, .sys-planets button { min-height: 38px; }
+  .sys-planets button { align-items: center; }
 }
 @media (prefers-reduced-motion: reduce) {
   .marker.selected.landed i { animation: none; }

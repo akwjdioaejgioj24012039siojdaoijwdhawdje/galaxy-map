@@ -430,6 +430,11 @@ const searchBox = new SearchBox(document.getElementById('search') as HTMLInputEl
       void watch(r.ref.id.slice(5));
       return;
     }
+    if (r.ref.kind === 'object' && r.ref.id.startsWith('place:')) {
+      searchBox.clear();
+      void visitPlace(r.ref.id.slice(6));
+      return;
+    }
     select(r.ref);
     // a planet or moon by name: go straight to it
     const i = r.ref.kind === 'hyg' ? app.hygSystem?.get(r.ref.index) : r.ref.kind === 'system' ? r.ref.index : undefined;
@@ -502,7 +507,7 @@ function placeNow(): Place | null | undefined {
   if (app.local?.isOpen) {
     const v = app.local.visiting;
     if (!v || !app.openRef) return undefined;
-    place = { ref: app.openRef, close: true, body: v.body, ground: v.ground };
+    place = { ref: app.openRef, close: true, body: v.body, ground: v.ground, site: v.place };
   }
   return place;
 }
@@ -531,7 +536,7 @@ async function openLink(hash: string): Promise<void> {
     select(place.ref);
     app.controls.setView(at, stopAt(place.ref), at.lengthSq() ? at.clone().normalize() : GC_DIR);
     if (place.close) await app.openSystem(place.ref, { planet: place.body });
-    if (place.ground) await app.local?.land();
+    if (place.ground || place.site) await app.local?.land(false, place.site);
     statusLine.textContent = '';
   } catch (err) {
     console.error('could not open the link', err);
@@ -700,6 +705,24 @@ async function toGalaxy(): Promise<void> {
     await app.local.settled();
   }
   await app.local.close();
+}
+/** Go down to a real place on Earth, from wherever you are. */
+async function visitPlace(id: string): Promise<void> {
+  if (tours.running) tours.stop();
+  await app.ready;
+  await app.loadNames();
+  if (app.local?.isOpen) {
+    await app.local.settled();
+    if (app.local.surface.placeId) return app.local.land(false, id);
+  }
+  const sol: StarRef = { kind: 'hyg', index: 0 };
+  if (!(app.local?.isOpen && (await app.local.goToBody('Earth')))) {
+    await toGalaxy();
+    select(sol);
+    await openFrom(sol, 'Earth');
+  }
+  await app.local?.settled();
+  await app.local?.land(false, id);
 }
 async function visit({ place }: TourStop, wanted: () => boolean): Promise<void> {
   await app.loadNames();

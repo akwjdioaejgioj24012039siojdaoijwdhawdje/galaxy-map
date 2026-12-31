@@ -21,6 +21,8 @@ export interface Garden {
   green: RGB;
   /** plants that look like Earth's */
   homely: boolean;
+  /** where the trees of a real place stand, by squares of 22 m; nothing else grows there then */
+  trees?: (cx: number, cz: number) => [number, number][];
 }
 
 interface Plant extends Member {
@@ -120,9 +122,9 @@ export class Plants {
       const herds = shapes.map((g, k) => new Herd(compact(g), m, max, card && { shape: this.cards!.card(k), material: card, from: CARDS_FROM }, scene));
       return { cell, reach, max, perCell, tall, herds, cells: new Map(), at: '' };
     };
-    this.layers = [layer(true, 22, 14, 420, 3.6), layer(false, 7, 9, 700, 5)];
+    this.layers = g.trees ? [layer(true, 22, 14, 1100, 0)] : [layer(true, 22, 14, 420, 3.6), layer(false, 7, 9, 700, 5)];
     const lawn = material(GRASS_V, PLANT_F, { side: DoubleSide });
-    this.grass = this.tufts().map((g) => {
+    this.grass = (g.trees ? [] : this.tufts()).map((g) => {
       const m = new Mesh(g, lawn);
       m.frustumCulled = false; // see sort()
       m.layers.set(1); // throws no shadow
@@ -166,6 +168,16 @@ export class Plants {
     const list: Plant[] = [];
     l.cells.set(key, list);
     const r = mulberry32((Math.imul(cx, 83492791) ^ Math.imul(cz, 29765729) ^ seed ^ (l.tall ? 0x5bd1e995 : 0)) >>> 0);
+    if (this.g.trees) {
+      for (const [x, z] of this.g.trees(cx, cz)) {
+        const y = f.height(x, z);
+        if (sea !== null && y < sea + 1) continue;
+        const k = 0.5 + 0.35 * r();
+        const m = new Matrix4().compose(new Vector3(x, y, z), new Quaternion().setFromEuler(new Euler(0, r() * 6.283, 0)), new Vector3(k, k * (0.85 + 0.3 * r()), k));
+        list.push({ v: (r() < 0.95 ? 0 : 2) + (r() < 0.5 ? 0 : 1), m, tint: r(), keep: 0.9 * r(), x, y, z, r: 0.42 * k, top: y + 14 * k, wide: 6 * k });
+      }
+      return list;
+    }
     // woods and clearings
     const wood = f.noise((cx * l.cell) / 210 + 9.3, (cz * l.cell) / 210 - 4.1);
     const patch = l.tall ? Math.max(0.05, 0.25 + 1.6 * wood) : 0.45 + 0.8 * f.noise((cx * l.cell) / 40, (cz * l.cell) / 40 + 7);

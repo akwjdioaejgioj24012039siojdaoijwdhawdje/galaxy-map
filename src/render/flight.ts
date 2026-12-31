@@ -18,8 +18,10 @@ export interface FlightInput {
 
 export type FlightState = 'flying' | 'landing' | 'parked';
 
-/** The ground below: height of land or water. */
-export type GroundAt = (x: number, z: number) => number;
+/** What is below: the height of land, water or a roof. With `y`, only what someone at that height is above. */
+export type GroundAt = (x: number, z: number, y?: number) => number;
+/** Is there a building at this height? */
+export type WallAt = (x: number, z: number, y: number) => boolean;
 
 /** Height of the middle of the parked ship above the ground, m. */
 export const STANCE = 1.65;
@@ -56,10 +58,10 @@ export class Flight {
   private t = 0;
 
   /** `ceiling`: how high the sky goes; above it you are in space. */
-  constructor(private readonly ground: GroundAt, readonly ceiling: number) {}
+  constructor(private readonly ground: GroundAt, readonly ceiling: number, private readonly wall: WallAt | null = null) {}
 
   get height(): number {
-    return this.y - this.ground(this.x, this.z);
+    return this.y - this.ground(this.x, this.z, this.y);
   }
 
   /** Top speed: slow near the ground, where there is something to look at. */
@@ -97,7 +99,9 @@ export class Flight {
       const [a, r] = [i * 2.39996, reach * Math.sqrt(i / 60)];
       const [x, z] = [cx + Math.cos(a) * r, cz + Math.sin(a) * r];
       if (isWater(x, z) || steep(x, z) > 0.22) continue;
-      this.spot = { x, y: this.ground(x, z) + STANCE, z };
+      const y = this.ground(x, z) + STANCE;
+      if (this.wall && y > this.y + 1) continue; // a roof higher up
+      this.spot = { x, y, z };
       this.from = { y: this.y, yaw: this.yaw };
       this.state = 'landing';
       this.t = 0;
@@ -134,21 +138,44 @@ export class Flight {
     this.turnOver(dt, i.roll);
     this.lift += ((i.lift ? 14 + top * 0.16 : 0) - this.lift) * (1 - Math.exp(-dt * 1.8));
     const c = Math.cos(this.pitch);
-    this.x -= Math.sin(this.yaw) * c * this.speed * dt;
-    this.z -= Math.cos(this.yaw) * c * this.speed * dt;
+    const [x, z] = [this.x - Math.sin(this.yaw) * c * this.speed * dt, this.z - Math.cos(this.yaw) * c * this.speed * dt];
+    if (this.wall) this.along(x, z, dt);
+    else [this.x, this.z] = [x, z];
     this.y += (Math.sin(this.pitch) * this.speed + this.lift) * dt;
     // pull up in time: look at the ground under the ship and ahead of it
-    let need = this.ground(this.x, this.z) + CLEAR;
+    const over = this.wall ? this.y : undefined;
+    let need = this.ground(this.x, this.z, over) + (this.wall ? 4 : CLEAR);
     for (const s of [0.4, 0.9, 1.6]) {
       const d = this.speed * c * s;
-      need = Math.max(need, this.ground(this.x - Math.sin(this.yaw) * d, this.z - Math.cos(this.yaw) * d) + CLEAR - s * 4);
+      need = Math.max(need, this.ground(this.x - Math.sin(this.yaw) * d, this.z - Math.cos(this.yaw) * d, over) + (this.wall ? 4 : CLEAR) - s * 4);
     }
     if (this.y < need) {
       this.y += (need - this.y) * (1 - Math.exp(-dt * 5));
       if (this.lookPitch < 0) this.lookPitch *= Math.exp(-dt * 3);
-      this.y = Math.max(this.y, this.ground(this.x, this.z) + 2.5);
+      this.y = Math.max(this.y, this.ground(this.x, this.z, over) + 2.5);
     }
     return false;
+  }
+
+  /** Among buildings: slide along a wall, slow down for it, and rise until there is a way over it. */
+  private along(x: number, z: number, dt: number): void {
+    const wall = (a: number, b: number): boolean => this.wall!(a, b, this.y);
+    const [sx, sz] = [-Math.sin(this.yaw), -Math.cos(this.yaw)];
+    const nose = 5;
+    if (!wall(x + sx * nose, z + sz * nose)) [this.x, this.z] = [x, z];
+    else {
+      if (!wall(x + Math.sign(sx) * nose, this.z)) this.x = x;
+      else if (!wall(this.x, z + Math.sign(sz) * nose)) this.z = z;
+      this.speed *= Math.exp(-dt * 4);
+    }
+    // brake while a wall is still some way off
+    for (const s of [0.4, 0.8, 1.3])
+      if (this.speed > 12 && wall(x + sx * (nose + this.speed * s), z + sz * (nose + this.speed * s))) {
+        this.speed *= Math.exp(-dt * 1.6);
+        this.y += Math.min(60, 12 + this.speed * 0.5) * dt;
+        break;
+      }
+    if (wall(this.x, this.z)) this.y += 40 * dt; // never stuck inside
   }
 
   private climb(dt: number, way: number, height: number, top: number): void {
@@ -182,7 +209,7 @@ export class Flight {
     this.z += (this.spot.z - this.z) * near;
     this.speed *= Math.exp(-dt * 2.5);
     const e = this.t * this.t * (3 - 2 * this.t);
-    this.y = Math.max(this.spot.y, this.from.y + (this.spot.y - this.from.y) * e, this.t < 1 ? this.ground(this.x, this.z) + STANCE : 0);
+    this.y = Math.max(this.spot.y, this.from.y + (this.spot.y - this.from.y) * e, this.t < 1 ? this.ground(this.x, this.z, this.wall ? this.y : undefined) + STANCE : 0);
     this.pitch *= Math.exp(-dt * 3);
     this.lean *= Math.exp(-dt * 3);
     this.turnOver(dt, 0);

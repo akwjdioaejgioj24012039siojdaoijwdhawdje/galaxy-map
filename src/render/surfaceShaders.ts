@@ -172,6 +172,7 @@ export const SHADOW_F = /* glsl */ `
 uniform sampler2D uShadow;
 uniform float uFine; // 1: soft shadows, 0: plain ones for slower machines
 uniform mat4 uShadowMatrix;
+uniform float uSpan; // the picture of shadows covers this many times 88 m
 // the edge of the Moon's shadow sweeping over the land: its way (x, z), where it starts and where it ends
 uniform vec4 uUmbra;
 float sunlight(vec3 p, float dist) {
@@ -179,9 +180,9 @@ float sunlight(vec3 p, float dist) {
     float s = dot(p.xz - uEye.xz, uUmbra.xy);
     float dark = smoothstep(uUmbra.z - 900.0, uUmbra.z + 900.0, s) * (1.0 - smoothstep(uUmbra.w - 900.0, uUmbra.w + 900.0, s));
     if (dark > 0.98) return 0.02;
-    if (dist > 85.0) return 1.0 - 0.98 * dark;
+    if (dist > 85.0 * uSpan) return 1.0 - 0.98 * dark;
   }
-  if (dist > 85.0) return 1.0;
+  if (dist > 85.0 * uSpan) return 1.0;
   vec4 s = uShadowMatrix * vec4(p, 1.0);
   vec3 c = s.xyz * 0.5 + 0.5;
   if (c.x < 0.0 || c.x > 1.0 || c.y < 0.0 || c.y > 1.0 || c.z > 1.0) return 1.0;
@@ -189,7 +190,7 @@ float sunlight(vec3 p, float dist) {
   // under a big sun
   float turn = 6.2832 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
   float gap = 0.0, hits = 0.0;
-  if (dist < 60.0 && uFine > 0.5) {
+  if (dist < 60.0 * uSpan && uFine > 0.5) {
     for (int i = 0; i < 6; i++) {
       float r = sqrt((float(i) + 0.5) / 6.0) * 14.0, a = turn + float(i) * 2.39996;
       float z = texture2D(uShadow, c.xy + vec2(cos(a), sin(a)) * r / 2048.0).r;
@@ -208,7 +209,7 @@ float sunlight(vec3 p, float dist) {
     float r = sqrt((float(i) + 0.5) / 12.0) * wide, a = turn + float(i) * 2.39996;
     sum += step(c.z - slack, texture2D(uShadow, c.xy + vec2(cos(a), sin(a)) * r / 2048.0).r);
   }
-  return mix(sum / 12.0, 1.0, smoothstep(65.0, 85.0, dist));
+  return mix(sum / 12.0, 1.0, smoothstep(65.0 * uSpan, 85.0 * uSpan, dist));
 }
 `;
 
@@ -677,6 +678,7 @@ void main() {
   p = getBatchingMatrix(getIndirectIndex(gl_DrawID)) * p;
   #endif
   gl_Position = projectionMatrix * viewMatrix * modelMatrix * p;
+  gl_Position.z = max(gl_Position.z, -gl_Position.w); // towers higher than the sun's eye count as well
 }
 `;
 export const DEPTH_F = /* glsl */ `void main() { gl_FragColor = vec4(1.0); }`;

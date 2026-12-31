@@ -1,6 +1,7 @@
 import { hashString } from '../gen/rng';
 import { generateSector, MIN_SECTOR_SUN_DIST, sectorCenter } from '../gen/sectors';
 import { objectById } from '../data/objects';
+import { earthPlace } from '../data/places';
 import type { SystemRecord } from '../data/systems';
 import type { StarRef } from './search';
 
@@ -13,10 +14,13 @@ export interface Place {
   /** looking at the system or object from close up, not from the galaxy */
   close?: boolean;
   ground?: boolean;
+  /** the real place on Earth being visited, by its id */
+  site?: string;
 }
 
 const CLOSE = 'view';
 const GROUND = 'ground';
+const AT = 'at-';
 
 export const slug = (name: string): string =>
   name
@@ -54,7 +58,7 @@ function starPart(ref: StarRef, name: string, systems: readonly SystemRecord[] |
 export function placeToHash(p: Place, name: string, systems: readonly SystemRecord[] | null): string | null {
   const parts = [starPart(p.ref, name, systems)];
   if (parts[0] === null) return null;
-  if (p.body) parts.push(slug(p.body), ...(p.ground ? [GROUND] : []));
+  if (p.body) parts.push(slug(p.body), ...(p.site ? [`${AT}${p.site}`] : p.ground ? [GROUND] : []));
   else if (p.close) parts.push(CLOSE);
   return parts.join('--');
 }
@@ -98,5 +102,7 @@ export function placeFromHash(hash: string, systems: readonly SystemRecord[], bo
   if (!ref) return null;
   if (second === CLOSE) return { ref, close: true };
   const body = second ? bodies(ref).find((n) => slug(n) === second) : undefined;
-  return body ? { ref, close: true, body, ground: third === GROUND } : { ref };
+  if (!body) return { ref };
+  const site = body === 'Earth' && third?.startsWith(AT) ? earthPlace(third.slice(AT.length))?.id : undefined;
+  return { ref, close: true, body, ground: third === GROUND || !!site, ...(site && { site }) };
 }

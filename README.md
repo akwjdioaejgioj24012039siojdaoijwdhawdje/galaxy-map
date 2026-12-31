@@ -14,6 +14,7 @@ A 3D map of the Milky Way, and of the galaxies around it, that runs in the brows
 | 19,712 satellites, stations and famous pieces of junk around the Earth | Real orbits (CelesTrak, December 2026) |
 | 13 spacecraft up close, from Voyager 1 to a Tesla | Real places for the ones leaving the Solar System; simplified models |
 | Landing sites on the Moon and Mars | Real places |
+| 14 places on Earth to walk and fly about in, from the Eiffel Tower to the Taj Mahal | Real outlines, streets, trees and water (OpenStreetMap, Overture Maps), ground height (Terrain Tiles) and ground colour (Sentinel-2). Some building heights are guessed, and windows, bridges' heights and most wall colours are **generated** |
 | Stars far from the Sun, and their planets | **Generated** from a Milky Way density model, the same every visit |
 | The glowing galaxy: arms, bar, dust, and the specks of background stars | **Generated** from the same model |
 | 10,238 other galaxies you can fly to | OpenNGC: real places, sizes, tilts and types; spirals borrow the pattern of a real one of the same type, single stars **generated** |
@@ -81,6 +82,8 @@ python3 pipeline/fetch_shapes.py raw/shapes && python3 -m pipeline.shapes raw/sh
 python3 pipeline/solar_maps.py SRC_DIR USGS_DIR   # planet and moon maps; sources in the script
 ```
 
+The real places on Earth: `python3 pipeline/fetch_places.py raw/places`, then `python3 pipeline/places.py raw/places public/data/places`. To add one, put it in `PLACES` in `pipeline/places.py` and in `src/data/places.ts`.
+
 The satellites come from CelesTrak's catalogue and element sets: `python3 -m pipeline.satellites SATCAT.csv public/data/satellites.json DIR...`
 
 The build turns each `.bin` data file into base64 `.bin.json` (`scripts/bin_json.mjs`), because one web host
@@ -110,5 +113,5 @@ answered `.bin` requests with HTTP 415 when checked.
 
 ## Credits
 
-Made with real data from ESA's Gaia mission, the HYG database, the Open Exoplanet Catalogue, OpenNGC, DESI, SDSS, Solar System Scope and USGS
-Astrogeology. Sources, licences and the changes made to each are in [CREDITS.md](CREDITS.md).
+Made with real data from ESA's Gaia mission, the HYG database, the Open Exoplanet Catalogue, OpenNGC, DESI, SDSS, Solar System Scope, USGS
+Astrogeology, OpenStreetMap, Overture Maps and Copernicus Sentinel-2. Sources, licences and the changes made to each are in [CREDITS.md](CREDITS.md).

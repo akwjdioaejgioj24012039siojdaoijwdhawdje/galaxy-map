@@ -13,6 +13,7 @@ import { CraftObject, mirrorSpace } from './craft';
 import { EarthOrbit, goesRound } from './earthOrbit';
 import { loadSatellites, type Satellites } from '../data/satellites';
 import { CRAFT_DAY, SITES } from '../data/spacecraft';
+import { EARTH_PLACES } from '../data/places';
 import { LandingSites } from './landingSites';
 import { solarMap } from './solarMaps';
 import { canLand } from './surfaceView';
@@ -259,7 +260,7 @@ export class PlanetView {
   constructor(
     private readonly renderer: WebGLRenderer,
     private readonly camera: PerspectiveCamera,
-    private readonly handlers: { onBack(): void; onLand(): void; onFlyDown(): void; onVisit(name: string): void; sky(): Texture; onStandBack(distance: number, from?: Vector3): void; onRoute(name: string): void },
+    private readonly handlers: { onBack(): void; onLand(): void; onFlyDown(): void; onPlace(id: string): void; onVisit(name: string): void; sky(): Texture; onStandBack(distance: number, from?: Vector3): void; onRoute(name: string): void },
   ) {
     this.panel = document.createElement('aside');
     this.panel.className = 'planet-panel';
@@ -334,9 +335,10 @@ export class PlanetView {
     }
     planet.setLight(toStar, light);
     if (planet.mapped) planet.showMapCentre(viewDir);
-    const sites = model.solar || moon ? SITES[this.name] : undefined;
+    const places = model.solar && this.name === 'Earth';
+    const sites = places ? EARTH_PLACES : model.solar || moon ? SITES[this.name] : undefined;
     if (sites && planet.mapped) {
-      this.sites = new LandingSites(sites, planet, toStar.clone().normalize(), this.camera, this.renderer);
+      this.sites = new LandingSites(sites, planet, toStar.clone().normalize(), this.camera, this.renderer, places ? (id) => this.handlers.onPlace(id) : null);
       this.sites.onTurn = (dir) => this.handlers.onStandBack(0, dir.negate());
     }
     if (planet instanceof CraftObject) planet.face(viewDir);

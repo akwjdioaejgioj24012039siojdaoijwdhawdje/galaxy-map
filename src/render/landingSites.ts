@@ -2,28 +2,39 @@ import { Quaternion, Vector2, Vector3, type Object3D, type PerspectiveCamera, ty
 import type { Site } from '../data/spacecraft';
 import { el } from '../ui/plain';
 
+/** Where a latitude and longitude lie on a body with a map, seen from its middle (unit vector in its own frame). */
+export function siteAt({ lat, lon }: { lat: number; lon: number }): Vector3 {
+  const [la, lo] = [(lat * Math.PI) / 180, (lon * Math.PI) / 180];
+  return new Vector3(Math.cos(la) * Math.cos(lo), Math.sin(la), -Math.cos(la) * Math.sin(lo));
+}
+
 /** Places where spacecraft have landed, marked on a planet or moon. */
 export class LandingSites {
   open = false;
   private readonly marks = el('div', 'sites');
-  private readonly items: { site: Site; at: Vector3; mark: HTMLElement; button: HTMLElement }[] = [];
+  private readonly items: { site: Site & { id?: string }; at: Vector3; mark: HTMLElement; button: HTMLElement }[] = [];
   private readonly words = el('p', 'site-words');
+  private readonly visit = el('button', 'primary');
   private chosen = '';
   private goal: number | null = null;
   private readonly q = new Quaternion();
   private readonly v = new Vector3();
   private readonly size = new Vector2();
 
-  constructor(sites: readonly Site[], private readonly planet: { spin: number; body: Object3D; group: Object3D }, private readonly sun: Vector3, private readonly camera: PerspectiveCamera, private readonly renderer: WebGLRenderer) {
+  constructor(sites: readonly (Site & { id?: string })[], private readonly planet: { spin: number; body: Object3D; group: Object3D }, private readonly sun: Vector3, private readonly camera: PerspectiveCamera, private readonly renderer: WebGLRenderer, private readonly onVisit: ((id: string) => void) | null = null) {
+    this.visit.hidden = true;
+    this.visit.addEventListener('click', () => {
+      const id = this.items.find((i) => i.site.name === this.chosen)?.site.id;
+      if (id) this.onVisit?.(id);
+    });
     for (const site of sites) {
-      const [la, lo] = [(site.lat * Math.PI) / 180, (site.lon * Math.PI) / 180];
       const mark = el('button', 'site');
       mark.append(el('i'), el('span', '', site.name));
       mark.tabIndex = -1; // the list does the same
       const button = el('button');
       button.append(el('span', '', site.name));
       for (const b of [mark, button]) b.addEventListener('click', () => this.choose(site.name));
-      this.items.push({ site, at: new Vector3(Math.cos(la) * Math.cos(lo), Math.sin(la), -Math.cos(la) * Math.sin(lo)), mark, button });
+      this.items.push({ site, at: siteAt(site), mark, button });
       this.marks.append(mark);
     }
     this.marks.hidden = true;
@@ -38,6 +49,11 @@ export class LandingSites {
       if (on) i.button.setAttribute('aria-current', 'true');
       else i.button.removeAttribute('aria-current');
       if (on) this.words.textContent = i.site.about;
+      if (on && i.site.id) {
+        this.visit.textContent = `Visit ${name.split(',')[0]}`;
+        this.visit.hidden = false;
+        i.button.closest('li')?.append(this.words, this.visit);
+      }
       if (on && !this.wellSeen(i.at)) this.turnTo(i.at);
     }
   }
@@ -77,7 +93,7 @@ export class LandingSites {
       li.append(i.button);
       ul.append(li);
     }
-    d.append(el('summary', '', 'Where spacecraft have landed'), this.words, ul);
+    d.append(el('summary', '', this.onVisit ? 'Real places to visit' : 'Where spacecraft have landed'), ...(this.onVisit ? [] : [this.words]), ul);
     d.open = this.open;
     d.addEventListener('toggle', () => {
       this.open = d.open;
