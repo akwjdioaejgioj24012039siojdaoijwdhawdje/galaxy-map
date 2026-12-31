@@ -316,6 +316,12 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /** The system view (a local scene in its own frame, star at the origin) and, through PlanetView, the
  *  planet view. The galaxy is faded out while it is open and comes back at the same place. */
+/** left, top, right, bottom on screen */
+type Box = [number, number, number, number];
+const meets = (a: Box, b: Box): boolean => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+const onDisc = (b: Box, d: { x: number; y: number; r: number }): boolean =>
+  Math.hypot(d.x - Math.max(b[0], Math.min(b[2], d.x)), d.y - Math.max(b[1], Math.min(b[3], d.y))) < d.r;
+
 export interface SystemOpts {
   /** go straight to this planet */
   planet?: string;
@@ -509,8 +515,8 @@ export class SystemView {
       if (this.making !== job || this.isOpen) return;
       this.clear();
       const m = model();
-      // real maps for our own planets; if they are slow or fail, the generated looks are shown
-      if (m.solar) await this.loadMaps([...m.planets.map((p) => p.name), ...LITTLE_ONES.map((b) => b.name)]);
+      // real maps for our own planets; if they are slow, small ones are shown until they are here
+      if (m.solar) await this.loadMaps(['Earth', ...m.planets.map((p) => p.name), ...LITTLE_ONES.map((b) => b.name)]);
       if (this.making !== job || this.isOpen) return;
       this.build(m);
       this.built = key;
@@ -848,7 +854,7 @@ export class SystemView {
   }
 
   private async loadMaps(names: readonly string[]): Promise<void> {
-    await Promise.race([loadSolarMaps(names), sleep(6000)]);
+    await loadSolarMaps(names);
     // send them to the graphics card one frame at a time
     for (const n of names) {
       const t = solarMap(n)?.surface;
@@ -1722,27 +1728,42 @@ export class SystemView {
     const cam = this.camera;
     cam.updateMatrixWorld();
     const pxPerUnit = h / 2 / Math.tan((cam.fov * Math.PI) / 360);
-    const placed: [number, number][] = [];
+    const placed: Box[] = [];
     const rank = (i: number): number => (i === this.hovered ? -2 : i === this.selected ? -1 : i);
     const near = this.controls ? this.controls.distance < this.outer * 1.2 : false;
     const order = this.slots.map((_, i) => i).sort((a, b) => rank(a) - rank(b));
-    for (const i of order) {
-      const s = this.slots[i];
+    for (const s of this.slots) {
       const v = this.tmp.copy(s.obj.group.position).project(cam);
       const dist = cam.position.distanceTo(s.obj.group.position);
       const front = v.z < 1 && v.z > -1;
       const x = (v.x * 0.5 + 0.5) * w;
       const y = (-v.y * 0.5 + 0.5) * h;
       s.screen = { x, y, r: (s.size * pxPerUnit) / Math.max(dist, 1e-6), front };
-      const clash = placed.some(([px, py]) => Math.abs(px - x) < 70 && Math.abs(py - y) < 16);
+    }
+    // a name never lies on a planet or on another name: it goes to the other side of its own body, or away
+    const discs = this.slots.filter((s) => s.screen.front && s.screen.r > 14).map((s) => s.screen);
+    const spot = (q: PlanetSlot['screen'], text: string): Box | null => {
+      const wide = text.length * 7.2;
+      for (const x of [q.x + q.r + 6, q.x - q.r - 6 - wide]) {
+        const b: Box = [x, q.y - 8, x + wide, q.y + 8];
+        if (!discs.some((d) => d !== q && onDisc(b, d)) && !placed.some((o) => meets(b, o))) return b;
+      }
+      return null;
+    };
+    for (const i of order) {
+      const s = this.slots[i];
+      const { x, y, r, front } = s.screen;
+      const box = front ? spot(s.screen, s.p.name) : null;
       // from far out only the planets, comets and visitors are named
       const low = (s.p.small?.craft?.nearEarthKm ?? 1e9) < 1e5; // hidden by the Earth's own dot
       const minor = low || (s.p.small && !near && !s.p.small.craft?.away && s.p.small.kind !== 'visitor' && s.p.small.kind !== 'comet');
-      const show = front && (rank(i) < 0 || (!clash && !minor));
+      const show = front && (rank(i) < 0 || (!!box && !minor));
       s.label.style.display = show ? '' : 'none';
       if (show) {
-        placed.push([x, y]);
-        s.label.style.transform = `translate(${x + s.screen.r + 6}px, ${y - 8}px)`;
+        const at = box ?? [x + r + 6, y - 8, x + r + 6 + s.p.name.length * 7.2, y + 8];
+        placed.push(at);
+        const left = at[0] < x; // then it ends beside the body, however wide the letters are
+        s.label.style.transform = `translate(${left ? x - r - 6 : at[0]}px, ${y - 8}px)${left ? ' translateX(-100%)' : ''}`;
         s.label.classList.toggle('hover', i === this.hovered);
         s.label.classList.toggle('selected', i === this.selected);
       }
@@ -1757,7 +1778,11 @@ export class SystemView {
         behind = d > far;
         const v = this.tmp.copy(at).project(cam);
         return { x: (v.x * 0.5 + 0.5) * w, y: (0.5 - v.y * 0.5) * h, r: (size * pxPerUnit) / Math.max(d, 1e-6), front: v.z < 1 && v.z > -1 };
-      }, (q) => behind && Math.hypot(q.x - home.screen.x, q.y - home.screen.y) < home.screen.r, this.hoveredMoon);
+      }, (q) => behind && Math.hypot(q.x - home.screen.x, q.y - home.screen.y) < home.screen.r, this.hoveredMoon, (q, name) => {
+        const b = spot(q, name);
+        if (b) placed.push(b);
+        return b && (b[0] < q.x ? 'left' : 'right');
+      });
     }
     const starLabel = this.labels.querySelector<HTMLElement>('[data-star]');
     if (starLabel) {

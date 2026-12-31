@@ -463,9 +463,11 @@ varying vec3 vNormalW;
 varying vec3 vPosW;
 varying vec2 vMapUv;
 varying vec3 vSun; // toward the star, as the turning body sees it
+varying float vSize; // its radius in the scene
 uniform vec3 uLightDir;
 void main() {
   vMapUv = uv;
+  vSize = length(modelMatrix[1].xyz);
   vSun = normalize(uLightDir * mat3(modelMatrix));
   vObj = normalize(position);
   vNormalW = normalize(mat3(modelMatrix) * normal);
@@ -528,6 +530,7 @@ varying vec3 vObj;
 varying vec3 vNormalW;
 varying vec3 vPosW;
 varying vec3 vSun;
+varying float vSize;
 uniform float uDrift; // how far the clouds are ahead of the ground, in turns
 ${NOISE_GLSL}
 ${RING_GLSL}
@@ -535,7 +538,8 @@ ${RELIEF_GLSL}
 const vec3 LUM = vec3(0.3, 0.59, 0.11);
 
 vec3 bumpNormal(vec3 n, float h, float strength) {
-  vec3 dpdx = dFdx(vPosW), dpdy = dFdy(vPosW);
+  // heights are in radii, so places must be too: or a small ball gets slopes many times too steep
+  vec3 dpdx = dFdx(vPosW) / vSize, dpdy = dFdy(vPosW) / vSize;
   float dhdx = dFdx(h), dhdy = dFdy(h);
   vec3 r1 = cross(dpdy, n), r2 = cross(n, dpdx);
   float det = dot(dpdx, r1);
@@ -562,6 +566,8 @@ void main() {
   float slope = 0.0;
   float icy = 0.0; // light sinks in and comes out blue; smooth parts shine
   int oct = uDetail > 0.5 ? 6 : 4;
+  // how much of the ball one pixel covers: what is finer than that would only flicker
+  float px = length(fwidth(vObj));
 
   if (uUseMap > 0.5) {
     // ---- real map; fine noise only stands in for detail below the map's resolution ----
@@ -585,14 +591,16 @@ void main() {
     vec3 pw = p + uWarp * q;
     // continents (smooth, drives the lighting relief) + finer terrain
     float hLow = fbm(pw, 3);
-    h = hLow + 0.125 * fbm(pw * 8.4 + vec3(3.1, 7.4, 1.9), oct - 3);
-    float detail = fbm(o * 9.0 + uSeedOff * 1.3, uDetail > 0.5 ? 4 : 2);
+    float fineSeen = 1.0 - smoothstep(0.012, 0.05, px * uFreq);
+    h = hLow + 0.125 * fineSeen * fbm(pw * 8.4 + vec3(3.1, 7.4, 1.9), oct - 3);
+    float detail = fbm(o * 9.0 + uSeedOff * 1.3, uDetail > 0.5 ? 4 : 2) * (1.0 - smoothstep(0.02, 0.07, px));
     float lat = abs(o.y);
     float hl = h + 0.04 * detail;
     float crShade = 0.0;
     bump = hLow + 0.3 * (h - hLow);
     if (uCraters > 0.0) {
       float cr = craterField(o * 4.0 + uSeedOff) * 0.6 + craterField(o * 9.0 + uSeedOff.zxy) * 0.3;
+      cr *= 1.0 - smoothstep(0.02, 0.08, px);
       hl += cr * 0.12 * uCraters;
       bump += cr * 1.2 * uCraters;
       crShade = cr * uCraters;
@@ -625,6 +633,7 @@ void main() {
     if (uDunes > 0.0) {
       vec3 dir = normalize(vec3(0.8, 0.2, 0.55) + 0.4 * q);
       float d = sin(dot(o, dir) * 160.0 + 10.0 * fbm(o * 3.0 + uSeedOff, 3));
+      d *= 1.0 - smoothstep(0.004, 0.015, px); // 25 to a radius
       float dunes = d * smoothstep(0.1, 0.5, 0.5 + 0.5 * fbm(o * 2.0 + uSeedOff.zyx, 2));
       bump += 0.012 * dunes * uDunes;
       col *= 1.0 + 0.06 * dunes * uDunes;
@@ -647,17 +656,19 @@ void main() {
       col *= 1.0 - 0.6 * crack;
     }
     // liquid
-    if (hl < uSea) {
-      float depth = uSea - hl;
+    float edge = min(fwidth(hl), 0.25) * 0.7 + 1e-4; // a coast finer than a pixel is a mix of land and water
+    float sea = smoothstep(-edge, edge, uSea - hl);
+    if (sea > 0.0) {
+      float depth = max(uSea - hl, 0.0);
       vec3 water = mix(uShallow, uDeep, smoothstep(0.0, 0.22, depth));
       if (uLavaSea > 0.5) {
         float flow = fbm(o * 7.0 + uSeedOff + vec3(uTime * 0.03, 0.0, 0.0), 3);
-        emis += mix(uShallow, uDeep, smoothstep(0.0, 0.12, depth)) * (1.1 + 0.5 * flow);
-        col = vec3(0.04, 0.02, 0.01);
-        bump = uSea + 0.01 * flow;
+        emis += mix(uShallow, uDeep, smoothstep(0.0, 0.12, depth)) * (1.1 + 0.5 * flow) * sea;
+        col = mix(col, vec3(0.04, 0.02, 0.01), sea);
+        bump = mix(bump, uSea + 0.01 * flow, sea);
       } else {
-        col = water;
-        wet = 1.0;
+        col = mix(col, water, sea);
+        wet = sea;
         bump = mix(bump, uSea, smoothstep(0.0, 0.04, depth));
       }
     }
@@ -708,7 +719,7 @@ void main() {
   col = mix(col, uAtm * 0.85 + 0.15, uHaze * 0.45);
 
   // heights are fractions of the radius: relief is a few % at most
-  vec3 N = bumpNormal(N0, bump, uMode == 0 ? 0.035 : 0.004);
+  vec3 N = bumpNormal(N0, bump, (uMode == 0 ? 0.035 : 0.004) * mix(1.0, 0.25, smoothstep(0.006, 0.04, px * (uMode == 0 ? uFreq : 1.0))));
   float ndl0 = dot(N0, L);
   // relief shows most where the light comes in low
   float ndl = dot(N, L) + clamp(slope * (1.0 - wet), -0.45, 0.45) * (1.0 - 0.8 * smoothstep(0.1, 0.75, ndl0));

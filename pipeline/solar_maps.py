@@ -94,6 +94,15 @@ def ring_profile(im: Image.Image) -> np.ndarray:
     return line[seen[0]:seen[-1] + 1]
 
 
+def small_maps(out: str = OUT) -> None:
+    """Tiny copies that are part of the page itself: shown until the sharp maps have arrived."""
+    os.makedirs(os.path.join(out, 'small'), exist_ok=True)
+    for f in sorted(os.listdir(out)):
+        if f.endswith('.jpg'):
+            im = Image.open(os.path.join(out, f)).convert('RGB').resize((192, 96), Image.LANCZOS)
+            im.save(os.path.join(out, 'small', f), quality=72 if f.startswith('earth') else 60, optimize=True)
+
+
 def build(src: str, usgs: str, out: str = OUT) -> None:
     os.makedirs(out, exist_ok=True)
     for name, f in MAPS.items():
@@ -111,6 +120,7 @@ def build(src: str, usgs: str, out: str = OUT) -> None:
         usgs_map(im, tint, mean, 0.35 if name == 'triton' else 1.0).save(os.path.join(out, name + '.jpg'), quality=86)
     ring = ring_profile(Image.open(os.path.join(src, 'saturnringcolortrans.png')))
     Image.fromarray(np.rint(ring).astype('uint8')[None], 'RGBA').save(os.path.join(out, 'saturn_ring.png'))
+    small_maps(out)
     print('ring samples', len(ring))
 
 

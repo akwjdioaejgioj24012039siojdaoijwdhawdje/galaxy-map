@@ -67,13 +67,15 @@ export class NearMoons {
   private readonly toStar = new Vector3();
 
   /** Put the names beside them. `project`: where something is on screen, and how big. */
-  name(project: (at: Vector3, size: number) => Near['screen'], hidden: (s: Near['screen']) => boolean, hovered: string): void {
+  name(project: (at: Vector3, size: number) => Near['screen'], hidden: (s: Near['screen']) => boolean, hovered: string, side: (s: Near['screen'], name: string) => 'left' | 'right' | null): void {
     for (const m of this.moons) {
       m.screen = project(m.obj.group.position, m.obj.group.scale.x);
       const show = m.screen.front && !hidden(m.screen);
       if (!show) m.screen.front = false;
-      m.label.style.display = show ? '' : 'none';
-      if (show) m.label.style.transform = `translate(${m.screen.x + m.screen.r + 6}px, ${m.screen.y - 8}px)`;
+      const name = m.o.moon.name;
+      const on = show ? side(m.screen, name) ?? (name === hovered ? 'right' : null) : null;
+      m.label.style.display = on ? '' : 'none';
+      if (on) m.label.style.transform = on === 'right' ? `translate(${m.screen.x + m.screen.r + 6}px, ${m.screen.y - 8}px)` : `translate(${m.screen.x - m.screen.r - 6}px, ${m.screen.y - 8}px) translateX(-100%)`;
       m.label.classList.toggle('hover', m.o.moon.name === hovered);
     }
   }
