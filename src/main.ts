@@ -139,6 +139,9 @@ app.onLocal = (local) => {
   local.surface.onStep = onStep;
   local.onPick = (craft) => craftMarks.select(craft);
   local.onHint = local.surface.onHint = hint;
+  local.voyage.onFound = (place, first, count) => hint(first ? `You found ${place.name}. ${count} of 14.` : place.name, 5000);
+  local.voyage.onStart = (left) => left && hint(`${left} real places to find. The circles on the compass show the way.`, 7000);
+  local.voyage.onPass = (place) => hint(`${place.name} is right below. Go lower to see it.`, 5000);
   local.onFeed = () => void watch('torn');
   local.onRoute = (name) => void watch(`voyager:${name.slice(-1)}`);
   local.surface.onLightning = (s) => sound.thunder(s);
@@ -162,10 +165,10 @@ app.craftPaths = craftMarks.paths;
 void app.ready.then(() => setTimeout(() => {
   if (!app.local?.isOpen && !selected) void app.prepareSystem({ kind: 'hyg', index: 0 }).catch(() => {});
 }, 2500));
-const hint = (text: string): void => {
+const hint = (text: string, ms = 2500): void => {
   const line = document.getElementById('hint')!;
   line.textContent = text;
-  setTimeout(() => line.textContent === text && (line.textContent = ''), 2500);
+  setTimeout(() => line.textContent === text && (line.textContent = ''), ms);
 };
 app.onFrame = (camera, w, h) => {
   document.body.toggleAttribute('data-jump', app.controls.warp > 0.05);
@@ -706,14 +709,14 @@ async function toGalaxy(): Promise<void> {
   }
   await app.local.close();
 }
-/** Go down to a real place on Earth, from wherever you are. */
+/** Fly to a real place on Earth, from wherever you are. */
 async function visitPlace(id: string): Promise<void> {
   if (tours.running) tours.stop();
   await app.ready;
   await app.loadNames();
   if (app.local?.isOpen) {
     await app.local.settled();
-    if (app.local.surface.placeId) return app.local.land(false, id);
+    if (app.local.surface.over) return app.local.flyTo(id);
   }
   const sol: StarRef = { kind: 'hyg', index: 0 };
   if (!(app.local?.isOpen && (await app.local.goToBody('Earth')))) {
@@ -722,7 +725,7 @@ async function visitPlace(id: string): Promise<void> {
     await openFrom(sol, 'Earth');
   }
   await app.local?.settled();
-  await app.local?.land(false, id);
+  await app.local?.flyTo(id);
 }
 async function visit({ place }: TourStop, wanted: () => boolean): Promise<void> {
   await app.loadNames();

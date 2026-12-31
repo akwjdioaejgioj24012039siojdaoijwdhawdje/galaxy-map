@@ -1,3 +1,4 @@
+import { EARTH_GLSL } from './earthShaders';
 import { HEIGHT_GLSL } from './heightMap';
 
 /** Shaders of the walk on the ground: sky, ground, rocks, liquid and their shadows. World units are metres, Y is up. */
@@ -265,10 +266,14 @@ vec3 light(vec3 n, float shade) {
   vec3 bounce = uSunColor * 0.045 * high * (1.0 - 0.5 * n.y);
   return uSunColor * warm * (direct * 1.5 + sunk) + gOpen * (amb + bounce + uGlow * (0.15 + max(dot(n, uGlowDir), 0.0)) + vec3(0.03, 0.034, 0.044) + (uSunset * 0.1 + uZenith * 0.05) * sq(1.0 - uDim)) + vec3(0.4, 0.45, 0.6) * uFlash * up;
 }
+uniform float uBend, uGround; // how fast the ground drops away, and how high it is here
 vec3 haze(vec3 c, vec3 p, float dist) {
   if (uVeil <= 0.0) return c;
   vec3 d = (p - uEye) / max(dist, 1e-3);
   float a = 1.0 - exp(-pow(dist * uFog, 1.15));
+  // toward the edge of the world you look through more and more air
+  float edge = dist * dist * uBend / max(uEye.y - uGround, 60.0);
+  a = max(a, 0.97 * smoothstep(0.0, 0.75, edge));
   return mix(c, airColor(normalize(vec3(d.x, max(d.y, 0.0) + 0.01, d.z))), a * min(1.0, uVeil * 1.3) * mix(0.25, 1.0, dayLight()));
 }
 `;
@@ -326,6 +331,18 @@ ${HEAD_F}
 ${SHADOW_F}
 ${LIT}
 ${PALETTE}
+${EARTH_GLSL}
+#ifdef EARTH
+// the colours change from place to place
+vec3 eLow, eMid, eHigh, ePeak, eGreen;
+float eLife;
+#define uLow eLow
+#define uMid eMid
+#define uHigh eHigh
+#define uPeak ePeak
+#define uGreen eGreen
+#define uLife eLife
+#endif
 ${HEIGHT_GLSL}
 uniform float uTime;
 uniform float uWet;  // rain on the ground
@@ -352,9 +369,21 @@ void main() {
   vec3 n = normalize(vN);
   float steep = 1.0 - n.y;
   // the same noise at several sizes, each only as far as it can be seen
+  #ifdef EARTH
+  float vast = grain(p.xz / 43000.0, 0.23);
+  float big = grain(p.xz / 5200.0, 0.11 + 2.0 * vast);
+  float wide = grain(p.xz / 640.0, 0.37 + 2.7 * big);
+  #else
   float big = grain(p.xz / 5200.0, 0.11);
   float wide = grain(p.xz / 640.0, 0.37);
+  #endif
   float mid = grain(p.xz / 71.0, 0.63);
+  #ifdef EARTH
+  // what is finer than a point of the screen is left out: seen from high up it would show as a pattern of dots
+  float size = max(length(dFdx(p.xz)), length(dFdy(p.xz)));
+  mid = mix(mid, 0.5, smoothstep(6.0, 22.0, size));
+  wide = mix(wide, 0.5, smoothstep(12.0, 60.0, size));
+  #endif
   // the fine sizes end before the simpler tiles farther out begin (FAR, 119 m and more away), which leave them out
   #ifdef FAR
   float close = 0.0;
@@ -367,6 +396,9 @@ void main() {
   vec2 q1 = p.xz / 47.0, q2 = mat2(0.8, 0.6, -0.6, 0.8) * p.xz / 8.3, q3 = mat2(0.28, 0.96, -0.96, 0.28) * p.xz / 1.7;
   float z1 = 0.2 + wide, z2 = 0.5 + 1.7 * mid, z3 = 0.8 + 2.3 * mid;
   float a1 = grain(q1, z1), a2 = 0.5, a3 = 0.5;
+  #ifdef EARTH
+  a1 = mix(a1, 0.5, smoothstep(5.0, 16.0, size));
+  #endif
   vec2 g1 = vec2(grain(q1 + vec2(e, 0.0), z1) - a1, grain(q1 + vec2(0.0, e), z1) - a1) / e;
   vec2 g2 = vec2(0.0), g3 = vec2(0.0);
   if (dist < 420.0) {
@@ -403,16 +435,35 @@ void main() {
   #endif
   n = normalize(n - vec3(g.x, 0.0, g.y));
   float k = 0.5 * wide + 0.3 * mid + 0.2 * mix(0.5, a1, f1);
+  #ifdef EARTH
+  vec3 seen = earthPicture(p.xz);
+  float leaf = leafy(seen);
+  eLife = leaf * exp(-dist / 2500.0);
+  eGreen = mix(seen * 1.15, vec3(0.2, 0.33, 0.1), 0.6);
+  vec3 soil = mix(seen, vec3(0.45, 0.38, 0.29) * (0.55 + dot(seen, vec3(0.6))), 0.7 * eLife);
+  eLow = soil * 0.72; eMid = soil * 0.96; eHigh = soil * 1.14; ePeak = soil * 1.3;
+  #endif
   vec3 col = mix(uLow, uMid, smoothstep(0.3, 0.68, k + 0.25 * (big - 0.5)));
   col = mix(col, uHigh, smoothstep(0.52, 0.85, 0.6 * k + 0.4 * a2 * f2 + 0.2 * big));
   // bare rock shows on slopes, with layers
   float rock = smoothstep(0.1, 0.32, steep + 0.12 * (mid - 0.5));
   // beds of rock, tilted and broken up, with gullies running down them; sampled in the round, so that cliffs don't smear
   float f0 = exp(-dist / 2600.0);
-  vec3 tilted = vec3(p.x, p.y + 0.09 * p.x + 60.0 * (wide - 0.5), p.z);
+  vec3 pw = p;
+  #ifdef EARTH
+  pw.y += 900.0 * big; // so that nothing repeats on level ground
+  #endif
+  vec3 tilted = vec3(p.x, pw.y + 0.09 * p.x + 60.0 * (wide - 0.5), p.z);
   float layer = 0.62 * texture(uNoise, tilted / vec3(1300.0, 74.0, 1300.0)).r + 0.38 * texture(uNoise, tilted / vec3(420.0, 17.0, 420.0) + 0.37).b;
-  float gully = texture(uNoise, p / vec3(120.0, 520.0, 120.0) + 0.11).g;
-  float rough = texture(uNoise, p / 31.0).r;
+  float gully = texture(uNoise, pw / vec3(120.0, 520.0, 120.0) + 0.11).g;
+  float rough = texture(uNoise, pw / 31.0).r;
+  #ifdef EARTH
+  rough = mix(rough, 0.5, smoothstep(3.0, 11.0, size)); gully = mix(gully, 0.5, smoothstep(14.0, 50.0, size) * 0.8);
+  #endif
+  #ifdef EARTH
+  // rock is greyer than what grows on it, unless the whole land is bare
+  eLow = mix(eLow, vec3(0.34, 0.32, 0.3), 0.75 * leaf); ePeak = mix(ePeak, vec3(0.58, 0.56, 0.53), 0.75 * leaf);
+  #endif
   vec3 stone = mix(uLow * 0.74, uPeak * 0.95, smoothstep(0.3, 0.72, layer)) * (0.66 + 0.42 * gully + 0.3 * (rough - 0.5) * (f0 + 0.3));
   float bare = rock * (1.0 - soft);
   col = mix(col, stone, bare);
@@ -426,8 +477,30 @@ void main() {
     grass = mix(grass, uGreen * vec3(1.45, 1.1, 0.75), smoothstep(0.5, 0.8, mid) * 0.5);
     col = mix(col, grass, green);
   }
+  #ifdef EARTH
+  vec4 town = vec4(0.0);
+  vec2 built = townAt(p.xz);
+  {
+    // woods, and fields where the land is gentle and not too dry
+    float woods = smoothstep(0.5, 0.56, grain(p.xz / 3300.0, 0.52 + 1.9 * vast) + 0.35 * (mid - 0.5) * f0 + 0.3 * (0.33 - dot(seen, vec3(0.33))) + 0.2 * (wide - 0.5));
+    float tilled = leaf * (1.0 - woods) * (1.0 - smoothstep(0.05, 0.14, steep)) * (1.0 - smoothstep(900.0, 1700.0, p.y)) * smoothstep(3.0, 9.0, p.y) * (1.0 - smoothstep(90.0, 260.0, size)) * smoothstep(0.36, 0.5, grain(p.xz / 14000.0, 0.3 + vast));
+    vec4 farm = fields(p.xz, size);
+    col = mix(col, seen * farm.rgb * (0.93 + 0.14 * rough), tilled * mix(0.45, 1.0, smoothstep(60.0, 400.0, dist)));
+    col = mix(col, seen * vec3(0.42, 0.55, 0.42), tilled * farm.a * 0.8);
+    float tufts = 0.5 * (grain(mat2(0.8, 0.6, -0.6, 0.8) * p.xz / 71.0, 0.9 + 3.0 * wide) + grain(p.xz / 203.0, 0.1 + 3.0 * big));
+    col = mix(col, seen * vec3(0.62, 0.74, 0.58) * (0.65 + 0.7 * tufts), leaf * woods * (1.0 - bare) * smoothstep(250.0, 900.0, dist));
+    if (built.x > 0.0) {
+      town = streets(p.xz, built, size);
+      built.x *= 1.0 - smoothstep(0.12, 0.25, steep);
+      col = mix(col, town.rgb, built.x);
+    }
+  }
+  #endif
   float snow = smoothstep(uSnow * 0.9, uSnow * 1.12, p.y + 130.0 * (wide - 0.5) + 30.0 * (mid - 0.5)) * (1.0 - smoothstep(0.3, 0.5, steep));
   col = mix(col, vec3(0.93, 0.95, 0.98), snow);
+  #ifdef EARTH
+  col *= 1.0 - 0.24 * smoothstep(0.55, 0.85, dot(col, vec3(0.33))); // so that hills of snow keep their shape
+  #endif
   col *= 0.82 + 0.36 * mix(0.5, a3, f3) + 0.12 * mix(0.0, a2 - 0.5, f2);
   col = mix(col, col * vec3(0.72, 0.88, 1.08), uIcy * smoothstep(0.08, 0.4, steep) * 0.7);
   // pebbles
@@ -468,6 +541,9 @@ void main() {
     float turn2 = fract(spark * 91.7 + dot(v, vec3(7.0, 5.0, 9.0)));
     c += uSunColor * step(0.992, spark) * smoothstep(0.8, 1.0, turn2) * frost * shade * day * exp(-dist / 9.0) * 1.2;
   }
+  #ifdef EARTH
+  c += vec3(1.0, 0.7, 0.36) * town.a * built.x * (1.0 - smoothstep(-0.12, 0.06, uSun.y)) * 0.9;
+  #endif
   if (uLava > 0.0) {
     float r = texture(uNoise, vec3(p.xz / 44.0, 0.17)).g;
     float low = (1.0 - smoothstep(-8.0, 26.0, p.y - uSea));
@@ -572,6 +648,9 @@ export const LIQUID_V = /* glsl */ `
 ${HEAD_V}
 ${WAVES}
 uniform float uTime;
+#ifdef FAR
+uniform float logDepthBufFC;
+#endif
 varying vec3 vP;
 varying float vCrest;
 void main() {
@@ -582,7 +661,12 @@ void main() {
   w.y += vCrest * a;
   vP = w.xyz;
   gl_Position = projectionMatrix * viewMatrix * vec4(bent(w.xyz), 1.0);
+  // depth as the far ground has it. Were it worked out in the middle of every pixel, water would show through low land seen at a slant
+  #ifdef FAR
+  gl_Position.z = (log2(max(1e-6, 1.0 + gl_Position.w)) * logDepthBufFC - 1.0) * gl_Position.w;
+  #else
   #include <logdepthbuf_vertex>
+  #endif
 }
 `;
 
@@ -662,14 +746,26 @@ void main() {
     c = mix(c, vec3(0.92, 0.95, 0.96) * light(vec3(0.0, 1.0, 0.0), 1.0) * 0.8, foam * 0.85);
     gl_FragColor = vec4(shoulder(haze(c, vP, dist)), 1.0);
   }
+  #ifndef FAR
   #include <logdepthbuf_fragment>
+  #endif
 }
 `;
 
 /** Depth from the sun, for shadows. */
 export const DEPTH_V = /* glsl */ `
 #include <batching_pars_vertex>
+// what has none of these gets zeros
+attribute vec4 aLeaf;
+attribute vec2 aWall;
+attribute vec4 aFace;
+varying vec3 vLeaf;
+varying vec2 vWall;
+flat varying float vRail;
 void main() {
+  vLeaf = aLeaf.xyz;
+  vWall = aWall;
+  vRail = step(68.5, aFace.w) * step(aFace.w, 69.5); // a railing: kind 5, made of 4
   vec4 p = vec4(position, 1.0);
   #ifdef USE_INSTANCING
   p = instanceMatrix * p;
@@ -681,7 +777,17 @@ void main() {
   gl_Position.z = max(gl_Position.z, -gl_Position.w); // towers higher than the sun's eye count as well
 }
 `;
-export const DEPTH_F = /* glsl */ `void main() { gl_FragColor = vec4(1.0); }`;
+export const DEPTH_F = /* glsl */ `
+uniform sampler2D uLeaf;
+varying vec3 vLeaf;
+varying vec2 vWall;
+flat varying float vRail;
+void main() {
+  if (vLeaf.z > 0.5 && texture2D(uLeaf, vLeaf.xy).a < 0.4) discard;
+  if (vRail > 0.5 && abs(fract(vWall.x / 0.39) - 0.5) > 0.2 && vWall.y < 0.9) discard;
+  gl_FragColor = vec4(1.0);
+}
+`;
 
 export const PLANT_V = /* glsl */ `
 ${HEAD_V}
@@ -689,10 +795,17 @@ attribute vec4 aColor;
 attribute float aTint;
 uniform float uReach, uSwing, uSway, uWind;
 uniform vec2 uDuneDir;
+#ifdef LEAVES
+attribute vec4 aLeaf;
+varying vec3 vLeaf;
+#endif
 varying vec3 vP;
 varying vec3 vN;
 varying vec4 vColor;
 void main() {
+  #ifdef LEAVES
+  vLeaf = aLeaf.xyz;
+  #endif
   vec3 root = instanceMatrix[3].xyz;
   // grows out of the ground at the edge of what is drawn, instead of popping up
   float size = 1.0 - smoothstep(uReach * 0.8, uReach * 0.97, length(root.xz - uEye.xz));
@@ -718,6 +831,9 @@ uniform sampler3D uNoise;
 uniform float uSway, uWind, uSea, uSnow, uLife;
 uniform vec3 uGreen;
 uniform vec2 uDuneDir;
+#ifdef PARK
+uniform sampler2D uPlan;
+#endif
 varying vec3 vP;
 varying vec3 vN;
 varying vec4 vColor;
@@ -730,6 +846,11 @@ void main() {
   float mid = textureLod(uNoise, vec3(at / 71.0, 0.63), 0.0).r;
   float wide = textureLod(uNoise, vec3(at / 640.0, 0.37), 0.0).r;
   float grows = smoothstep(2.2, 5.5, y - uSea + 3.0 * mid) * (1.0 - smoothstep(0.3, 0.6, steep)) * (1.0 - smoothstep(uSnow * 0.5, uSnow * 0.75, y)) * smoothstep(0.25, 0.5, mid + 0.4 * aSeed.z) * smoothstep(0.2, 0.7, uLife);
+  #ifdef PARK
+  // lawns: short, and only where the map is green
+  vec3 lawn = textureLod(uPlan, at / 2000.0 + 0.5, 0.0).rgb;
+  grows = smoothstep(0.0, 0.025, lawn.g - max(lawn.r, lawn.b)) * step(uSea + 0.5, y) * (0.5 + 0.3 * smoothstep(0.35, 0.7, mid));
+  #endif
   float size = grows * (1.0 - smoothstep(20.0, 31.0, dist)) * (0.5 + 0.9 * aSeed.w * aSeed.w) * 0.42;
   float t = position.y;
   float a = position.z + aSeed.z * 6.283;
@@ -743,6 +864,9 @@ void main() {
   vN = normalize(vec3(out2.x * 0.35, 1.0, out2.y * 0.35));
   vec3 g = mix(uGreen, vec3(dot(uGreen, vec3(0.33))), 0.15) * (0.6 + 0.55 * wide + 0.35 * aSeed.w);
   g = mix(g, uGreen * vec3(1.45, 1.1, 0.75), smoothstep(0.5, 0.8, mid) * 0.5);
+  #ifdef PARK
+  g = lawn * vec3(1.0, 0.98, 0.85) * (0.75 + 0.35 * wide + 0.3 * aSeed.w);
+  #endif
   vColor = vec4(g * mix(0.55, 1.35, t), 0.0);
   gl_Position = projectionMatrix * viewMatrix * vec4(bent(p), 1.0);
   #include <logdepthbuf_vertex>
@@ -788,6 +912,10 @@ varying float vTint;
 #else
 varying vec3 vN;
 varying vec4 vColor;
+#ifdef LEAVES
+uniform sampler2D uLeaf;
+varying vec3 vLeaf;
+#endif
 #endif
 varying vec3 vP;
 void main() {
@@ -804,8 +932,24 @@ void main() {
   vec4 vColor = vec4(look.rgb * look.rgb * (0.78 + 0.5 * vTint), face.a);
   #else
   vec3 n = normalize(vN);
+  float leafy = 0.0;
+  vec3 skin = vec3(1.0);
+  #ifdef LEAVES
+  if (vLeaf.z > 0.5) {
+    vec4 leaf = texture2D(uLeaf, vLeaf.xy);
+    // smaller pictures of leaves are thinner: make up for it, or trees go bare far away
+    vec2 dots = vLeaf.xy * 512.0;
+    float mip = max(0.0, 0.5 * log2(max(dot(dFdx(dots), dFdx(dots)), dot(dFdy(dots), dFdy(dots)))));
+    if (leaf.a * (1.0 + 0.3 * mip) < 0.42) discard;
+    skin = leaf.rgb * 1.25;
+    leafy = 1.0;
+  }
   #endif
+  vec4 vColor = vec4(vColor.rgb * skin, vColor.a);
+  #endif
+  #ifndef LEAVES
   if (dot(n, v) < 0.0) n = -n;
+  #endif
   float fine = texture(uNoise, vP * 0.9).r;
   n = normalize(n + 0.5 * (vec3(fine, texture(uNoise, vP.yzx * 0.9 + 0.3).r, texture(uNoise, vP.zxy * 0.9 + 0.6).r) - 0.5) * exp(-dist / 40.0));
   float shade = sunlight(vP + n * 0.06, dist);
@@ -813,6 +957,9 @@ void main() {
   // light that comes through the leaves
   float through = pow(max(dot(-v, uSun), 0.0), 3.0) * 0.6 + 0.15 * max(-dot(n, uSun), 0.0);
   gOpen = 0.55 + 0.45 * smoothstep(-0.4, 0.6, n.y) * smoothstep(0.2, 0.6, fine);
+  #ifdef LEAVES
+  gOpen = mix(gOpen, 0.6 + 0.5 * smoothstep(-0.6, 0.8, n.y), leafy);
+  #endif
   vec3 c = col * (light(n, shade) + headlights(vP, n) + uSunColor * vec3(1.05, 1.1, 0.7) * through * 1.5 * shade * smoothstep(-0.012, 0.035, uSun.y));
   c += vColor.rgb * vColor.a * 1.5 * (1.0 - smoothstep(-0.12, 0.12, uSun.y));
   gl_FragColor = vec4(shoulder(haze(c, vP, dist)), 1.0);
@@ -877,10 +1024,13 @@ varying vec3 vP;
 void main() {
   float dist = length(vP - uEye);
   vec2 q = vP.xz / 5200.0 + uTime * vec2(0.0006, 0.0002);
-  float n = 0.6 * texture(uNoise, vec3(q, 0.2)).r + 0.28 * texture(uNoise, vec3(q * 3.1, 0.55)).b + 0.16 * texture(uNoise, vec3(q * 9.7, 0.8)).r;
+  // clear skies here, fields of cloud there; and never the same cloud twice
+  float weather = texture(uNoise, vec3(q / 13.0, 0.35)).r + 0.4 * (texture(uNoise, vec3(q / 4.7, 0.7)).r - 0.5), z = 0.2 + 2.3 * texture(uNoise, vec3(q / 7.3, 0.6)).r;
+  q = mat2(0.8, 0.6, -0.6, 0.8) * q + 0.7 * vec2(weather, z);
+  float n = 0.62 * (weather - 0.5) * (1.0 - step(0.99, uCover)) + 0.6 * texture(uNoise, vec3(q, z)).r + 0.28 * texture(uNoise, vec3(q * 3.1, z + 0.35)).b + 0.16 * texture(uNoise, vec3(q * 9.7, z * 2.0)).r;
   float a = smoothstep(0.7 - 0.45 * uCover, 0.95 - 0.35 * uCover, n);
   a = mix(a, 1.0, step(0.99, uCover));
-  float relief = 0.6 * (texture(uNoise, vec3(q + uSun.xz * 0.006, 0.2)).r - texture(uNoise, vec3(q, 0.2)).r) + 0.25 * (texture(uNoise, vec3(q * 3.1 + uSun.xz * 0.012, 0.55)).b - texture(uNoise, vec3(q * 3.1, 0.55)).b);
+  float relief = 0.6 * (texture(uNoise, vec3(q + uSun.xz * 0.006, z)).r - texture(uNoise, vec3(q, z)).r) + 0.25 * (texture(uNoise, vec3(q * 3.1 + uSun.xz * 0.012, z + 0.35)).b - texture(uNoise, vec3(q * 3.1, z + 0.35)).b);
   vec3 c = uCloudColor * dayLight() * clamp(0.86 - relief * 1.6, 0.35, 1.1);
   float far = 1.0 - exp(-dist / 90000.0);
   c = mix(c, uHorizon * dayLight(), far * 0.6);

@@ -57,8 +57,8 @@ export class Flight {
   private spot = { x: 0, y: 0, z: 0 };
   private t = 0;
 
-  /** `ceiling`: how high the sky goes; above it you are in space. */
-  constructor(private readonly ground: GroundAt, readonly ceiling: number, private readonly wall: WallAt | null = null) {}
+  /** `ceiling`: how high the sky goes; above it you are in space. `fast`: speed up there, and `rise`: how late on the way up it comes. */
+  constructor(private readonly ground: GroundAt, readonly ceiling: number, private readonly wall: WallAt | null = null, private readonly fast = ceiling / 18, private readonly rise = 0.8) {}
 
   get height(): number {
     return this.y - this.ground(this.x, this.z, this.y);
@@ -67,7 +67,14 @@ export class Flight {
   /** Top speed: slow near the ground, where there is something to look at. */
   topSpeed(height = this.height, boost = false): number {
     const k = clamp(height / this.ceiling, 0, 1);
-    return (75 + (this.ceiling / 18) * k ** 0.8) * (boost ? 2.2 : 1);
+    return (75 + this.fast * k ** this.rise) * (boost ? 2.2 : 1);
+  }
+
+  /** Go on from where another ship was, over other land. */
+  resume(o: Flight, x: number, y: number, z: number): void {
+    const { state, yaw, pitch, roll, lean, hand, spin, before, lookYaw, lookPitch, speed, lift } = o;
+    Object.assign(this, { state: state === 'landing' ? 'flying' : state, yaw, pitch, roll, lean, hand, spin, before, lookYaw, lookPitch, speed, lift, x, z });
+    this.y = Math.max(y, this.ground(x, z) + 6);
   }
 
   park(x: number, z: number, yaw: number): void {
@@ -75,9 +82,7 @@ export class Flight {
   }
 
   /** Come in from space, over x, z. */
-  arrive(x: number, z: number, yaw: number): void {
-    const y = this.ceiling * 0.86;
-    const pitch = -0.36;
+  arrive(x: number, z: number, yaw: number, y = this.ceiling * 0.86, pitch = -0.36): void {
     // aimed so that x, z lies ahead
     const back = y / Math.tan(-pitch) * 0.8;
     Object.assign(this, { state: 'flying', x: x + Math.sin(yaw) * back, z: z + Math.cos(yaw) * back, y, yaw, lookYaw: yaw, pitch, lookPitch: pitch, ...LEVEL, speed: this.topSpeed(y), lift: 0 });

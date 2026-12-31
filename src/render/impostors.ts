@@ -1,4 +1,5 @@
 import { BufferAttribute, BufferGeometry, DoubleSide, LinearFilter, LinearMipmapLinearFilter, Mesh, NoBlending, OrthographicCamera, Scene, ShaderMaterial, WebGLRenderTarget, type Texture, type WebGLRenderer } from 'three';
+import { leafSheet } from './leaves';
 
 /** Sides from which each plant is drawn. */
 export const SIDES = 8;
@@ -6,11 +7,14 @@ const [CELL_W, CELL_H] = [128, 256];
 
 const BAKE_V = /* glsl */ `
 attribute vec4 aColor;
+attribute vec4 aLeaf;
+varying vec3 vLeaf;
 varying vec3 vN;
 varying vec4 vColor;
 void main() {
   vN = normal;
   vColor = aColor;
+  vLeaf = aLeaf.xyz;
   gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
 }
 `;
@@ -19,10 +23,14 @@ uniform vec3 uToward;
 uniform float uNormals;
 varying vec3 vN;
 varying vec4 vColor;
+varying vec3 vLeaf;
+uniform sampler2D uLeaf;
 void main() {
+  vec4 leaf = vLeaf.z > 0.5 ? texture2D(uLeaf, vLeaf.xy) : vec4(1.0);
+  if (leaf.a < 0.3) discard;
   vec3 n = normalize(vN);
   if (dot(n, uToward) < 0.0) n = -n;
-  gl_FragColor = uNormals > 0.5 ? vec4(n * 0.5 + 0.5, vColor.a) : vec4(sqrt(vColor.rgb), 1.0);
+  gl_FragColor = uNormals > 0.5 ? vec4(n * 0.5 + 0.5, vColor.a) : vec4(sqrt(vColor.rgb * leaf.rgb), 1.0);
 }
 `;
 
@@ -38,7 +46,7 @@ export class Impostors {
   constructor(r: WebGLRenderer, shapes: BufferGeometry[]) {
     const scene = new Scene();
     const camera = new OrthographicCamera();
-    const m = new ShaderMaterial({ vertexShader: BAKE_V, fragmentShader: BAKE_F, side: DoubleSide, blending: NoBlending, uniforms: { uToward: { value: camera.position }, uNormals: { value: 0 } } });
+    const m = new ShaderMaterial({ vertexShader: BAKE_V, fragmentShader: BAKE_F, side: DoubleSide, blending: NoBlending, uniforms: { uToward: { value: camera.position }, uNormals: { value: 0 }, uLeaf: { value: leafSheet() } } });
     const mesh = new Mesh<BufferGeometry, ShaderMaterial>(undefined, m);
     mesh.frustumCulled = false;
     scene.add(mesh);

@@ -1,10 +1,13 @@
-import { CanvasTexture, ClampToEdgeWrapping, Group, LinearFilter, LinearMipmapLinearFilter, Mesh, MirroredRepeatWrapping, NoColorSpace, type IUniform, type ShaderMaterial, type Texture, Vector3 } from 'three';
+import { CanvasTexture, ClampToEdgeWrapping, Color, Group, LinearFilter, LinearMipmapLinearFilter, Mesh, MirroredRepeatWrapping, NoColorSpace, type IUniform, type ShaderMaterial, type Texture, Vector3, Vector4 } from 'three';
 import type { Terrain } from '../data/ground';
 import { earthPlace, type Grid, type PlaceData, type Ring, type Solid } from '../data/places';
 import { mulberry32 } from '../gen/rng';
+import { Closeup } from './cityCloseup';
 import { Bricks, middle, raise } from './cityMesh';
 import { CITY_F, CITY_V, PLAN_F } from './cityShaders';
+import { styleOf } from './cityStyle';
 import { landmarks, touchUp } from './landmarks';
+import type { PlantKind } from './plantShapes';
 import { GROUND_V } from './surfaceShaders';
 import { HeightField } from './terrain';
 
@@ -39,6 +42,9 @@ function sample(g: Grid, x: number, z: number): number {
 
 /** The real shape of the land. Heights count from the water. */
 export class PlaceField extends HeightField {
+  /** the land beyond the file: the rest of the Earth, heights counted from the water here */
+  around: ((x: number, z: number) => number) | null = null;
+
   constructor(t: Terrain, private readonly d: PlaceData, private readonly wet: Uint8Array | null) {
     super(t, 1);
   }
@@ -57,6 +63,14 @@ export class PlaceField extends HeightField {
 
   /** Where only the coarse heights are known, what lies level with the sea is sea. */
   private outer(x: number, z: number): number {
+    const r = Math.hypot(x, z);
+    if (this.around && r > 9000) {
+      const h = Math.max(this.wet ? -4 : -1e6, this.around(x, z));
+      return r > 13000 ? h : h + (this.close(x, z) - h) * (1 - smooth(9000, 13000, r));
+    }
+    return this.close(x, z);
+  }
+  private close(x: number, z: number): number {
     const h = sample(this.d.far, x, z);
     if (!this.wet) return h;
     return Math.abs(this.d.level) < 3 && h < 1 ? -4 + 5.6 * smooth(0.3, 1, h) : Math.max(1.6, h);
@@ -220,12 +234,6 @@ function draw(d: PlaceData, photo: ImageBitmap, half: number, size: number): HTM
   for (const l of d.lines) if (l.kind === 1) strokes(g, l.lines, l.width, '#b8ab95', half);
   for (const l of streets) if (l.kind === 0) strokes(g, l.lines, l.width + 5, '#a59b8b', half);
   for (const l of streets) strokes(g, l.lines, l.width, l.kind === 2 ? '#6d655c' : l.width > 8 ? '#59544d' : '#686159', half);
-  if (half === PLAN) {
-    g.lineCap = 'butt';
-    g.setLineDash([3, 5]);
-    for (const l of streets) if (l.kind === 0 && l.width >= 7) strokes(g, l.lines, 0.45, '#d8d6cf', half);
-    g.setLineDash([]);
-  }
   // it is darker at the foot of walls
   g.beginPath();
   for (const s of d.solids) if (!s.low && Math.abs(s.rings[0][0]) < half + 100 && Math.abs(s.rings[0][1]) < half + 100) trace(g, [s.rings[0]]);
@@ -250,6 +258,7 @@ export class City {
   private readonly chunks: Mesh[] = [];
   private readonly woods = new Map<string, [number, number][]>();
   private readonly pieces: Bricks[] = [];
+  closeup!: Closeup;
   private walls: ShaderMaterial | null = null;
   private farWalls: ShaderMaterial | null = null;
   readonly uniforms: Record<string, IUniform<Texture>>;
@@ -295,6 +304,7 @@ export class City {
       c.textures.push(x);
       c.uniforms[name] = { value: x };
     }
+    c.closeup = new Closeup(data, styleOf(id), (x, z) => c.field.height(x, z), (x, z, y) => c.blocks.top(x, z) < y, (x, z) => c.blocks.top(x, z) === -Infinity && !c.treeAt(x, z, 1.6), () => data.stand);
     await pause();
     await c.build(photo);
     c.plant();
@@ -352,7 +362,8 @@ export class City {
       const r = s.rings[0];
       if (!s.low) for (let i = 0; i < r.length; i += 2) low = Math.min(low, field.height(r[i], r[i + 1]));
       const y = Math.max(ground, 0.5); // houses on piers
-      raise(b, s, y, Math.min(low, y), data.colours, roofs);
+      const house = raise(b, s, y, Math.min(low, y), data.colours, roofs, styleOf(this.id));
+      this.closeup.add(house);
       this.blocks.add(s, y);
       if (performance.now() > until) {
         await pause();
@@ -439,10 +450,10 @@ export class City {
     const { data, field, blocks } = this;
     const [lx, lz] = data.look;
     const goal = Math.max(field.height(lx, lz), blocks.top(lx, lz));
-    const fits = (x: number, z: number, part: number, room = 9): boolean => {
+    const fits = (x: number, z: number, part: number, room = 9, narrow = false): boolean => {
       const y = field.height(x, z);
       if (y < 1.2 && this.wet) return false;
-      for (let i = 0; i < 9; i++) if (blocks.blocks(x + (i ? room * Math.cos(i * 0.785) : 0), z + (i ? room * Math.sin(i * 0.785) : 0), y)) return false;
+      for (let i = 0; i < 25; i++) if (blocks.blocks(x + (i ? (room * (1 + (i % 3))) / 3 * Math.cos(i * 0.785) : 0), z + (i ? (room * (1 + (i % 3))) / 3 * Math.sin(i * 0.785) : 0), y)) return false;
       const d = Math.hypot(lx - x, lz - z);
       const high = field.height(lx, lz) + (goal - field.height(lx, lz)) * part;
       // no trees right before your eyes
@@ -452,7 +463,7 @@ export class City {
       }
       // nor a wall close by on either side
       const way = Math.atan2(lz - z, lx - x);
-      for (const turn of [-0.35, -0.18, 0.18, 0.35]) for (let s = 6; s < Math.min(55, d - 60); s += 4) if (blocks.blocks(x + Math.cos(way + turn) * s, z + Math.sin(way + turn) * s, y)) return false;
+      for (const turn of narrow ? [-0.12, 0.12] : [-0.35, -0.18, 0.18, 0.35]) for (let s = 6; s < Math.min(55, d - 60); s += 4) if (blocks.blocks(x + Math.cos(way + turn) * s, z + Math.sin(way + turn) * s, y)) return false;
       // up to the edge of the thing itself
       for (let s = 4; s < d - 70; s += 5) {
         const [a, b, h] = [x + ((lx - x) * s) / d, z + ((lz - z) * s) / d, y + 1.7 + ((high - y) * s) / d];
@@ -461,14 +472,14 @@ export class City {
       return true;
     };
     const d0 = Math.hypot(data.stand[0] - lx, data.stand[1] - lz);
-    if (fits(data.stand[0], data.stand[1], 0.3, 2.5)) return data.stand;
+    if (fits(data.stand[0], data.stand[1], 0.3, 6)) return data.stand;
     // nearly all of it in view, or at least its upper half
-    for (const part of [0.15, 0.5]) for (let i = 0; i < 2500; i++) {
+    for (const [part, room, narrow] of [[0.15, 9, false], [0.5, 9, false], [0.15, 6, true], [0.5, 5, true], [0.8, 4, true]] as const) for (let i = 0; i < 2500; i++) {
       const [a, r] = [i * 2.39996, 7 * Math.sqrt(i)];
       const [x, z] = [data.stand[0] + Math.cos(a) * r, data.stand[1] + Math.sin(a) * r];
       const d = Math.hypot(x - lx, z - lz);
       // with the sun behind you: it's in the south, or in the north from below the equator
-      if (d > d0 * 0.6 && d < d0 * 1.6 && (z - lz) * (earthPlace(this.id)!.lat > 0 ? 1 : -1) > -0.25 * d && fits(x, z, part)) return [x, z];
+      if (d > d0 * 0.6 && d < d0 * 1.6 && (z - lz) * (earthPlace(this.id)!.lat > 0 ? 1 : -1) > -0.25 * d && fits(x, z, part, room, narrow)) return [x, z];
     }
     return data.stand;
   }
@@ -508,13 +519,61 @@ export class City {
       }
   }
 
+  private treeAt(x: number, z: number, room: number): boolean {
+    const [i, j] = [Math.floor(x / 22), Math.floor(z / 22)];
+    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) if (this.trees(i + a, j + b).some(([p, q]) => Math.hypot(p - x, q - z) < room)) return true;
+    return false;
+  }
+
+  get treeKinds(): [PlantKind, PlantKind, number] {
+    return styleOf(this.id).trees;
+  }
+
+  /** For the outskirts that no map of houses covers: the colour from above, and what may stand there: 0 nothing, 1 a house, 2 a tree. */
+  outskirts(): (x: number, z: number) => readonly [number, number, number, 0 | 1 | 2] {
+    const read = (name: string, half: number, n: number): ((x: number, z: number) => [number, number, number]) => {
+      const { g } = sheet(n);
+      g.drawImage((this.uniforms[name].value as CanvasTexture).image as HTMLCanvasElement, 0, 0, n, n);
+      const px = g.getImageData(0, 0, n, n).data;
+      return (x, z) => {
+        const [i, j] = [x, z].map((v) => Math.min(n - 1, Math.max(0, Math.floor(((v + half) / (2 * half)) * n))));
+        const k = 4 * (j * n + i);
+        return [px[k], px[k + 1], px[k + 2]];
+      };
+    };
+    const [near, far] = [read('uWide', WIDE, 1024), read('uFar', 14000, 1024)];
+    return (x, z) => {
+      const r = Math.max(Math.abs(x), Math.abs(z));
+      const c = r < WIDE - 200 ? near(x, z) : far(x, z);
+      const [d, bright] = [Math.hypot(x, z), 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2]];
+      if (d < this.known || d > 10800 || c[2] > c[0] + 12) return [...c, 0];
+      if (c[1] > Math.max(c[0], c[2]) + 5) return [...c, 2];
+      // near the middle streets are drawn, and nothing stands on those
+      return [...c, bright < (r < WIDE - 200 ? 104 : 52) ? 0 : 1];
+    };
+  }
+  /** m from the middle that the map of houses reaches */
+  private get known(): number {
+    let r = 0;
+    for (const s of this.data.solids) r = Math.max(r, Math.hypot(s.rings[0][0], s.rings[0][1]));
+    Object.defineProperty(this, 'known', { value: Math.min(r, 1500) });
+    return Math.min(r, 1500);
+  }
+
+  /** All trees, x and z by turns. */
+  allTrees(): number[] {
+    return [...this.woods.values()].flat(2);
+  }
   /** Tree places in a square of 22 m. */
   readonly trees = (cx: number, cz: number): [number, number][] => this.woods.get(`${cx},${cz}`) ?? [];
 
   /** Put the buildings into the scene. Gives the materials for the ground. */
   show(mat: (v: string, f: string, extra?: object) => ShaderMaterial, u: Record<string, IUniform>): { near: ShaderMaterial; far: ShaderMaterial } {
-    const walls = (this.walls = mat(CITY_V, CITY_F));
-    this.farWalls = mat(CITY_V, CITY_F, { defines: { FAR: '' } });
+    const s = styleOf(this.id);
+    const taxi = s.taxi.map((v) => v / 255);
+    const uniforms_ = { ...u, uWindow: { value: new Vector4(s.window[0], s.window[1], s.window[2], s.window[3]) }, uShutters: { value: new Vector4(...s.shutters) }, uFrame: { value: new Color(...s.frame) }, uStone: { value: s.arches }, uTaxi: { value: new Vector4(taxi[0], taxi[1], taxi[2], s.taxis) } };
+    const walls = (this.walls = mat(CITY_V, CITY_F, { uniforms: uniforms_ }));
+    this.farWalls = mat(CITY_V, CITY_F, { uniforms: uniforms_, defines: { FAR: '' } });
     for (const b of this.pieces) {
       const m = new Mesh(b.geometry(), walls);
       m.matrixAutoUpdate = false;
@@ -522,12 +581,15 @@ export class City {
       this.group.add(m);
     }
     this.pieces.length = 0;
+    this.closeup.show(walls, this.group);
     const uniforms = { ...u, ...this.uniforms };
-    return { near: mat(GROUND_V, PLAN_F, { uniforms }), far: mat(GROUND_V, PLAN_F, { uniforms, defines: { FAR: '' } }) };
+    const earth = this.field.around ? { EARTH: '' } : {};
+    return { near: mat(GROUND_V, PLAN_F, { uniforms, defines: earth }), far: mat(GROUND_V, PLAN_F, { uniforms, defines: { FAR: '', ...earth } }) };
   }
 
   /** Far blocks use a material that lets the graphics card skip what is hidden. */
-  look(eye: { x: number; z: number }): void {
+  look(eye: { x: number; z: number }, up: number): void {
+    this.closeup.update(up < 260 ? eye : { x: 1e6, z: 0 });
     for (const m of this.chunks) {
       const s = m.geometry.boundingSphere!;
       m.material = Math.hypot(s.center.x - eye.x, s.center.z - eye.z) - s.radius > 450 ? this.farWalls! : this.walls!;
@@ -535,6 +597,7 @@ export class City {
   }
 
   dispose(): void {
+    this.closeup.dispose();
     for (const m of this.chunks) m.geometry.dispose();
     for (const t of this.textures) t.dispose();
     this.group.clear();

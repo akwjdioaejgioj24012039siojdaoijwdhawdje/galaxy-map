@@ -60,7 +60,7 @@ export class HeightField {
     return top + (nc + (nd - nc) * u - top) * v;
   }
 
-  private fbm(x: number, z: number, oct: number): number {
+  protected fbm(x: number, z: number, oct: number): number {
     let s = 0;
     let a = 0.5;
     for (let i = 0; i < oct; i++) {
@@ -71,7 +71,7 @@ export class HeightField {
     return s * 1.4;
   }
 
-  private ridges(x: number, z: number, oct: number): number {
+  protected ridges(x: number, z: number, oct: number): number {
     let s = 0;
     let a = 0.55;
     let w = 1;
@@ -265,6 +265,8 @@ export class TileField {
     materials: { near: Material; far: Material },
     /** drop of the far ground on small round worlds: metres = distance² × this */
     private readonly bend: number,
+    /** sizes of tile; each is twice as wide as the one before */
+    private readonly levels = LEVELS,
   ) {
     this.skyline = new Skyline(bend);
     this.draft = new BufferGeometry();
@@ -385,7 +387,7 @@ export class TileField {
   update(x: number, z: number, ms: number, up = 0): boolean {
     this.clock++;
     const until = performance.now() + ms;
-    const top = LEVELS - 1;
+    const top = this.levels - 1;
     const size = LEAF * 2 ** top;
     const [cx, cz] = [Math.floor(x / size), Math.floor(z / size)];
     const out: Tile[] = [];

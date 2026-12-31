@@ -50,7 +50,7 @@ export class LandingSites {
       else i.button.removeAttribute('aria-current');
       if (on) this.words.textContent = i.site.about;
       if (on && i.site.id) {
-        this.visit.textContent = `Visit ${name.split(',')[0]}`;
+        this.visit.textContent = `Fly to ${name.split(',')[0]}`;
         this.visit.hidden = false;
         i.button.closest('li')?.append(this.words, this.visit);
       }
@@ -93,7 +93,7 @@ export class LandingSites {
       li.append(i.button);
       ul.append(li);
     }
-    d.append(el('summary', '', this.onVisit ? 'Real places to visit' : 'Where spacecraft have landed'), ...(this.onVisit ? [] : [this.words]), ul);
+    d.append(el('summary', '', this.onVisit ? 'Real places to find' : 'Where spacecraft have landed'), ...(this.onVisit ? [] : [this.words]), ul);
     d.open = this.open;
     d.addEventListener('toggle', () => {
       this.open = d.open;

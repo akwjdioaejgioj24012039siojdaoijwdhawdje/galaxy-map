@@ -1,4 +1,4 @@
-import { BufferAttribute, BufferGeometry, Color, DoubleSide, Euler, InstancedBufferAttribute, InstancedBufferGeometry, Matrix4, Mesh, Quaternion, Vector3, type IUniform, type Scene, type ShaderMaterial, type WebGLRenderer } from 'three';
+import { BufferAttribute, BufferGeometry, Color, DoubleSide, Euler, InstancedBufferAttribute, InstancedBufferGeometry, Matrix4, Mesh, Quaternion, Vector3, type IUniform, type Scene, type ShaderMaterial, type Texture, type WebGLRenderer } from 'three';
 import type { RGB } from '../data/ground';
 import { mulberry32 } from '../gen/rng';
 import { compact, Herd, type Member } from './herd';
@@ -23,6 +23,12 @@ export interface Garden {
   homely: boolean;
   /** where the trees of a real place stand, by squares of 22 m; nothing else grows there then */
   trees?: (cx: number, cz: number) => [number, number][];
+  /** which two kinds those are, and the share of the second */
+  kinds?: [PlantKind, PlantKind, number];
+  /** the map of a real place: grass grows where that is green */
+  plan?: Texture;
+  /** 0..1: how much of it grows at this spot */
+  grow?: (x: number, z: number) => number;
 }
 
 interface Plant extends Member {
@@ -50,7 +56,7 @@ const GRASS_PATCH = 64;
 /** It lies in this many by this many pieces, of which only those in view are drawn. */
 const PIECES = 4;
 /** Beyond this, m, a tall plant is a picture of itself. */
-const CARDS_FROM = 95;
+const CARDS_FROM = 80;
 
 const hue = (h: number, s: number, l: number): RGB => {
   const c = new Color().setHSL(((h % 1) + 1) % 1, s, l);
@@ -80,7 +86,7 @@ export function plantColours(green: RGB, seed: number, homely: boolean): PlantCo
 
 /** Which plants a world has: two tall kinds and two low ones. */
 export function plantKinds(seed: number, homely: boolean): PlantKind[] {
-  if (homely) return ['crown', 'spire', 'fern', 'fern'];
+  if (homely) return ['leafy', 'fir', 'fern', 'fern'];
   const r = mulberry32(seed ^ 0x2c9277b5);
   const pick = (from: PlantKind[]): PlantKind[] => {
     const a = Math.floor(r() * from.length);
@@ -108,9 +114,10 @@ export class Plants {
   ) {
     const colours = plantColours(g.green, g.seed, g.homely);
     const kinds = plantKinds(g.seed, g.homely);
+    if (g.kinds) [kinds[0], kinds[1]] = g.kinds;
     const r = mulberry32(g.seed ^ 0x77aa11);
     const layer = (tall: boolean, cell: number, reach: number, max: number, perCell: number): Layer => {
-      const m = material(PLANT_V, PLANT_F, { side: DoubleSide, uniforms: { ...uniforms, uReach: { value: cell * reach }, uSwing: { value: tall ? 0.0011 : 0.022 } } });
+      const m = material(PLANT_V, PLANT_F, { side: DoubleSide, defines: { LEAVES: '' }, uniforms: { ...uniforms, uReach: { value: cell * reach }, uSwing: { value: tall ? 0.0011 : 0.022 } } });
       const shapes: BufferGeometry[] = [];
       // two different plants of each kind, so that a forest is not one tree over and over
       for (let i = tall ? 0 : 2; i < (tall ? 2 : 4); i++) for (let v = 0; v < 2; v++) shapes.push(plantShape(kinds[i], colours[i], r));
@@ -123,8 +130,8 @@ export class Plants {
       return { cell, reach, max, perCell, tall, herds, cells: new Map(), at: '' };
     };
     this.layers = g.trees ? [layer(true, 22, 14, 1100, 0)] : [layer(true, 22, 14, 420, 3.6), layer(false, 7, 9, 700, 5)];
-    const lawn = material(GRASS_V, PLANT_F, { side: DoubleSide });
-    this.grass = (g.trees ? [] : this.tufts()).map((g) => {
+    const lawn = material(GRASS_V, PLANT_F, g.plan ? { side: DoubleSide, defines: { PARK: '' }, uniforms: { ...uniforms, uPlan: { value: g.plan } } } : { side: DoubleSide });
+    this.grass = this.tufts().map((g) => {
       const m = new Mesh(g, lawn);
       m.frustumCulled = false; // see sort()
       m.layers.set(1); // throws no shadow
@@ -174,14 +181,14 @@ export class Plants {
         if (sea !== null && y < sea + 1) continue;
         const k = 0.5 + 0.35 * r();
         const m = new Matrix4().compose(new Vector3(x, y, z), new Quaternion().setFromEuler(new Euler(0, r() * 6.283, 0)), new Vector3(k, k * (0.85 + 0.3 * r()), k));
-        list.push({ v: (r() < 0.95 ? 0 : 2) + (r() < 0.5 ? 0 : 1), m, tint: r(), keep: 0.9 * r(), x, y, z, r: 0.42 * k, top: y + 14 * k, wide: 6 * k });
+        list.push({ v: (r() < 1 - (this.g.kinds?.[2] ?? 0.05) ? 0 : 2) + (r() < 0.5 ? 0 : 1), m, tint: r(), keep: 0.9 * r(), x, y, z, r: 0.42 * k, top: y + 14 * k, wide: 6 * k });
       }
       return list;
     }
     // woods and clearings
     const wood = f.noise((cx * l.cell) / 210 + 9.3, (cz * l.cell) / 210 - 4.1);
     const patch = l.tall ? Math.max(0.05, 0.25 + 1.6 * wood) : 0.45 + 0.8 * f.noise((cx * l.cell) / 40, (cz * l.cell) / 40 + 7);
-    const n = Math.floor(l.perCell * life * Math.max(0, patch) + r());
+    const n = Math.floor(l.perCell * life * (this.g.grow?.((cx + 0.5) * l.cell, (cz + 0.5) * l.cell) ?? 1) * Math.max(0, patch) + r());
     const region = f.noise((cx * l.cell) / 420 - 2.7, (cz * l.cell) / 420 + 6.6);
     for (let i = 0; i < n; i++) {
       const [x, z] = [(cx + r()) * l.cell, (cz + r()) * l.cell];

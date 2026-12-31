@@ -1,4 +1,4 @@
-import { Vector3 } from 'three';
+import { ShapeUtils, Vector2, Vector3 } from 'three';
 import type { Solid } from '../data/places';
 import type { Bricks } from './cityMesh';
 
@@ -100,6 +100,79 @@ function shell(b: Bricks, at: (along: number, y: number, side: number) => Vector
   }
 }
 
+/** Half the width of a pointed arch that starts to close at `spring` and ends at `top`, seen from the front: its outline from the right foot over the tip. */
+function pointed(half: number, spring: number, top: number, n = 7): Vector2[] {
+  const side = Array.from({ length: n + 1 }, (_, i) => {
+    const t = i / n;
+    return new Vector2(half * Math.sqrt(1 - t ** 1.7) * (1 - 0.06 * Math.sin(Math.PI * t)), spring + (top - spring) * t);
+  });
+  return [new Vector2(half, 0), ...side, ...side.slice(0, n).reverse().map((p) => new Vector2(-p.x, p.y)), new Vector2(-half, 0)];
+}
+
+/** A tall frame that stands out from a wall, with a deep pointed niche in it. (x, z): middle of its foot on the wall; `a`: which way it looks. */
+function niche(b: Bricks, x: number, y: number, z: number, a: number, wide: number, high: number, half: number, foot: number, top: number, deep: number, colour: readonly number[], door = true): void {
+  const [c, s] = [Math.cos(a), Math.sin(a)]; // out of the wall
+  const at = (u: number, v: number, out: number): Vector3 => new Vector3(x + c * out + s * u, y + v, z + s * out - c * u);
+  const w = wide / 2;
+  b.small(0, colour);
+  const flat = (ps: Vector2[], out: number): void => b.fan(ps.map((p) => at(p.x, p.y, out)), ps.map((p) => [p.x, p.y]));
+  const hole = pointed(half, foot + (top - foot) * 0.55, top).map((p) => (p.y ? p : p.setY(foot)));
+  const outer = [new Vector2(-w, 0), new Vector2(w, 0), new Vector2(w, high), new Vector2(-w, high)];
+  const all = [...outer, ...hole];
+  for (const t of ShapeUtils.triangulateShape(outer, [hole])) {
+    const [p, q, r] = t.map((i) => all[i]);
+    flat((q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x) > 0 ? [p, q, r] : [p, r, q], deep);
+  }
+  // sides and top of the frame, and the inside of the niche
+  for (const [p, q] of [[outer[1], outer[2]], [outer[2], outer[3]], [outer[3], outer[0]]]) b.fan([at(p.x, p.y, deep), at(p.x, p.y, 0), at(q.x, q.y, 0), at(q.x, q.y, deep)], [[0, 0], [deep, 0], [deep, 9], [0, 9]]);
+  const shade = colour.map((v) => v * 0.8);
+  b.colour = shade;
+  hole.forEach((p, i) => {
+    const q = hole[(i + 1) % hole.length];
+    b.fan([at(q.x, q.y, deep), at(q.x, q.y, 0.02), at(p.x, p.y, 0.02), at(p.x, p.y, deep)], [[0, 0], [deep, 0], [deep, 1], [0, 1]]);
+  });
+  b.colour = colour.map((v) => v * 0.62);
+  flat(hole, 0.03);
+  // a dark line of inlaid stone around it
+  b.colour = [92, 84, 78];
+  for (const [u0, u1, v0, v1] of [[-w + 0.5, -w + 0.7, foot + 0.4, high - 0.5], [w - 0.7, w - 0.5, foot + 0.4, high - 0.5], [-w + 0.5, w - 0.5, high - 0.7, high - 0.5]]) flat([new Vector2(u0, v0), new Vector2(u1, v0), new Vector2(u1, v1), new Vector2(u0, v1)], deep + 0.02);
+  if (!door) return;
+  const inner = pointed(half * 0.42, foot + (top - foot) * 0.3, foot + (top - foot) * 0.52).map((p) => (p.y ? p : p.setY(foot)));
+  b.colour = [38, 36, 40];
+  flat(inner, 0.06);
+  b.colour = colour;
+  const upper = pointed(half * 0.42, foot + (top - foot) * 0.72, foot + (top - foot) * 0.86).map((p) => (p.y ? p : p.setY(foot + (top - foot) * 0.58)));
+  b.colour = [60, 58, 62];
+  flat(upper, 0.06);
+}
+
+/** A clock: `a` says which way it looks. */
+function clock(b: Bricks, x: number, y: number, z: number, a: number, r: number): void {
+  const [c, s] = [Math.cos(a), Math.sin(a)];
+  const at = (u: number, v: number, out: number): Vector3 => new Vector3(x + c * out + s * u, y + v, z + s * out - c * u);
+  const disc = (rad: number, out: number): void => {
+    const ps = Array.from({ length: 36 }, (_, i) => [Math.cos((i / 36) * 6.2832) * rad, Math.sin((i / 36) * 6.2832) * rad] as [number, number]);
+    b.fan(ps.map(([u, v]) => at(u, v, out)), ps);
+  };
+  const hand = (turn: number, from: number, to: number, wide: number, out: number): void => {
+    const [n, m] = [Math.sin(turn), Math.cos(turn)];
+    const p = (d: number, k: number): [number, number] => [n * d + m * k, m * d - n * k];
+    const ps = [p(from, -wide), p(to, -wide * 0.6), p(to, wide * 0.6), p(from, wide)].reverse();
+    b.fan(ps.map(([u, v]) => at(u, v, out)), ps);
+  };
+  b.small(1, [176, 140, 60]);
+  disc(r * 1.1, 0.02);
+  b.small(0, [30, 40, 66]);
+  disc(r * 1.04, 0.05);
+  b.small(3, [236, 230, 208], 128);
+  disc(r * 0.98, 0.08);
+  b.small(0, [30, 36, 52]);
+  for (let i = 0; i < 60; i++) hand((i / 60) * 6.2832, r * (i % 5 ? 0.9 : 0.7), r * 0.95, i % 5 ? 0.03 : 0.13, 0.11);
+  disc(r * 0.09, 0.17);
+  hand(5.3, -r * 0.15, r * 0.55, 0.2, 0.14);
+  hand(1.05, -r * 0.2, r * 0.88, 0.13, 0.16);
+}
+
 const block = (x: number, z: number, half: number, low: number, top: number, turn: number): Solid => {
   const [c, s] = [Math.cos(turn), Math.sin(turn)];
   const rings = [new Float32Array([[-1, -1], [1, -1], [1, 1], [-1, 1]].flatMap(([p, q]) => [x + (p * c - q * s) * half, z + (p * s + q * c) * half]))];
@@ -156,6 +229,33 @@ export function landmarks(id: string, b: Bricks, ground: (x: number, z: number) 
     slab(b, x, z, turn, 7.5, y + 275, y + 281, iron);
     arch(b, x, y, z, turn, 60, iron);
     return [...feet, block(x, z, 36, 57, 63, turn), block(x, z, 20, 63, 120, turn), block(x, z, 6, 120, 330, turn)];
+  }
+  if (id === 'agra') {
+    const y = ground(-1.1, -2.5);
+    const marble = [208, 205, 198];
+    // the tomb: a great niche on each side between two pairs of smaller ones, and two more on every corner
+    for (let k = 0; k < 4; k++) {
+      const a = (k * Math.PI) / 2;
+      const [c, s] = [Math.cos(a), Math.sin(a)];
+      const on = (out: number, along: number): [number, number] => [-1.2 + c * out + s * along, -2.4 + s * out - c * along];
+      const [x, z] = on(27.6, 0);
+      niche(b, x, y, z, a, 21, 33.5, 7.2, 5.6, 25.5, 2.6, marble);
+      for (const side of [-1, 1]) for (const [low, tall] of [[5.6, 12], [18.4, 11]]) {
+        const [p, q] = on(27.8, side * 15.6);
+        niche(b, p, y + low, q, a, 7.6, tall, 2.5, 0.8, tall - 1.6, 1, marble);
+      }
+      const d = a + Math.PI / 4;
+      for (const [low, tall] of [[5.6, 12], [18.4, 11]]) niche(b, -1.2 + Math.cos(d) * 34, y + low, -2.4 + Math.sin(d) * 34, d, 7.4, tall, 2.4, 0.8, tall - 1.6, 1, marble);
+    }
+    return [];
+  }
+  if (id === 'london') {
+    const y = ground(1.9, -0.1);
+    for (let k = 0; k < 4; k++) {
+      const a = 0.112 + (k * Math.PI) / 2;
+      clock(b, 1.9 + Math.cos(a) * 7.1, y + 56, -0.1 + Math.sin(a) * 7.1, a, 3.45);
+    }
+    return [];
   }
   if (id === 'sydney') {
     b.kind = 9;

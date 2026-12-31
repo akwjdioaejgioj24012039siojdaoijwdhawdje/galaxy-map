@@ -52,6 +52,8 @@ import { loadSolarMaps, solarMap } from './solarMaps';
 import { City } from './city';
 import { siteAt } from './landingSites';
 import { earthPlace, loadPlace } from '../data/places';
+import { earthMap, loadEarth, Patch, type Geo } from '../data/earth';
+import { EarthFlight } from './earthFlight';
 import { canLand, cityTerrain, moonSite, SurfaceView, type Landing } from './surfaceView';
 
 // --- model (pure) -------------------------------------------------------------------------------
@@ -362,7 +364,10 @@ export class SystemView {
 
   /** where the open system is in the galaxy (pc) */
   readonly site = new Vector3();
-  readonly surface: SurfaceView;
+  surface: SurfaceView;
+  /** a second one, to make other land ready behind the scenes */
+  private otherLand: SurfaceView | null = null;
+  readonly voyage: EarthFlight;
 
   readonly camera = new PerspectiveCamera(LENS_FOV, 1, 0.005, 5000);
   private scene = new Scene();
@@ -453,7 +458,7 @@ export class SystemView {
       onBack: () => this.back(),
       onLand: () => void this.land(),
       onFlyDown: () => void this.land(true),
-      onPlace: (id) => void this.land(false, id),
+      onPlace: (id) => void this.flyTo(id),
       onVisit: (name) => void this.goToBody(name),
       sky: () => host.skyFrom(this.site),
       onRoute: (name) => this.onRoute?.(name),
@@ -465,7 +470,13 @@ export class SystemView {
     this.planetView = planetView();
     this.spare = planetView();
     this.surface = new SurfaceView(host.renderer, host.canvas, () => this.back());
-    this.surface.onPlace = (id) => void this.land(false, id);
+    this.voyage = new EarthFlight({
+      surface: () => this.surface,
+      load: (id) => this.city(id, true),
+      prepare: (at, map, city) => this.prepareLand(at, map, city),
+      swap: (next) => this.swapLand(next),
+      drop: (next) => next.close(),
+    });
     this.objectView = new ObjectView(host.renderer, this.camera, () => this.back());
     this.closeUp = this.objectView;
     this.deathView = new DeathView(host.renderer, this.camera, {
@@ -943,12 +954,20 @@ export class SystemView {
     }
   }
 
+  /** Take the ship down some way off a real place, with its nose toward it. */
+  flyTo(id: string): Promise<void> {
+    const p = earthPlace(id)!;
+    // from the side of the equator, so that the sun is behind you
+    const from = { lat: p.lat - (p.lat > 0 ? 0.17 : -0.17), lon: p.lon - 0.12 };
+    return this.land(true, '', from, p);
+  }
+
   /** Come down on the planet or moon being visited, on foot or flying the ship: on the side facing you, or where a moon's planet stands in the sky. */
-  async land(byShip = false, place = ''): Promise<void> {
+  async land(byShip = false, place = '', from?: Geo, toward?: Geo): Promise<void> {
     const c = this.controls;
     const s = this.slots[this.selected];
     const seen = this.planetView.visited;
-    const fromGround = this.mode === 'surface' && !!place;
+    const fromGround = this.mode === 'surface' && !!(place || from);
     if (this.busy || (this.mode !== 'planet' && !fromGround) || !c || !s || !seen || !this.model) return;
     this.busy = true;
     try {
@@ -958,7 +977,20 @@ export class SystemView {
       const moon = MOONS.find((m) => m.name === this.selectedMoon);
       if (!canLand(p, moon, this.model.solar ? p.name : undefined)) return;
       const { toStar } = this.arrival(s);
-      const up = city ? siteAt(earthPlace(place)!).transformDirection(seen.body.matrixWorld) : this.camera.position.clone().normalize();
+      const up = this.camera.position.clone().normalize();
+      // on Earth you come down where you looked, over the real land
+      let earth: Landing['earth'];
+      if (this.model.solar && p.name === 'Earth' && !moon) {
+        const map = await loadEarth().catch((err) => void console.error('could not load the Earth', err));
+        if (map) {
+          const v = up.clone().transformDirection(seen.body.matrixWorld.clone().invert());
+          let at: Geo = from ?? (place ? earthPlace(place)! : { lat: Math.max(-78, Math.min(78, (Math.asin(v.y) * 180) / Math.PI)), lon: (Math.atan2(-v.z, v.x) * 180) / Math.PI });
+          if (!byShip && !place) at = map.ashore(at);
+          up.copy(siteAt(at)).transformDirection(seen.body.matrixWorld);
+          earth = { map, patch: new Patch(at) };
+        }
+      }
+      if (city && !earth) up.copy(siteAt(earthPlace(place)!)).transformDirection(seen.body.matrixWorld);
       const sky: Landing['sky'] = [];
       if (moon) {
         const parent = seen.spots.find((q) => q.name === '')!;
@@ -990,7 +1022,7 @@ export class SystemView {
       this.host.loadSky(this.site);
       await nextFrame();
       const au = p.small ? Math.hypot(...smallBodyAt(p.small, this.simDays)) : p.orbitKnown ? p.drawA : null;
-      this.surface.open({ model: this.model, planet: p, moon, toStar, up, light: this.lightCol, body: seen.body, sky, au, stars: this.host.skyFrom(this.site), guide: this.host.guide(this.site), byShip, city });
+      this.surface.open({ model: this.model, planet: p, moon, toStar, up, light: this.lightCol, body: seen.body, sky, au, stars: this.host.skyFrom(this.site), guide: this.host.guide(this.site), byShip, city, earth, toward });
       await this.surface.compile();
       this.setMode('surface');
       this.surface.start();
@@ -1000,6 +1032,7 @@ export class SystemView {
       this.fade.release(1.35);
     } catch (err) {
       this.paused = false;
+      this.voyage.stop();
       this.surface.close();
       if (this.controls) this.controls.enabled = true;
       this.setMode('planet');
@@ -1012,17 +1045,42 @@ export class SystemView {
     }
   }
 
+  /** Other land on the same Earth, made while you fly on. */
+  private async prepareLand(at: Geo, map: NonNullable<Landing['earth']>['map'], city?: City): Promise<SurfaceView | null> {
+    const now = this.surface;
+    const l = now.landed;
+    if (!l) return null;
+    const next = (this.otherLand ??= new SurfaceView(this.host.renderer, this.host.canvas, () => this.back()));
+    const up = siteAt(at).transformDirection(l.body.matrixWorld);
+    next.open({ ...l, up, byShip: true, city, earth: { map, patch: new Patch(at) } });
+    await next.compile();
+    return next;
+  }
+
+  private swapLand(next: SurfaceView): void {
+    const old = this.surface;
+    this.fade.hold(() => this.draw(0));
+    Object.assign(next, { onHint: old.onHint, onStep: old.onStep, onLightning: old.onLightning });
+    next.join(old);
+    this.surface = next;
+    this.otherLand = old;
+    old.close();
+    next.start();
+    this.draw(0);
+    this.fade.release(1, 500);
+  }
+
   /** Fetch a real place and put it together. */
-  private async city(id: string): Promise<City | undefined> {
+  private async city(id: string, quiet = false): Promise<City | undefined> {
     const name = earthPlace(id)?.name;
     if (!name) return undefined;
-    this.onHint?.(`Loading ${name}…`);
+    if (!quiet) this.onHint?.(`Loading ${name}…`);
     try {
       const { data, photo } = await loadPlace(id);
       return await City.make(id, data, photo, cityTerrain(data.areas[0].length > 0));
     } catch (err) {
       console.error('could not load a place', err);
-      this.onHint?.(`Couldn’t load ${name}. Check your connection and try again.`);
+      if (!quiet) this.onHint?.(`Couldn’t load ${name}. Check your connection and try again.`);
       return undefined;
     }
   }
@@ -1032,7 +1090,8 @@ export class SystemView {
     this.busy = true;
     try {
       await this.swap(0.8, () => {
-        this.surface.close();
+        this.voyage.stop();
+      this.surface.close();
         this.setMode('planet');
         this.planetView.showPanel();
       });
@@ -1055,7 +1114,10 @@ export class SystemView {
       go();
       this.queued = null; // the still of the old view was drawn on the way
     }
-    if (this.active) this.draw(dt);
+    if (this.active) {
+      this.draw(dt);
+      if (dt > 0 && !this.busy && this.mode === 'surface') this.voyage.update(this.size2.x, this.size2.y);
+    }
     else this.host.drawGalaxy();
   }
 
@@ -1913,7 +1975,8 @@ export class SystemView {
 
   /** Put away everything but the system itself, which can be entered again. */
   private leave(): void {
-    this.surface.close();
+    this.voyage.stop();
+      this.surface.close();
     this.planetView.close();
     this.spare.close();
     this.objectView.close();

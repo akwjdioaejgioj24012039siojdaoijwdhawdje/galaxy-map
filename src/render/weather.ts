@@ -74,6 +74,11 @@ export class Weather {
     scene.add(this.mesh);
   }
 
+  /** Go on as another one left off. */
+  resume(o: Weather): void {
+    Object.assign(this, { mode: o.mode, strength: o.strength, age: o.age, next: o.next });
+  }
+
   /** `above`: 0 on the ground .. 1 over the clouds, where the weather stays behind. */
   update(dt: number, above = 0): void {
     this.age += dt;

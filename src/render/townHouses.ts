@@ -1,0 +1,394 @@
+import { DynamicDrawUsage, Group, InstancedBufferAttribute, InstancedBufferGeometry, Mesh, Sphere, Vector3, type BufferGeometry, type ShaderMaterial } from 'three';
+import type { Town } from '../data/earth';
+import { Bricks } from './cityMesh';
+import type { CityStyle } from './cityStyle';
+import { noiseVolume } from './noiseTexture';
+
+/** Houses for the towns you fly over. The streets and plots are the ones that `streets` in earthShaders.ts paints on the ground: both work out
+ *  the same numbers for each plot, so every house stands on its own painted roof. Only those near you exist; they rise as you come closer. */
+
+const BLOCK = [104, 68] as const;
+const LOTS = [6, 4] as const;
+const LOT = [92 / 6, 56 / 4] as const;
+/** a piece that is made and drawn at once: this many blocks */
+const PIECE = [4, 6] as const;
+const SPAN = [PIECE[0] * BLOCK[0], PIECE[1] * BLOCK[1]] as const;
+const MOST = PIECE[0] * PIECE[1] * LOTS[0] * LOTS[1];
+export const HOUSES_REACH = 1700;
+/** trees with leaves of their own reach this far, m */
+const TREES = 230;
+/** higher up than this the painted roofs are enough, m */
+export const HOUSES_UP = 1500;
+
+/** The number of a plot, 0..1; the same as `plot` in earthShaders.ts. */
+export function plot(x: number, y: number, s: number): number {
+  let h = Math.imul(x, 0x27d4eb2d) ^ Math.imul(y, 0x165667b1) ^ Math.imul(s, 0x9e3779b1);
+  h ^= h >>> 15;
+  h = Math.imul(h, 0x85ebca6b);
+  h ^= h >>> 13;
+  return (h & 0xffff) / 65536;
+}
+
+/** Red channel of the noise as the graphics card reads it. */
+function noise(x: number, y: number, z: number): number {
+  const { data, width: n } = noiseVolume().image as { data: Uint8Array; width: number };
+  const [i, f] = [[0, 0, 0], [0, 0, 0]];
+  [x, y, z].forEach((v, k) => {
+    const t = (v - Math.floor(v)) * n - 0.5;
+    i[k] = Math.floor(t);
+    f[k] = t - i[k];
+  });
+  let sum = 0;
+  for (let c = 0; c < 8; c++) {
+    const [a, b, d] = [c & 1, (c >> 1) & 1, c >> 2];
+    const at = (((i[2] + d) & (n - 1)) * n + ((i[1] + b) & (n - 1))) * n + ((i[0] + a) & (n - 1));
+    sum += data[at * 4] * (a ? f[0] : 1 - f[0]) * (b ? f[1] : 1 - f[1]) * (d ? f[2] : 1 - f[2]);
+  }
+  return sum / 255;
+}
+const smooth = (a: number, b: number, x: number): number => {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+/** How built up a town is at a spot; the same as `townAt` in earthShaders.ts. */
+const density = (x: number, z: number, t: Quarter): number =>
+  1 - smooth(0.62, 1, Math.hypot(x - t.x, z - t.z) / t.radius + 0.75 * (noise(x / (t.radius * 1.1), z / (t.radius * 1.1), t.own) - 0.5));
+
+/** A town, or the outskirts of a real place. */
+export interface Quarter {
+  x: number;
+  z: number;
+  radius: number;
+  /** a number of its own, 0..1: also how its streets lie */
+  own: number;
+  /** thousands */
+  people: number;
+  town: Town | null;
+}
+export interface Land {
+  height(x: number, z: number): number;
+  /** height of the sea or lakes, m */
+  sea: number;
+  /** around a real place: the colour from above (0..255), and what may stand there: 0 nothing, 1 a house, 2 a tree */
+  seen: ((x: number, z: number) => readonly [number, number, number, 0 | 1 | 2]) | null;
+}
+
+interface Piece {
+  key: string;
+  meshes: Mesh[];
+  /** x, z, half width and depth, top; to land on */
+  boxes: Float32Array;
+  x: number;
+  z: number;
+  turn: number;
+}
+
+/** One metre wide, deep and high from y = 0; the roof is another metre, whose height is set for each house. */
+function template(pitched: boolean): BufferGeometry {
+  const b = new Bricks();
+  const p = (x: number, y: number, z: number): Vector3 => new Vector3(x, y, z);
+  const at: [number, number][] = [[-0.5, 0.5], [0.5, 0.5], [0.5, -0.5], [-0.5, -0.5]];
+  b.kind = 0;
+  for (let i = 0; i < 4; i++) {
+    const [[x0, z0], [x1, z1]] = [at[i], at[(i + 1) % 4]];
+    b.fan([p(x0, 0, z0), p(x1, 0, z1), p(x1, 1, z1), p(x0, 1, z0)], [[0, 0], [1, 0], [1, 1], [0, 1]]);
+  }
+  if (pitched) {
+    for (const s of [1, -1]) b.fan([p(0.5 * s, 1, 0.5 * s), p(0.5 * s, 1, -0.5 * s), p(0.5 * s, 2, 0)], [[0, 1], [1, 1], [0.5, 1.6]]);
+    b.kind = 8;
+    for (const s of [1, -1]) b.fan([p(-0.54 * s, 0.94, 0.55 * s), p(0.54 * s, 0.94, 0.55 * s), p(0.54 * s, 2, 0), p(-0.54 * s, 2, 0)], [[0, 0], [1, 0], [1, 1], [0, 1]]);
+  } else {
+    // a flat roof behind a low wall, with a little house for the stairs
+    b.kind = 8;
+    b.fan([p(-0.5, 1, 0.5), p(0.5, 1, 0.5), p(0.5, 1, -0.5), p(-0.5, 1, -0.5)], [[0, 0], [1, 0], [1, 1], [0, 1]]);
+    for (let i = 0; i < 4; i++) {
+      const [[x0, z0], [x1, z1]] = [at[i], at[(i + 1) % 4]].map(([x, z]) => [x * 0.34 + 0.14, z * 0.36 - 0.12]);
+      b.fan([p(x0, 1, z0), p(x1, 1, z1), p(x1, 2, z1), p(x0, 2, z0)], [[0, 0], [1, 0], [1, 1], [0, 1]]);
+    }
+    b.fan(at.map(([x, z]) => p(x * 0.34 + 0.14, 2, z * 0.36 - 0.12)), [[0, 0], [1, 0], [1, 1], [0, 1]]);
+  }
+  return b.geometry();
+}
+/** The crown of a tree seen from the air, one metre across. */
+function crown(): BufferGeometry {
+  const b = new Bricks();
+  b.small(6, [255, 255, 255], 0);
+  const ring = [[0.2, 0.2], [0.5, 0.48], [0.38, 0.86], [0.05, 1.04]];
+  const n = 5;
+  b.skin(Array.from({ length: n + 1 }, (_, i) => ring.map(([r, y], j) => {
+    const a = (-i / n) * 2 * Math.PI + j * 0.4;
+    const w = 1 + 0.16 * Math.sin((i % n) * 2.3 + j * 1.7);
+    return new Vector3(Math.cos(a) * r * w, y, Math.sin(a) * r * w);
+  })));
+  return b.geometry();
+}
+
+export class TownHouses {
+  readonly group = new Group();
+  private readonly shapes = [template(true), template(false), crown()];
+  private readonly pieces = new Map<string, Piece>();
+  private readonly spare: Mesh[][] = [[], [], []];
+  private quarters: Quarter[] = [];
+  private at = '';
+  /** what is still to be made, nearest first */
+  private queue: { key: string; q: Quarter; i: number; j: number; far: number }[] = [];
+  private low = false;
+
+  constructor(private readonly land: Land, private readonly style: CityStyle, private readonly walls: ShaderMaterial, readonly farWalls: ShaderMaterial) {}
+
+  /** nothing is built this near the middle of the land, m */
+  clear = 0;
+  /** Whether a spot lies in a town. */
+  built(x: number, z: number): boolean {
+    return this.quarters.some((q) => Math.hypot(q.x - x, q.z - z) < q.radius * 1.4 && density(x, z, q) > 0.3);
+  }
+
+  /** The towns whose streets are drawn on the ground. */
+  set towns(list: Quarter[]) {
+    this.quarters = list;
+    this.at = '';
+  }
+
+  /** Once a frame. `share`: 0..1, less on slow machines. */
+  update(x: number, z: number, up: number, share: number): void {
+    // a little room, so that it doesn't switch on and off
+    this.low = up < HOUSES_UP * (this.low ? 1.1 : 1);
+    this.group.visible = this.low;
+    if (!this.low) return;
+    // from high up nobody sees the other trees, so these stand everywhere
+    if (this.far_) this.far_.uniforms.uReach.value = up < 340 ? TREES * (0.75 + 0.25 * share) : 1;
+    for (const m of this.far) {
+      const g = m.geometry as InstancedBufferGeometry;
+      const away = Math.hypot(g.boundingSphere!.center.x - x, g.boundingSphere!.center.z - z, up);
+      g.instanceCount = Math.ceil((m.userData.all as number) * Math.min(1, 700 / away) * (0.4 + 0.6 * share));
+    }
+    const reach = HOUSES_REACH * (0.6 + 0.4 * share);
+    this.walls.uniforms.uReach.value = reach;
+    const at = `${Math.round(x / 90)},${Math.round(z / 90)},${reach}`;
+    if (at !== this.at) {
+      this.at = at;
+      this.plan(x, z, reach);
+    }
+    const until = performance.now() + 2;
+    while (this.queue.length) {
+      const n = this.queue.shift()!;
+      this.make(n.key, n.q, n.i, n.j);
+      if (performance.now() > until) break;
+    }
+    for (const p of this.pieces.values()) for (const m of p.meshes) m.material = Math.hypot(p.x - x, p.z - z) > 700 ? this.farWalls : this.walls;
+  }
+
+  private plan(x: number, z: number, reach: number): void {
+    const wanted = new Set<string>();
+    this.queue = [];
+    const half = Math.hypot(...SPAN) / 2;
+    for (const q of this.quarters) {
+      if (Math.hypot(q.x - x, q.z - z) > q.radius * 1.4 + reach) continue;
+      const [c, s] = turn(q.own);
+      const [u, v] = [c * x - s * z, s * x + c * z];
+      for (let i = Math.floor((u - reach) / SPAN[0]); i <= (u + reach) / SPAN[0]; i++)
+        for (let j = Math.floor((v - reach) / SPAN[1]); j <= (v + reach) / SPAN[1]; j++) {
+          const far = Math.hypot((i + 0.5) * SPAN[0] - u, (j + 0.5) * SPAN[1] - v);
+          if (far > reach + half) continue;
+          const key = `${q.own.toFixed(5)},${i},${j}`;
+          wanted.add(key);
+          if (!this.pieces.has(key)) this.queue.push({ key, q, i, j, far });
+        }
+    }
+    this.queue.sort((a, b) => a.far - b.far);
+    for (const [key, p] of this.pieces) if (!wanted.has(key)) {
+      p.meshes.forEach((m) => {
+        this.group.remove(m);
+        this.spare[m.userData.shape as number].push(m);
+      });
+      this.pieces.delete(key);
+    }
+  }
+
+  private readonly far: Mesh[] = [];
+  private far_: ShaderMaterial | null = null;
+  /** The trees of a real place (x, z by turns) seen from afar: only crowns, in pieces of half a kilometre. */
+  forest(at: readonly number[], mat: ShaderMaterial): void {
+    this.far_ = mat;
+    const cells = new Map<string, number[]>();
+    for (let i = 0; i < at.length; i += 2) {
+      const key = `${Math.floor(at[i] / 500)},${Math.floor(at[i + 1] / 500)}`;
+      const list = cells.get(key);
+      if (list) list.push(at[i], at[i + 1]);
+      else cells.set(key, [at[i], at[i + 1]]);
+    }
+    for (const found of cells.values()) {
+      const n = found.length / 2;
+      // in no order, so that any part of them is spread over the whole piece
+      const order = Array.from({ length: n }, (_, i) => i).sort((a, b) => plot(a, 7, 3) - plot(b, 7, 3));
+      const list = order.flatMap((i) => [found[2 * i], found[2 * i + 1]]);
+      const m = this.mesh(2, n);
+      const g = m.geometry as InstancedBufferGeometry;
+      const [place, size, wall] = ['iPlace', 'iSize', 'iWall'].map((k) => g.getAttribute(k).array);
+      const [low, high] = [new Vector3(Infinity, Infinity, Infinity), new Vector3(-Infinity, -Infinity, -Infinity)];
+      for (let i = 0; i < n; i++) {
+        const [x, z] = [list[2 * i], list[2 * i + 1]];
+        const p = new Vector3(x, this.land.height(x, z) - 0.4, z);
+        const [a, b] = [plot(Math.round(x * 8), Math.round(z * 8), 1), plot(Math.round(x * 8), Math.round(z * 8), 2)];
+        const w = 6.5 + 4.5 * a;
+        place.set([p.x, p.y, p.z, a * 6.28], i * 4);
+        size.set([w, w * 1.25, w, 0], i * 4);
+        wall.set([52 + 34 * b, 78 + 26 * a, 34 + 14 * a, b * 255], i * 4);
+        low.min(p);
+        high.max(p);
+      }
+      g.instanceCount = n;
+      g.boundingSphere!.center.addVectors(low, high).multiplyScalar(0.5);
+      g.boundingSphere!.radius = low.distanceTo(high) / 2 + 24;
+      m.material = mat;
+      m.userData.all = n;
+      this.far.push(m);
+      this.group.add(m);
+    }
+  }
+
+  private mesh(shape: number, most = MOST): Mesh {
+    const old = most === MOST ? this.spare[shape].pop() : null;
+    if (old) return old;
+    const g = new InstancedBufferGeometry();
+    const s = this.shapes[shape];
+    g.index = s.index;
+    for (const n of Object.keys(s.attributes)) g.setAttribute(n, s.attributes[n]);
+    for (const n of ['iPlace', 'iSize']) g.setAttribute(n, new InstancedBufferAttribute(new Float32Array(most * 4), 4).setUsage(DynamicDrawUsage));
+    for (const n of ['iWall', 'iRoof']) g.setAttribute(n, new InstancedBufferAttribute(new Uint8Array(most * 4), 4, true).setUsage(DynamicDrawUsage));
+    g.boundingSphere = new Sphere();
+    const m = new Mesh(g, this.walls);
+    m.matrixAutoUpdate = false;
+    m.userData.shape = shape;
+    return m;
+  }
+
+  private make(key: string, q: Quarter, pi: number, pj: number): void {
+    const { land, style } = this;
+    const [c, s] = turn(q.own);
+    const angle = Math.fround(q.own) * 6.283;
+    const mx = c * (pi + 0.5) * SPAN[0] + s * (pj + 0.5) * SPAN[1];
+    const mz = -s * (pi + 0.5) * SPAN[0] + c * (pj + 0.5) * SPAN[1];
+    const piece: Piece = { key, meshes: [], boxes: new Float32Array(0), x: mx, z: mz, turn: angle };
+    this.pieces.set(key, piece);
+    const out: [number[], number[], number[], number[]][] = [[[], [], [], []], [[], [], [], []], [[], [], [], []]];
+    const boxes: number[] = [];
+    let [lo, hi] = [Infinity, -Infinity];
+    const put = (shape: number, u: number, v: number, y: number, w: number, h: number, d: number, top: number, wall: readonly number[], roof: readonly number[], seed: number, kind: number): void => {
+      const x = c * u + s * v;
+      const z = -s * u + c * v;
+      const o = out[shape];
+      o[0].push(x, y, z, angle);
+      o[1].push(w, h, d, top);
+      o[2].push(wall[0] * 0.86, wall[1] * 0.86, wall[2] * 0.86, seed * 255);
+      o[3].push(roof[0], roof[1], roof[2], kind);
+      if (shape < 2) boxes.push(u, v, w / 2, d / 2, y + h + (shape ? 0 : top * 0.5));
+      lo = Math.min(lo, y);
+      hi = Math.max(hi, y + h + top);
+    };
+    const big = Math.min(1, Math.max(0, Math.log10(Math.max(1, q.people / 90)) * 0.55));
+    for (let bi = pi * PIECE[0]; bi < (pi + 1) * PIECE[0]; bi++)
+      for (let bj = pj * PIECE[1]; bj < (pj + 1) * PIECE[1]; bj++) {
+        const [u0, v0] = [bi * BLOCK[0], bj * BLOCK[1]];
+        const world = (u: number, v: number): [number, number] => [c * u + s * v, -s * u + c * v];
+        const mid = world(u0 + BLOCK[0] / 2, v0 + BLOCK[1] / 2);
+        const thick = q.town ? density(...mid, q) : 0.9;
+        if (thick < 0.45 || Math.hypot(...mid) < this.clear) continue;
+        const [h0, h1, h2, h3] = [[6, 6], [98, 6], [6, 62], [98, 62]].map(([u, v]) => land.height(...world(u0 + u, v0 + v)));
+        if (Math.min(h0, h1, h2, h3) < land.sea + 0.9 || Math.max(h0, h1, h2, h3) - Math.min(h0, h1, h2, h3) > 22) continue;
+        const ground = (u: number, v: number): number => {
+          const [a, b] = [(u - u0 - 6) / 92, (v - v0 - 6) / 56];
+          return (h0 + (h1 - h0) * a) * (1 - b) + (h2 + (h3 - h2) * a) * b;
+        };
+        const centre = Math.max(0, 1 - Math.hypot(mid[0] - q.x, mid[1] - q.z) / q.radius);
+        const park = plot(bi, bj, 2) >= 0.93;
+        // blocks of flats and offices, more of them in the middle of big towns
+        const many = !park && plot(bi, bj, 3) < big * smooth(0.3, 0.95, centre) * (0.25 + 0.75 * style.tall);
+        if (many) {
+          for (let k = 0; k < 2; k++) {
+            const r = plot(bi * 2 + k, bj, 4);
+            const [u, v] = [u0 + 29 + 46 * k, v0 + 34];
+            const spot = land.seen?.(...world(u, v));
+            if (spot && spot[3] !== 1) continue;
+            const tall = 17 + r * 14 + style.tall * (r * r * 90 * big * centre + 14 * big);
+            const glass = style.tall > 0.4 && r > 0.45;
+            const wall = glass ? [[96, 116, 132], [120, 128, 134], [82, 98, 116], [146, 150, 152]][Math.floor(plot(bi, bj, 5 + k) * 4)] : pick(style.houses, plot(bi, bj, 5 + k));
+            put(1, u, v, ground(u, v), 26 + 12 * plot(bi, bj, 7 + k), tall, 26 + 16 * plot(bi, bj, 9 + k), 3.2, wall, [128, 124, 118], r, glass ? 2 : 48);
+          }
+        }
+        for (let i = 0; i < LOTS[0]; i++)
+          for (let j = 0; j < LOTS[1]; j++) {
+            const [a, b] = [bi * 8 + i, bj * 8 + j];
+            const [n, free, narrow] = [plot(a, b, 0), plot(a, b, 1), plot(a, b, 6)];
+            const [u, v] = [u0 + 6 + (i + 0.51) * LOT[0], v0 + 6 + (j + 0.49) * LOT[1]];
+            const spot = land.seen ? land.seen(...world(u, v)) : null;
+            if (spot && (!spot[3] || (spot[3] === 2 && free < 0.12))) continue;
+            const y = ground(u, v);
+            if (park || free > 0.86 || spot?.[3] === 2) {
+              if (y < land.sea + 1.2) continue;
+              const t = (spot?.[3] === 2 ? 11 : 6) + 6 * n;
+              const leaf = [58 + 34 * free, 84 + 26 * n, 38 + 14 * n];
+              put(2, u + (n - 0.5) * 6, v + (free - 0.9) * 20, y - 0.4, t, t * 1.15, t, 0, leaf, leaf, free, 0);
+              continue;
+            }
+            if (many && Math.abs(((u - u0 - 6) % 46) - 23) < 21 && Math.abs(v - v0 - 34) < 20) continue;
+            const wide = LOT[0] * (0.78 - 0.2 * narrow);
+            const deep = LOT[1] * 0.78;
+            const floors = 1 + Math.floor(narrow * 1.6 + thick * centre * Math.min(4.2, q.people ** 0.22) * (0.5 + 0.7 * free));
+            const roofed = plot(a, b, 7) < style.pitched && floors < 6;
+            const paint = pick(style.houses, plot(a, b, 8));
+            const cover = n < 0.34 ? [133, 84, 64] : n < 0.62 ? [112, 107, 102] : n < 0.85 ? [153, 145, 133] : [82, 84, 92];
+            const m = plot(a, b, 9);
+            const stuff = m < style.brick ? 1 : m < style.brick + style.stone ? 2 : m < style.brick + style.stone + style.panels ? 3 : 0;
+            put(roofed ? 0 : 1, u - narrow * 0.1 * LOT[0], v, y, wide, floors * 3.2, deep, roofed ? 2.2 + 1.8 * free : 2.3, paint, spot ? cover.map((k, i) => (k + Math.min(210, spot[i] * 1.25)) / 2) : cover, n, stuff * 16);
+          }
+      }
+    piece.boxes = new Float32Array(boxes);
+    if (hi < lo) return;
+    out.forEach((o, shape) => {
+      const n = o[0].length / 4;
+      if (!n) return;
+      const m = this.mesh(shape);
+      const g = m.geometry as InstancedBufferGeometry;
+      ['iPlace', 'iSize', 'iWall', 'iRoof'].forEach((name, k) => {
+        const a = g.getAttribute(name) as InstancedBufferAttribute;
+        a.array.set(o[k]);
+        a.clearUpdateRanges();
+        a.addUpdateRange(0, n * 4);
+        a.needsUpdate = true;
+      });
+      g.instanceCount = n;
+      g.boundingSphere!.center.set(mx, (lo + hi) / 2, mz);
+      // the round Earth moves them down a little
+      g.boundingSphere!.radius = Math.hypot(SPAN[0] / 2, SPAN[1] / 2, (hi - lo) / 2) + 14;
+      piece.meshes.push(m);
+      this.group.add(m);
+    });
+  }
+
+  /** Height of the roof over a spot, or -Infinity. */
+  top(x: number, z: number): number {
+    if (!this.low) return -Infinity;
+    let best = -Infinity;
+    for (const q of this.quarters) {
+      if (Math.hypot(q.x - x, q.z - z) > q.radius * 1.4) continue;
+      const [c, s] = turn(q.own);
+      const [u, v] = [c * x - s * z, s * x + c * z];
+      const b = this.pieces.get(`${q.own.toFixed(5)},${Math.floor(u / SPAN[0])},${Math.floor(v / SPAN[1])}`)?.boxes;
+      if (b) for (let i = 0; i < b.length; i += 5) if (b[i + 4] > best && Math.abs(b[i] - u) < b[i + 2] && Math.abs(b[i + 1] - v) < b[i + 3]) best = b[i + 4];
+    }
+    return best;
+  }
+
+  dispose(): void {
+    for (const p of this.pieces.values()) for (const m of p.meshes) m.geometry.dispose();
+    for (const m of this.far) m.geometry.dispose();
+    for (const m of this.spare.flat()) m.geometry.dispose();
+    for (const s of this.shapes) s.dispose();
+    this.pieces.clear();
+    this.group.clear();
+  }
+}
+
+const turn = (own: number): [number, number] => [Math.cos(Math.fround(own) * 6.283), Math.sin(Math.fround(own) * 6.283)];
+const pick = <T>(list: readonly T[], k: number): T => list[Math.min(list.length - 1, Math.floor(k * list.length))];

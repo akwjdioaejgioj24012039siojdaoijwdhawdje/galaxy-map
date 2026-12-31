@@ -30,7 +30,7 @@ export function compact(g: BufferGeometry): BufferGeometry {
   pack('position', (n) => new Float16BufferAttribute(new Uint16Array(n * 4), 4));
   pack('normal', (n) => new BufferAttribute(new Int8Array(n * 4), 4, true));
   pack('aColor', (n) => new BufferAttribute(new Uint8Array(n * 4), 4, true));
-  g.deleteAttribute('uv');
+  g.deleteAttribute('uv'); // aLeaf is small already
   return g;
 }
 

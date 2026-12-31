@@ -1,0 +1,100 @@
+/** Colours of the real Earth, for ground that is drawn with EARTH defined. The picture from space has a point every 10 km; fields, woods and the
+ *  streets of towns are drawn in between. */
+export const EARTH_GLSL = /* glsl */ `
+#ifdef EARTH
+uniform sampler2D uEarth;
+uniform vec4 uGeo;       // the middle: turns round the Earth from 180° west, and height on a Mercator map; then what a metre adds to each
+uniform vec4 uTowns[12]; // x, z, radius, a number of its own; radius 0: none
+vec2 earthUv(vec2 p) { return vec2(uGeo.x + p.x * uGeo.z, 0.5 - atan(sinh(uGeo.y - p.y * uGeo.w)) / 3.14159265); }
+vec3 earthPicture(vec2 p) {
+  // edges between the points of the picture wander, so that its grid doesn't show
+  p += (vec2(texture(uNoise, vec3(p / 21000.0, 0.21)).r, texture(uNoise, vec3(p / 21000.0, 0.77)).r) - 0.5) * 11000.0;
+  vec2 size = vec2(4096.0, 2048.0), at = earthUv(p) * size - 0.5, f = fract(at);
+  f = f * f * (3.0 - 2.0 * f);
+  vec3 c = texture2D(uEarth, (floor(at) + 0.5 + f) / size, -0.5).rgb;
+  // the picture is darker than the land looks by day from the air
+  float l = dot(c, vec3(0.3, 0.59, 0.11));
+  c = mix(c, vec3(l) * vec3(0.98, 1.05, 0.72), 0.35 * (1.0 - smoothstep(0.1, 0.3, l)) * step(c.r, c.g)); // dark woods and wet fields are not blue
+  return c * (1.45 - 0.55 * smoothstep(0.15, 0.6, l)) + vec3(0.05, 0.062, 0.03) * (1.0 - smoothstep(0.1, 0.35, l));
+}
+float leafy(vec3 c) { float l = dot(c, vec3(0.333)); return (1.0 - smoothstep(0.5, 0.62, l)) * smoothstep(0.0, 0.22, (c.g - max(c.r * 0.86, c.b)) / max(l, 0.05)); }
+float own2(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+// fields: a patchwork that lies another way in every district. rgb: what to multiply with, a: how much of an edge
+vec4 fields(vec2 p, float size) {
+  vec2 w = p + (vec2(texture(uNoise, vec3(p / 4300.0, 0.4)).r, texture(uNoise, vec3(p / 4300.0, 0.9)).r) - 0.5) * 900.0;
+  vec2 d = floor(w / 2300.0);
+  float a = own2(d) * 3.14;
+  vec2 q = mat2(cos(a), sin(a), -sin(a), cos(a)) * w / mix(vec2(330.0, 190.0), vec2(620.0, 340.0), own2(d + 3.1));
+  q.x += own2(vec2(floor(q.y), d.x)) * 0.8;
+  float id = own2(floor(q) + d * 7.0);
+  vec3 tint = id < 0.28 ? vec3(1.3, 1.16, 0.8) : id < 0.5 ? vec3(0.78, 0.93, 0.7) : id < 0.68 ? vec3(1.32, 1.08, 0.86) : id < 0.86 ? vec3(0.95, 1.12, 0.78) : vec3(1.12, 0.92, 0.8);
+  vec2 e = min(fract(q), 1.0 - fract(q)) * vec2(330.0, 190.0);
+  float edge = 1.0 - smoothstep(3.0, 5.0 + size, min(e.x, e.y));
+  // lines of the plough
+  float rows = sin((mod(id * 7.0, 2.0) < 1.0 ? q.x * 330.0 : q.y * 190.0) * 1.9) * (1.0 - smoothstep(0.4, 1.3, size));
+  return vec4(tint * (1.0 + 0.05 * rows), edge * (1.0 - smoothstep(7.0, 32.0, size)));
+}
+// how built up it is, and which town this is
+vec2 townAt(vec2 p) {
+  vec2 best = vec2(0.0);
+  for (int i = 0; i < 12; i++) {
+    vec4 t = uTowns[i];
+    if (t.z <= 0.0) break;
+    float r = length(p - t.xy) / t.z;
+    if (r > 1.35) continue;
+    float d = 1.0 - smoothstep(0.62, 1.0, r + 0.75 * (texture(uNoise, vec3(p / (t.z * 1.1), t.w)).r - 0.5));
+    if (d > best.x) best = vec2(d, t.w);
+  }
+  return best;
+}
+// a number for a plot, 0..1; townHouses.ts works out the same one and puts a house there
+float plot(ivec2 p, int s) {
+  uint h = uint(p.x) * 0x27d4eb2du ^ uint(p.y) * 0x165667b1u ^ uint(s) * 0x9e3779b1u;
+  h ^= h >> 15; h *= 0x85ebca6bu; h ^= h >> 13;
+  return float(h & 0xffffu) / 65536.0;
+}
+// 1 on a roof. f: m in the block
+float roofAt(vec2 f, ivec2 id) {
+  vec2 q = (f - 6.0) / vec2(15.3333, 14.0), g = fract(q);
+  if (q.x < 0.0 || q.y < 0.0 || q.x >= 6.0 || q.y >= 4.0) return 0.0;
+  ivec2 lot = id * 8 + ivec2(floor(q));
+  return step(0.12, g.x) * step(g.x, 0.9 - 0.2 * plot(lot, 6)) * step(0.1, g.y) * step(g.y, 0.88) * step(plot(lot, 1), 0.86);
+}
+// streets and roofs. a: light of lamps and windows after dark
+vec4 streets(vec2 p, vec2 town, float size) {
+  float a = town.y * 6.283;
+  vec2 q = mat2(cos(a), sin(a), -sin(a), cos(a)) * p, block = vec2(104.0, 68.0);
+  vec2 id = floor(q / block), f = fract(q / block) * block;
+  vec2 in_ = min(f, block - f);
+  float road = 1.0 - smoothstep(5.0, 6.0 + 0.7 * size, min(in_.x, in_.y));
+  ivec2 at = ivec2(id);
+  vec2 lots = clamp((f - 6.0) / vec2(15.3333, 14.0), vec2(0.0), vec2(5.999, 3.999)), g = fract(lots);
+  ivec2 lot = at * 8 + ivec2(floor(lots));
+  float n = plot(lot, 0), n2 = plot(lot, 1);
+  float park = step(0.93, plot(at, 2));
+  float roof = roofAt(f, at) * (1.0 - park);
+  vec3 cover = n < 0.34 ? vec3(0.52, 0.33, 0.25) : n < 0.62 ? vec3(0.44, 0.42, 0.4) : n < 0.85 ? vec3(0.6, 0.57, 0.52) : vec3(0.32, 0.33, 0.36);
+  cover *= g.y < 0.5 ? 1.08 : 0.86;
+  vec3 yard = mix(vec3(0.36, 0.4, 0.24), vec3(0.5, 0.48, 0.44), step(0.5, n2));
+  yard = mix(yard, vec3(0.26, 0.36, 0.16), park);
+  vec3 c = mix(yard, cover, roof);
+  c = mix(c, vec3(0.31, 0.3, 0.3), road);
+  // the shade of the houses next to it
+  vec2 to = mat2(cos(a), sin(a), -sin(a), cos(a)) * uSun.xz;
+  to *= min(9.0, 5.0 / max(uSun.y, 0.05) * length(to)) / max(length(to), 1e-3);
+  float shade = max(roofAt(f + to, at), roofAt(f + 0.5 * to, at)) * (1.0 - park) * (1.0 - roof) * step(0.0, uSun.y);
+  c *= 1.0 - 0.42 * shade * (1.0 - smoothstep(2.0, 9.0, size));
+  float far = smoothstep(6.0, 26.0, size);
+  float grain_ = texture(uNoise, vec3(p / 1900.0, 0.3)).r, fine = mix(texture(uNoise, vec3(p / 310.0, 0.6 + 4.0 * grain_)).r, 0.5, smoothstep(9.0, 40.0, size));
+  // from far off: roofs and streets run together, with trees between them; block by block, then district by district
+  float some = mix(plot(at, 11), 0.5, smoothstep(26.0, 60.0, size)), leaves = smoothstep(0.42, 0.62, 0.7 * fine + 0.3 * some + 0.25 * (grain_ - 0.5));
+  vec3 whole = mix(vec3(0.43, 0.37, 0.31), vec3(0.24, 0.29, 0.16), 0.75 * leaves) * (0.78 + 0.34 * some);
+  c = mix(c, mix(whole, vec3(0.26, 0.34, 0.16), park * 0.8 * (1.0 - smoothstep(30.0, 60.0, size))), far);
+  float lamp = road * 0.55 * (0.5 + 0.5 * smoothstep(0.6, 1.0, sin((in_.x < in_.y ? f.y : f.x) * 0.24)));
+  // from far off: single lights, with a glow between them that is stronger in the middle of districts
+  float spark = mix(pow(plot(at, 12), 7.0) * 1.5, 0.19, smoothstep(30.0, 75.0, size));
+  lamp = mix(lamp, (0.07 + spark + 0.3 * pow(fine, 3.0)) * (0.55 + 0.9 * grain_), far);
+  return vec4(c, lamp);
+}
+#endif
+`;

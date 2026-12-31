@@ -1,5 +1,6 @@
 import { BufferAttribute, BufferGeometry, Vector3 } from 'three';
 import type { RGB } from '../data/ground';
+import { LEAF } from './leaves';
 
 type Rand = () => number;
 const UP = new Vector3(0, 1, 0);
@@ -10,8 +11,11 @@ class Shape {
   private readonly nor: number[] = [];
   private readonly col: number[] = [];
   private readonly idx: number[] = [];
+  /** place on the sheet of leaves, and 1 where that counts */
+  private readonly twig: number[] = [];
 
-  private point(p: Vector3, n: Vector3, c: RGB, glow: number): number {
+  private point(p: Vector3, n: Vector3, c: RGB, glow: number, leaf?: [number, number]): number {
+    this.twig.push(leaf?.[0] ?? 0, leaf?.[1] ?? 0, leaf ? 1 : 0, 1);
     this.pos.push(p.x, p.y, p.z);
     this.nor.push(n.x, n.y, n.z);
     this.col.push(...c, glow);
@@ -60,6 +64,29 @@ class Shape {
         const a = start + i * 3 + k;
         this.idx.push(a, a + 1, a + 3, a + 1, a + 4, a + 3);
       }
+  }
+
+  /** A part of a long leaf from p to q: the piece of quarter `k` between a and b, folded down the middle. */
+  frond(p: Vector3, q: Vector3, side: Vector3, a: number, b: number, k: number, c: RGB): void {
+    const [u, v] = [(k % 2) * 0.5, Math.floor(k / 2) * 0.5];
+    const n = q.clone().sub(p).cross(side).normalize();
+    if (n.y < 0) n.negate();
+    const at: number[] = [];
+    for (const [o, t] of [[p, a], [q, b]] as [Vector3, number][]) for (const s of [-1, 0, 1]) at.push(this.point(o.clone().addScaledVector(side, s).add(new Vector3(0, s ? -side.length() * 0.35 : 0, 0)), n.clone().addScaledVector(side, s * 0.5).normalize(), c, 0, [u + 0.008 + t * 0.484, v + 0.25 + s * 0.24]));
+    for (const o of [0, 1]) this.idx.push(at[o], at[o + 3], at[o + 1], at[o + 1], at[o + 3], at[o + 4]);
+  }
+
+  /** A card with a twig on it (quarter `k` of the sheet), `along` and `across` from its middle; bent a little, so that it isn't flat. Light falls on it as on
+   *  the crown as a whole: `out` is away from the middle of that. */
+  card(at: Vector3, along: Vector3, across: Vector3, k: number, out: Vector3, c: RGB, bend = 0.25): void {
+    const [u, v] = [(k % 2) * 0.5, Math.floor(k / 2) * 0.5];
+    const n = along.clone().cross(across).normalize();
+    const a: number[] = [];
+    for (const i of [-1, 0, 1]) for (const j of [-1, 1]) {
+      const p = at.clone().addScaledVector(along, i).addScaledVector(across, j).addScaledVector(n, (i ? -bend : bend) * along.length());
+      a.push(this.point(p, out.clone().addScaledVector(p.clone().sub(at).normalize(), 0.35).normalize(), c, 0, [u + 0.25 + i * 0.245, v + 0.25 + j * 0.245]));
+    }
+    for (const o of [0, 2]) this.idx.push(a[o], a[o + 2], a[o + 1], a[o + 1], a[o + 2], a[o + 3]);
   }
 
   /** A lumpy ball of leaves or a fruit. */
@@ -111,6 +138,7 @@ class Shape {
     g.setAttribute('position', new BufferAttribute(new Float32Array(this.pos), 3));
     g.setAttribute('normal', new BufferAttribute(new Float32Array(this.nor), 3));
     g.setAttribute('aColor', new BufferAttribute(new Float32Array(this.col), 4));
+    g.setAttribute('aLeaf', new BufferAttribute(new Uint8Array(this.twig.map((v) => Math.round(v * 255))), 4, true));
     g.setIndex(this.idx);
     return g;
   }
@@ -124,7 +152,7 @@ function arc(from: Vector3, angle: number, out: number, rise: number, sag: numbe
   });
 }
 
-export type PlantKind = 'crown' | 'umbrella' | 'palm' | 'spire' | 'fern' | 'bulbs' | 'cups' | 'coil';
+export type PlantKind = 'leafy' | 'fir' | 'pine' | 'cypress' | 'date' | 'crown' | 'umbrella' | 'palm' | 'spire' | 'fern' | 'bulbs' | 'cups' | 'coil';
 export const TALL: PlantKind[] = ['crown', 'umbrella', 'palm', 'spire', 'coil'];
 export const LOW: PlantKind[] = ['fern', 'bulbs', 'cups'];
 
@@ -147,7 +175,82 @@ export function plantShape(kind: PlantKind, c: PlantColours, r: Rand): BufferGeo
       const t = i / (n - 1);
       return new Vector3(Math.cos(lean) * bend * t * t, h * t - 0.3 * (1 - t), Math.sin(lean) * bend * t * t);
     });
-  if (kind === 'crown') {
+  const dirs = (): Vector3 => new Vector3(r() - 0.5, r() - 0.5, r() - 0.5).normalize();
+  if (kind === 'leafy' || kind === 'pine' || kind === 'cypress') {
+    // branches that fork, and twigs of leaves all over the outside of the crown
+    const h = kind === 'pine' ? 11 + 3 * r() : 9 + 3 * r();
+    const path = trunk(h * (kind === 'pine' ? 0.85 : 0.72), 0.5 * r());
+    const fat = h * 0.02 * (0.9 + 0.4 * r());
+    s.stem(path, (t) => fat * (1.5 - 1.05 * t) * (t < 0.05 ? 1.5 : 1), c.bark, 8);
+    const lobes: { at: Vector3; size: Vector3 }[] = [];
+    if (kind === 'cypress') for (let i = 0; i < 5; i++) lobes.push({ at: new Vector3(0, h * (0.2 + 0.16 * i), 0), size: new Vector3(1, 1.5, 1).multiplyScalar(h * (0.115 - 0.017 * i)) });
+    else {
+      const n = kind === 'pine' ? 6 : 7;
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * 6.283 + r() * 0.8;
+        const from = path[kind === 'pine' ? 5 : 2 + (i % 4)];
+        const out = h * (0.2 + 0.1 * r());
+        const branch = arc(from, a, out, kind === 'pine' ? h * 0.12 : h * (0.14 + 0.1 * r()), 0, 5);
+        s.stem(branch, (t) => fat * 0.55 * (1 - 0.7 * t), c.bark, 5);
+        for (const side of [-0.7, 0.7]) s.stem(arc(branch[2], a + side, out * 0.5, h * 0.08, 0, 3), (t) => fat * 0.25 * (1 - 0.6 * t), c.bark, 4);
+        const size = h * (0.15 + 0.05 * r());
+        lobes.push({ at: branch[4], size: new Vector3(size, size * (kind === 'pine' ? 0.42 : 0.8), size) });
+      }
+      const top = h * 0.2;
+      lobes.push({ at: path[6].clone().add(new Vector3(0, kind === 'pine' ? h * 0.08 : top * 0.35, 0)), size: new Vector3(top, top * (kind === 'pine' ? 0.4 : 0.95), top) });
+    }
+    const mid = lobes.reduce((a, l) => a.addScaledVector(l.at, 1 / lobes.length), new Vector3());
+    const [low, high] = [Math.min(...lobes.map((l) => l.at.y - l.size.y)), Math.max(...lobes.map((l) => l.at.y + l.size.y))];
+    const cards = kind === 'cypress' ? 26 : 23;
+    for (const l of lobes) for (let i = 0; i < cards; i++) {
+      const d = dirs();
+      if (d.y < -0.45) d.y *= -0.6;
+      const inner = i < 5 ? 0.45 : 0.86 + 0.16 * r();
+      const p = l.at.clone().add(d.clone().multiply(l.size).multiplyScalar(inner));
+      const out = p.clone().sub(mid).normalize().multiplyScalar(0.8).add(d).add(new Vector3(0, 0.35, 0)).normalize();
+      // lie more or less on the crown, turned any way
+      const flat = d.clone().addScaledVector(dirs(), 0.75).normalize();
+      const along = dirs().cross(flat).normalize();
+      const size = l.size.x * (0.5 + 0.2 * r()) * (kind === 'cypress' ? 1.05 : 1);
+      const k = 0.5 + 0.55 * ((p.y - low) / (high - low)) - (i < 5 ? 0.22 : 0) + 0.18 * (r() - 0.5);
+      s.card(p, along.clone().multiplyScalar(size), flat.cross(along).normalize().multiplyScalar(size), kind === 'leafy' ? LEAF.broad[r() < 0.5 ? 0 : 1] : LEAF.fir, out, lerp(c.leaf, c.accent, 0.3 * r()).map((v) => v * k * 1.5) as RGB);
+    }
+  } else if (kind === 'fir') {
+    const h = 10 + 5 * r();
+    s.stem(trunk(h, 0, 6), (t) => h * 0.018 * (1.3 - 1.2 * t), c.bark, 7);
+    const rings = 13;
+    for (let i = 0; i < rings; i++) {
+      const t = i / rings;
+      const [y, long] = [h * (0.13 + 0.85 * t), h * 0.25 * (1 - t) ** 0.8 + 0.25];
+      const n = 7 - Math.floor(t * 3);
+      for (let j = 0; j < n; j++) {
+        const a = ((j + r() * 0.5) / n) * 6.283 + i;
+        const out = new Vector3(Math.cos(a), -0.28 - 0.2 * r(), Math.sin(a)).normalize();
+        const side = new Vector3(-Math.sin(a), 0.1 * (r() - 0.5), Math.cos(a));
+        const k = 0.75 + 0.6 * t + 0.2 * (r() - 0.5);
+        s.card(new Vector3(0, y, 0).addScaledVector(out, long * 0.5), out.clone().multiplyScalar(long * 0.56), side.multiplyScalar(long * 0.42), LEAF.fir, new Vector3(out.x, 0.7, out.z).normalize(), c.leaf.map((v) => v * k) as RGB, 0.1);
+      }
+    }
+  } else if (kind === 'date') {
+    const h = 7 + 4 * r();
+    const path = trunk(h, h * 0.1 * r(), 14);
+    // the stubs of old leaves make its trunk rough
+    s.stem(path, (t) => h * 0.021 * (1.25 - 0.35 * t) * (Math.round(t * 13) % 2 ? 1.12 : 0.94), c.bark, 9);
+    const n = 24;
+    for (let i = 0; i < n; i++) {
+      const a = i * 2.39996 + r() * 0.3;
+      const up = 1.05 - 1.5 * (i / n) + 0.15 * r();
+      const long = 3 + 0.8 * r();
+      const leafs = arc(path[13], a, long * Math.cos(up * 0.8), long * Math.sin(up) * 0.9 + 0.5, long * 0.62, 4);
+      const side = new Vector3(-Math.sin(a), 0, Math.cos(a));
+      // three cards make one long frond that bends down
+      for (let k = 0; k < 3; k++) {
+        const [p, q] = [leafs[k], leafs[k + 1]];
+        const wide = 0.62 * (1 - 0.18 * k);
+        s.frond(p, q, side.clone().multiplyScalar(wide), k / 3, (k + 1) / 3, LEAF.frond, lerp(c.leaf, c.accent, 0.4 * (i / n)).map((v) => v * (1.15 - 0.4 * (i / n))) as RGB);
+      }
+    }
+  } else if (kind === 'crown') {
     const h = 5 + 4 * r();
     const path = trunk(h, 0.8 * r());
     const fat = h * (0.03 + 0.02 * r());

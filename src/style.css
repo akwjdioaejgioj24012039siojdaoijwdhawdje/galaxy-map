@@ -371,7 +371,10 @@ body[data-photo] .sites, body[data-view='surface'] .sites, body[data-menus='off'
 .craft-mark.picked .craft-more { display: flex; }
 @media (max-width: 720px) { .craft-more { flex-wrap: wrap; width: min-content; min-width: 210px; padding: 6px 10px; } .craft-more button { min-height: 34px; } }
 #hint { position: fixed; z-index: 3; left: calc(50% + var(--side) / 2); top: 24px; transform: translateX(-50%); padding: 10px 16px; border-radius: 12px; background: var(--slip); font-size: 14px; pointer-events: none; white-space: nowrap; }
+@media (max-width: 720px) { #hint { white-space: normal; width: max-content; max-width: calc(100vw - 24px); box-sizing: border-box; text-align: center; } }
 #hint:empty { display: none; }
+body[data-flight] #hint { top: 68px; }
+@media (max-width: 720px) { body[data-flight] #hint { top: 108px; } }
 .sky-names { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 1; pointer-events: none; }
 body[data-photo] .sky-names { display: none; }
 
