@@ -23,6 +23,9 @@ export interface CraftFacts {
 /** So close to the Earth that the Earth's own dot hides it on the map of the Solar System. */
 export const lowOrbit = (c?: CraftFacts): boolean => !!c?.nearEarthKm && c.nearEarthKm < 1e5 && !c.invented;
 
+/** Half the width of each, with its booms and panels, m */
+export const CRAFT_M: Record<CraftModel, number> = { voyager: 8, pioneer: 3.5, horizons: 1.6, parker: 1.6, webb: 10.6, roadster: 2, iss: 54.5, tiangong: 27.5, hubble: 6.6, starlink: 15, vanguard: 0.45, station: 80_000 };
+
 /** The day the positions of the far ones are for. */
 export const CRAFT_DAY = '26 December 2026';
 
@@ -58,8 +61,8 @@ export const SPACECRAFT: readonly (SmallBody & { craft: CraftFacts })[] = [
     craft: { model: 'starlink', launched: 'Since 2019', state: 'Working', nearEarthKm: 550 } }),
   craft({ name: 'Vanguard 1', size: '16 cm wide', about: 'The oldest thing people have put up there that is still there. It is as small as a grapefruit, and will probably stay for centuries.',
     craft: { model: 'vanguard', launched: '17 March 1958', state: 'Silent since 1964', nearEarthKm: 2200, norad: 5 } }),
-  craft({ name: 'Death Star', alt: ['Battle station'], size: '160 km wide', about: 'That’s no moon. It is the battle station from Star Wars, parked near the Earth for fun.',
-    craft: { model: 'station', launched: 'Never: it is from a film', state: 'Invented, so it isn’t really there', nearEarthKm: 40_000, invented: true } }),
+  craft({ name: 'Death Star', alt: ['Battle station'], size: '160 km wide', about: 'That’s no moon. It is the battle station from Star Wars, parked 1,000 km above the Earth for fun.',
+    craft: { model: 'station', launched: 'Never: it is from a film', state: 'Invented, so it isn’t really there', nearEarthKm: 1000, invented: true } }),
 ];
 
 /** Somewhere a spacecraft has landed. */

@@ -8,6 +8,10 @@ const sstep = (a: number, b: number, x: number): number => {
   return t * t * (3 - 2 * t);
 };
 
+/** how wide craters are, m */
+const CRATERS = [2300, 900, 330, 110, 36, 11];
+const BIG_CRATERS = [26000, 8000];
+
 /** Height of the ground (m) anywhere on the plain, the same every visit. */
 export class HeightField {
   private readonly perm = new Uint8Array(512);
@@ -92,25 +96,25 @@ export class HeightField {
     return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
   }
 
-  private craters(x: number, z: number): number {
+  private craters(x: number, z: number, sizes: readonly number[], first = 0): number {
     let h = 0;
-    const sizes = [2300, 900, 330, 110, 36, 11];
     for (let k = 0; k < sizes.length; k++) {
       const cell = sizes[k] * 3;
+      const n = (k + first) * 7;
       const cx = Math.floor(x / cell);
       const cz = Math.floor(z / cell);
       for (let i = -1; i <= 1; i++)
         for (let j = -1; j <= 1; j++) {
-          const q = this.hash(cx + i, cz + j, k * 7);
-          if (q > this.t.craters * (k < 3 ? 0.45 : 0.6)) continue;
-          const r = sizes[k] * (0.45 + 0.75 * this.hash(cx + i, cz + j, k * 7 + 1));
-          const dx = x - (cx + i + 0.15 + 0.7 * this.hash(cx + i, cz + j, k * 7 + 2)) * cell;
-          const dz = z - (cz + j + 0.15 + 0.7 * this.hash(cx + i, cz + j, k * 7 + 3)) * cell;
+          const q = this.hash(cx + i, cz + j, n);
+          if (q > this.t.craters * (k + first < 3 ? 0.45 : 0.6)) continue;
+          const r = sizes[k] * (0.45 + 0.75 * this.hash(cx + i, cz + j, n + 1));
+          const dx = x - (cx + i + 0.15 + 0.7 * this.hash(cx + i, cz + j, n + 2)) * cell;
+          const dz = z - (cz + j + 0.15 + 0.7 * this.hash(cx + i, cz + j, n + 3)) * cell;
           const d2 = (dx * dx + dz * dz) / (r * r);
           if (d2 > 3.2) continue;
           const d = Math.sqrt(d2);
-          const worn = 0.35 + 0.65 * this.hash(cx + i, cz + j, k * 7 + 4);
-          const depth = Math.min(r * 0.22, 95 + r * 0.05) * worn;
+          const worn = 0.35 + 0.65 * this.hash(cx + i, cz + j, n + 4);
+          const depth = Math.min(r * 0.22, 95 + r * 0.05, 800 + r * 0.02) * worn * (first < 0 ? 1.6 : 1);
           // a bowl with a raised rim that dies away outside
           let c = d < 1 ? -1 + 1.28 * d2 * (1.5 - 0.5 * d2) - 0.02 : 0.26 * ((1.79 - d) / 0.79) ** 2;
           if (r > 420 && d < 1) {
@@ -123,6 +127,25 @@ export class HeightField {
         }
     }
     return h;
+  }
+
+  /** What makes you feel small: mountain chains some kilometres high, canyons, and craters as wide as a city. Never close to the landing place. */
+  private grand(x: number, z: number): number {
+    const t = this.t;
+    const away = sstep(3500, 15000, Math.hypot(x, z));
+    if (away <= 0) return 0;
+    let h = 0;
+    const high = Math.min(4200, t.mountains * 5 + t.hills * 4);
+    const chain = sstep(0.02, 0.3, this.fbm(x / 29000 + 41.3, z / 29000 - 17.9, 2));
+    if (chain > 0) h += high * chain * this.ridges(x / 12500 - 3.7, z / 12500 + 6.1, 5);
+    const c = Math.abs(this.fbm(x / 42000 - 23.1, z / 42000 + 37.7, 4));
+    if (c < 0.06 && chain < 1) {
+      // walls that drop in two steps to a flat floor
+      const wall = 0.55 * sstep(0.014, 0.027, c) + 0.45 * sstep(0.033, 0.055, c);
+      h -= Math.min(1500, t.hills * 9) * (1 - wall) * (1 - chain);
+    }
+    if (t.craters > 0) h += this.craters(x, z, BIG_CRATERS, -2);
+    return h * away;
   }
 
   height(x: number, z: number): number {
@@ -141,7 +164,8 @@ export class HeightField {
       const flat = (Math.floor(s) + sstep(0.55, 0.95, f)) * step;
       h += (flat - h) * t.terraces * sstep(4, 40, h);
     }
-    if (t.craters > 0) h += this.craters(x, z);
+    if (t.craters > 0) h += this.craters(x, z, CRATERS);
+    h += this.grand(x, z);
     if (t.cracks > 0) {
       const c = Math.abs(this.fbm(x / 1100 + 20, z / 1100 + 20, 3));
       const w = 0.018;

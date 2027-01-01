@@ -6,6 +6,7 @@ import {
   sliderSpeed,
   speedText,
   systemModelFor,
+  tuck,
 } from './systemView';
 import type { StarContext } from '../ui/infoPanel';
 import type { DecodedStars } from '../data/decode';
@@ -117,5 +118,13 @@ describe('time slider', () => {
     expect(speedText(0.5)).toBe('12 hours / s');
     expect(speedText(8.8)).toBe('8.8 days / s');
     expect(speedText(730.5)).toBe('2 years / s');
+  });
+});
+
+describe('tuck', () => {
+  it('leaves near moons where they are and keeps far ones, in order, out of the next orbit', () => {
+    expect(tuck(0.2, 1.55)).toBe(0.2);
+    expect(tuck(2.18, 1.55)).toBeLessThan(0.45 * 1.55);
+    expect(tuck(2.18, 1.55)).toBeGreaterThan(tuck(0.75, 1.55));
   });
 });

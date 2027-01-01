@@ -3,7 +3,7 @@ import { Quaternion, Vector3, type PerspectiveCamera } from 'three';
 export const MIN_DISTANCE = 0.0001; // pc (~20 AU)
 export const MAX_DISTANCE = 1.6e10; // pc: past the farthest quasar
 
-const clampDist = (d: number): number => Math.min(MAX_DISTANCE, Math.max(MIN_DISTANCE, d));
+const clampDist = (d: number, least = MIN_DISTANCE): number => Math.min(MAX_DISTANCE, Math.max(least, d));
 const easeInOutCubic = (t: number): number => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 
 /** Focus and orbit distance at progress t (0..1) of a flight. Distance is interpolated in log space and
@@ -15,15 +15,16 @@ export function flightAt(
   d1: number,
   t: number,
   out = new Vector3(),
+  least = MIN_DISTANCE,
 ): { focus: Vector3; distance: number } {
   const e = easeInOutCubic(Math.min(1, Math.max(0, t)));
   out.copy(from).lerp(to, e);
-  const l0 = Math.log(clampDist(d0));
-  const l1 = Math.log(clampDist(d1));
+  const l0 = Math.log(clampDist(d0, least));
+  const l1 = Math.log(clampDist(d1, least));
   const hop = from.distanceTo(to);
-  const lPeak = hop > 0 ? Math.log(clampDist(hop * 0.6)) : -Infinity;
+  const lPeak = hop > 0 ? Math.log(clampDist(hop * 0.6, least)) : -Infinity;
   const rise = Math.max(0, lPeak - Math.max(l0, l1)) * Math.sin(Math.PI * e);
-  return { focus: out, distance: clampDist(Math.exp(l0 + (l1 - l0) * e + rise)) };
+  return { focus: out, distance: clampDist(Math.exp(l0 + (l1 - l0) * e + rise), least) };
 }
 
 /** How strong the jump looks and sounds at progress t (0..1): it builds up, holds, and drops on arrival. */
@@ -124,6 +125,8 @@ export class Controls {
   private readonly zoomAt = { x: 0, y: 0 };
   /** zooming in stops here for now, e.g. while what comes next is being made ready */
   floor = 0;
+  /** the closest it can come at all */
+  least = MIN_DISTANCE;
   /** in the small scenes: how many ordinary zoom steps one step is worth at this distance */
   gain: ((distance: number) => number) | null = null;
   /** when the view was last turned by hand */
@@ -164,7 +167,7 @@ export class Controls {
     this.roll = 0;
     this.flying = false;
     this.focus.copy(focus);
-    this.distance = clampDist(distance);
+    this.distance = clampDist(distance, this.least);
     const d = this.tmp.copy(dir).normalize().negate(); // camera offset from focus
     this.pitch = Math.asin(Math.max(-1, Math.min(1, d.y)));
     this.yaw = Math.atan2(d.x, d.z);
@@ -178,7 +181,7 @@ export class Controls {
     this.turn = null;
     this.flying = false;
     this.focus.copy(focus);
-    this.distance = clampDist(distance);
+    this.distance = clampDist(distance, this.least);
     Object.assign(this, { yaw: o.yaw, pitch: o.pitch, roll: o.roll, pending: o.pending, turnedAt: o.turnedAt, pinchDist: o.pinchDist });
     Object.assign(this.zoomAt, o.zoomAt);
     this.pointers.clear();
@@ -211,7 +214,7 @@ export class Controls {
         from: this.focus.clone(),
         to: target.clone(),
         d0: this.distance,
-        d1: clampDist(distance),
+        d1: clampDist(distance, this.least),
         start: performance.now(),
         ms: Math.max(1, ms),
         turn,
@@ -270,7 +273,7 @@ export class Controls {
     if (f) {
       const t = (performance.now() - f.start) / f.ms;
       if (f.way) this.goAlong(f.way, Math.min(1, Math.max(0, t)));
-      else this.distance = flightAt(f.from, f.to, f.d0, f.d1, t, this.focus).distance;
+      else this.distance = flightAt(f.from, f.to, f.d0, f.d1, t, this.focus, this.least).distance;
       this.warp = f.warp * warpAt(t);
       if (f.turn) {
         const e = easeInOutCubic(Math.min(1, Math.max(0, t)));
@@ -467,13 +470,13 @@ export class Controls {
         this.turn = { from: this.camera.quaternion.clone(), start: performance.now() };
         this.focus.copy(t);
         this.flying = false;
-        this.distance = clampDist(d);
+        this.distance = clampDist(d, this.least);
         this.pitch = Math.asin(Math.max(-1, Math.min(1, off.y / d)));
         this.yaw = Math.atan2(off.x, off.z);
         this.clampPitch();
       }
     }
-    const next = clampDist(this.distance * factor);
+    const next = clampDist(this.distance * factor, this.least);
     this.distance = factor < 1 ? Math.max(Math.min(this.floor, this.distance), next) : next;
   }
 

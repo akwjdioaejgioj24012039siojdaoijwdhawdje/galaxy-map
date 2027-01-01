@@ -1,6 +1,7 @@
 import { BufferAttribute, CubeCamera, DynamicDrawUsage, DataUtils, PerspectiveCamera, Quaternion, Scene, type Object3D, Vector2, Vector3, WebGLCubeRenderTarget, WebGLRenderer, type CubeTexture, type Points, type ShaderMaterial } from 'three';
 import { loadSheet } from '../data/shapes';
 import { fromLight, toLight } from '../data/tiff';
+import './depth';
 import { GALACTIC_CENTER_SCENE } from '../core/coords';
 import { Controls } from './controls';
 import { SkyPicture } from './skyPicture';

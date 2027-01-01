@@ -1,3 +1,4 @@
+import { depthBack } from './depth';
 import {
   AdditiveBlending, DepthTexture, FloatType, HalfFloatType, LinearFilter, Matrix3, Matrix4, Mesh, NoBlending, OrthographicCamera, PlaneGeometry, Quaternion, Scene, ShaderMaterial, SRGBColorSpace, Vector2, WebGLRenderTarget, type PerspectiveCamera, type Texture, type WebGLRenderer,
 } from 'three';
@@ -136,7 +137,7 @@ varying vec2 vUv;
 flat varying float vSharp;
 float away(vec2 at) {
   float d = texture2D(tDepth, at).r;
-  return d >= 1.0 ? uFar : exp2(d * log2(uFar + 1.0)) - 1.0;
+  return d >= 1.0 ? uFar : ${depthBack('d', 'uFar')};
 }
 void main() {
   vUv = uv;
@@ -158,7 +159,7 @@ varying vec2 vUv;
 flat varying float vSharp;
 float away(vec2 at) {
   float d = texture2D(tDepth, at).r;
-  return d >= 1.0 ? uFar : exp2(d * log2(uFar + 1.0)) - 1.0;
+  return d >= 1.0 ? uFar : ${depthBack('d', 'uFar')};
 }
 float blurAt(float d) { return uMost * clamp(abs(1.0 - vSharp / max(d, 0.05)), 0.0, 1.0); }
 void main() {

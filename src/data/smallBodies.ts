@@ -3,7 +3,7 @@
 export type SmallKind = 'dwarf' | 'asteroid' | 'comet' | 'visitor' | 'craft';
 
 import { isVoyager, voyage } from '../core/voyage';
-import { SPACECRAFT, type CraftFacts } from './spacecraft';
+import { CRAFT_M, SPACECRAFT, type CraftFacts } from './spacecraft';
 
 export interface SmallBody {
   /** made by people */
@@ -160,4 +160,11 @@ export function smallBodyPath(b: SmallBody, n = 300): [number, number, number][]
     const t = (i / n) * 2 - 1;
     return at(b, max * t);
   });
+}
+
+/** Half its size, km: from the words in `size`, or for spacecraft their own. */
+export function smallKm(b: SmallBody): number {
+  if (b.craft) return CRAFT_M[b.craft.model] / 1000;
+  const [, n, unit] = /([\d.,]+) (km|m)\b/.exec(b.size) ?? ['', '1', 'km'];
+  return (Number(n.replace(/,/g, '')) / 2) * (unit === 'm' ? 0.001 : 1);
 }

@@ -4,7 +4,7 @@ import { el } from '../ui/plain';
 import { planetSeed } from '../core/planetClass';
 import { PlanetObject } from './planetMaterial';
 
-interface Near { o: MoonOrbit; obj: PlanetObject; label: HTMLElement; screen: { x: number; y: number; r: number; front: boolean } }
+interface Near { o: MoonOrbit; obj: PlanetObject; size: number; label: HTMLElement; screen: { x: number; y: number; r: number; front: boolean } }
 
 /** The moons of the one planet that the camera is close to in the system view: real maps, lit by the Sun, with their
  *  names. The other planets' moons are plain dots. */
@@ -30,7 +30,7 @@ export class NearMoons {
       const obj = new PlanetObject('unknown-rocky', planetSeed(o.moon.name), { solarName: o.moon.name, segments: 32, detail: 0, moon: true });
       if (o.moon.shape) obj.body.scale.set(...o.moon.shape);
       obj.setLight(new Vector3(1, 0, 0), light);
-      return { o, obj, label: hiddenLabel(o.moon.name === 'Moon' ? 'The Moon' : o.moon.name), screen: { x: 0, y: 0, r: 0, front: false } };
+      return { o, obj, size: 0, label: hiddenLabel(o.moon.name === 'Moon' ? 'The Moon' : o.moon.name), screen: { x: 0, y: 0, r: 0, front: false } };
     });
     const aside = new Scene();
     for (const m of made) aside.add(m.obj.group);
@@ -46,8 +46,8 @@ export class NearMoons {
   }
 
   /** For whoever flies among them. */
-  get all(): { name: string; obj: PlanetObject }[] {
-    return this.moons.map((m) => ({ name: m.o.moon.name, obj: m.obj }));
+  get all(): { name: string; obj: PlanetObject; size: number }[] {
+    return this.moons.map((m) => ({ name: m.o.moon.name, obj: m.obj, size: m.size }));
   }
 
   clear(): void {
@@ -60,11 +60,12 @@ export class NearMoons {
     this.group.clear();
   }
 
-  place(i: number, at: Vector3, size: number, tilt: Quaternion, dt: number, time: number): void {
+  place(i: number, at: Vector3, size: number, real: number, tilt: Quaternion, dt: number, time: number): void {
     const m = this.moons[i];
     if (!m) return;
     m.obj.group.position.copy(at);
     m.obj.group.scale.setScalar(size);
+    m.size = real;
     m.obj.group.quaternion.copy(tilt);
     m.obj.setLight(this.toStar.copy(at).negate(), this.light!);
     m.obj.update(dt, time, 0);

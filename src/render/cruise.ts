@@ -1,4 +1,4 @@
-import { AdditiveBlending, Color, CylinderGeometry, DoubleSide, Euler, Group, Mesh, PlaneGeometry, Quaternion, ShaderMaterial, Vector3, type PerspectiveCamera } from 'three';
+import { AdditiveBlending, Color, CylinderGeometry, DoubleSide, Euler, Group, Mesh, PlaneGeometry, Quaternion, ShaderMaterial, Vector3, PerspectiveCamera, Scene, type WebGLRenderer } from 'three';
 import { el } from '../ui/plain';
 import { AIM, RIM_AT } from './battleStation';
 import { Smash, type Target } from './smash';
@@ -40,7 +40,10 @@ varying vec3 vN, vV;
 varying float vL;
 void main() {
   vL = position.y + 0.5;
-  vec4 v = modelViewMatrix * vec4(position, 1.0);
+  // far off it keeps a width that can be seen
+  vec4 v = modelViewMatrix * vec4(0.0, position.y, 0.0, 1.0);
+  float wide = max(1.0, 0.0016 * length(v.xyz) / length(modelMatrix[0].xyz));
+  v = modelViewMatrix * vec4(position.x * wide, position.y, position.z * wide, 1.0);
   vN = normalize(normalMatrix * normal);
   // across the beam only: it is mostly seen from behind, along its length
   vec3 along = normalize((modelViewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz), eye = normalize(-v.xyz);
@@ -99,6 +102,9 @@ export class Cruise {
   /** what has been done stays done when you land or look at something else */
   readonly smash = new Smash();
   readonly group = new Group();
+  /** the station and its beams, measured by the station: drawn last, on top, with their own depth */
+  private readonly close = new Scene();
+  private readonly lens = new PerspectiveCamera();
   readonly pos = new Vector3();
   yaw = 0;
   pitch = 0;
@@ -149,7 +155,8 @@ export class Cruise {
       m.renderOrder = 8;
       this.lit.push(m);
     }
-    this.group.add(...this.beams, ...this.lit);
+    this.close.add(...this.beams, this.lit[0]);
+    this.group.add(this.lit[1]);
     this.group.visible = false;
     const cross = el('div', 'cruise-cross');
     const leave = el('button', 'back', 'Leave the Death Star');
@@ -208,6 +215,7 @@ export class Cruise {
     this.yaw = Math.atan2(-d.x, -d.z);
     this.pitch = Math.asin(Math.max(-1, Math.min(1, d.y)));
     this.station = body;
+    this.close.add(body.group);
     Object.assign(this, { speed: 0, bank: 0, turnX: 0, turnY: 0, charge: 0, throttle: 0, held: false, fast: false });
     this.lag.set(0, 0, 0);
     this.on = this.group.visible = true;
@@ -329,14 +337,31 @@ export class Cruise {
     camera.updateMatrixWorld();
     const s = this.station;
     if (s) {
-      s.group.position.copy(this.pos);
-      s.group.scale.setScalar(this.size);
-      s.group.visible = true;
       // the hollow, which the laser comes from, looks ahead and a little up
       s.body.quaternion.copy(this.heading).multiply(TILT).multiply(new Quaternion().setFromAxisAngle(UP, Math.PI - Math.atan2(AIM.x, AIM.z)));
     }
     this.shoot(dt, camera);
     return into;
+  }
+
+  /** After the system itself. */
+  render(r: WebGLRenderer, camera: PerspectiveCamera): void {
+    const { lens } = this;
+    lens.copy(camera, false);
+    lens.near = 0.05;
+    lens.far = 1e7;
+    lens.updateProjectionMatrix();
+    lens.position.copy(camera.position).sub(this.pos).divideScalar(this.size);
+    r.clearDepth();
+    r.render(this.close, lens);
+  }
+
+  /** 0..1: how hard the engines work, and how much of the view the closest world fills */
+  get power(): number { return 0.25 + 0.5 * Math.abs(this.throttle) + (this.fast ? 0.25 : 0); }
+  get nearness(): number {
+    let most = 0;
+    for (const t of this.host.targets()) if (!this.smash.gone(t.name)) most = Math.max(most, t.size / this.pos.distanceTo(t.obj.group.position));
+    return Math.min(1, most * 1.5);
   }
 
   /** The next world ahead, to make ready before you reach it. */
@@ -368,23 +393,23 @@ export class Cruise {
     const power = firing ? 1 : want ? (this.charge / CHARGE) ** 2 * 0.8 : 0;
     for (const m of [...this.beams, ...this.lit]) m.visible = power > 0;
     if (power > 0 && s) {
-      const { size } = this;
-      const at = (v: Vector3): Vector3 => v.applyQuaternion(s.body.quaternion).multiplyScalar(size).add(this.pos);
+      const at = (v: Vector3): Vector3 => v.applyQuaternion(s.body.quaternion);
+      const near = (v: Vector3): Vector3 => v.sub(this.pos).divideScalar(this.size);
       const e1 = new Vector3().crossVectors(AIM, UP).normalize();
       const e2 = new Vector3().crossVectors(e1, AIM);
       const focus = at(AIM.clone().multiplyScalar(1.34));
       for (let i = 1; i < 9; i++) {
         const a = (i / 8) * Math.PI * 2;
         const foot = at(AIM.clone().multiplyScalar(RIM_AT - 0.04).addScaledVector(e1, 0.27 * Math.cos(a)).addScaledVector(e2, 0.27 * Math.sin(a)));
-        this.ray(this.beams[i], foot, focus, size * 0.014, power * 0.8);
+        this.ray(this.beams[i], foot, focus, 0.014, power * 0.8);
       }
-      const end = aim?.hit ?? camera.position.clone().addScaledVector(view, 60);
+      const end = near(aim?.hit.clone() ?? camera.position.clone().addScaledVector(view, 60));
       const wide = 1 + 0.12 * Math.sin(this.now * 47);
       this.beams[0].visible = firing;
-      if (firing) this.ray(this.beams[0], focus, end, size * 0.062 * wide, 1);
-      this.flare(this.lit[0], focus, size * (firing ? 1.5 : 0.9) * wide, power, camera);
+      if (firing) this.ray(this.beams[0], focus, end, 0.062 * wide, 1);
+      this.flare(this.lit[0], focus, (firing ? 1.5 : 0.9) * wide, power, camera);
       this.lit[1].visible = firing && !!aim;
-      if (firing && aim) this.flare(this.lit[1], aim.hit.clone().lerp(camera.position, 0.01), Math.min(aim.t.size * 1.5, size * 5) * wide, 1, camera);
+      if (firing && aim) this.flare(this.lit[1], aim.hit.clone().lerp(camera.position, 0.01), aim.t.size * 0.7 * wide, 1, camera);
     }
     if (firing && aim) this.smash.burn(aim.t, aim.hit, dt, toughness(aim.t.size, this.earth), this.share);
     // --- what is ahead ---

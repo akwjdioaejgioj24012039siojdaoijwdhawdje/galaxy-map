@@ -217,7 +217,7 @@ class Kit {
   dish(r: number, m: Material, at: P = [0, 0, 0], turn: P = [0, 0, 0], depth = 0.3): Group {
     const g = new Group();
     const bowl = this.mat(0xc9c8c4, 0.05, 0.6, { side: DoubleSide });
-    const pts = Array.from({ length: 22 }, (_, i) => new Vector2(0.02 * r + (0.98 * r * i) / 21, depth * r * (i / 21) ** 2));
+    const pts = Array.from({ length: 22 }, (_, i) => new Vector2(0.02 * r + (0.98 * r * i) / 21, depth * r * (i / 21) ** 2)).reverse(); // seen from the hollow side, or its shadow would fall on itself
     this.add(new LatheGeometry(pts, 64), bowl, [0, 0, 0], [Math.PI / 2, 0, 0], g);
     this.add(new TorusGeometry(r, r * 0.012, 8, 64), m, [0, 0, depth * r], [0, 0, 0], g);
     const back = [0, 1, 2].map((k) => (k / 3) * Math.PI * 2);
@@ -591,10 +591,18 @@ export class CraftObject {
   /** Turn its best side to someone looking along `viewDir`. */
   face(viewDir: Vector3): void {
     this.group.rotation.y = Math.atan2(-viewDir.x, -viewDir.z);
+    this.aimSun();
+  }
+
+  private readonly toSun = new Vector3(0, 0, 1);
+  /** the lamp hangs on the craft, and turns with it */
+  private aimSun(): void {
+    this.sun.position.copy(this.toSun).applyQuaternion(this.group.quaternion.clone().invert()).multiplyScalar(10);
   }
 
   setLight(dir: Vector3, color: Color): void {
-    this.sun.position.copy(dir).normalize().multiplyScalar(10);
+    this.toSun.copy(dir).normalize();
+    this.aimSun();
     this.sun.color.copy(color).lerp(new Color(1, 1, 1), 0.5);
   }
 

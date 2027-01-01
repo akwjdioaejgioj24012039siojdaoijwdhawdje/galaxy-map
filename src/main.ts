@@ -140,6 +140,7 @@ app.onLocal = (local) => {
   local.onPick = (craft) => craftMarks.select(craft);
   local.onHint = local.surface.onHint = hint;
   local.onBeam = (on) => sound.beam(on);
+  local.onRumble = (power, near) => sound.rumble(power, near);
   local.onBoom = () => sound.boom();
   local.voyage.onFound = (place, first, count) => hint(first ? `You found ${place.name}. ${count} of 14.` : place.name, 5000);
   local.voyage.onStart = (left) => left && hint(`${left} real places to find. The circles on the compass show the way.`, 7000);

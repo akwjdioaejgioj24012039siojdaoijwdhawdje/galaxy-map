@@ -1,3 +1,4 @@
+import { LOG_FC, logZ } from './depth';
 import { TOWN_GLSL } from './houseShapes';
 import { EARTH_GLSL } from './earthShaders';
 import { HEIGHT_GLSL } from './heightMap';
@@ -341,7 +342,7 @@ ${HEAD_V}
 #include <batching_pars_vertex>
 attribute vec4 aSlope; // lean of the ground in x and z, and how hollow it is
 #ifdef FAR
-uniform float logDepthBufFC;
+${LOG_FC}
 uniform float uSea;
 #endif
 varying vec3 vP;
@@ -356,7 +357,7 @@ void main() {
   #ifdef FAR
   // the bottom of the sea counts as a little farther off: seen from high up, some metres of water are less than what depths between corners are out by
   float away = gl_Position.w * (1.0 + 0.006 * smoothstep(0.2, 2.5, uSea - w.y));
-  gl_Position.z = (log2(max(1e-6, 1.0 + away)) * logDepthBufFC - 1.0) * gl_Position.w;
+  gl_Position.z = ${logZ('away')} * gl_Position.w;
   #else
   #include <logdepthbuf_vertex>
   #endif
@@ -700,7 +701,7 @@ ${HEAD_V}
 ${WAVES}
 uniform float uTime;
 #ifdef FAR
-uniform float logDepthBufFC;
+${LOG_FC}
 #endif
 varying vec3 vP;
 varying float vCrest;
@@ -714,7 +715,7 @@ void main() {
   gl_Position = projectionMatrix * viewMatrix * vec4(bent(w.xyz), 1.0);
   // depth as the far ground has it. Were it worked out in the middle of every pixel, water would show through low land seen at a slant
   #ifdef FAR
-  gl_Position.z = (log2(max(1e-6, 1.0 + gl_Position.w)) * logDepthBufFC - 1.0) * gl_Position.w;
+  gl_Position.z = ${logZ('gl_Position.w')} * gl_Position.w;
   #else
   #include <logdepthbuf_vertex>
   #endif

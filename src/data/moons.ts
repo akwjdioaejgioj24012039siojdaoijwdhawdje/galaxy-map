@@ -58,7 +58,7 @@ export function moonCountText(planet: string): string | null {
 
 export interface MoonOrbit {
   moon: Moon;
-  /** radii in planet radii, as drawn */
+  /** in planet radii */
   orbit: number;
   size: number;
   /** drawn speed, radians per second */
@@ -66,14 +66,16 @@ export interface MoonOrbit {
   phase: number;
 }
 
-/** Where a planet's moons are drawn: in their real order, but pulled in and enlarged so that they can be seen.
- *  `inner`: closest orbit allowed (outside the rings). */
-export function moonOrbits(planet: string, planetKm: number, inner: number, step: number): MoonOrbit[] {
+/** How far moon orbits lean: with the planet's equator, except for ours, which keeps close to the plane of the planets. */
+export const moonTilt = (planet: string, tilt: number): number => (planet === 'Earth' ? 0.09 : tilt);
+
+/** A planet's moons, measured by the planet: true in size and distance. Only how fast they go round is ours. */
+export function moonOrbits(planet: string, planetKm: number): MoonOrbit[] {
   const moons = moonsOf(planet);
   return moons.map((moon, i) => ({
     moon,
-    orbit: inner + step * i,
-    size: Math.min(0.27, Math.max(0.045, 0.75 * (moon.radiusKm / planetKm) ** 0.7)),
+    orbit: moon.orbitKm / planetKm,
+    size: moon.radiusKm / planetKm,
     rate: ((2 * Math.PI) / 120) * (moons[0].periodD / moon.periodD) ** 0.5,
     phase: i * 2.4,
   }));

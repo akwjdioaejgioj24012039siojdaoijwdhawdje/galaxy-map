@@ -1,3 +1,4 @@
+import { LOG_FC, logZ } from './depth';
 import { HEAD_F, HEAD_V, LIT, SHADOW_F } from './surfaceShaders';
 import { EARTH_GLSL } from './earthShaders';
 import { TOWN_GLSL } from './houseShapes';
@@ -161,7 +162,7 @@ vec3 carPaint(float t) {
 }
 #endif
 #ifdef FAR
-uniform float logDepthBufFC;
+${LOG_FC}
 #endif
 varying vec3 vP;
 varying vec3 vN;
@@ -223,7 +224,7 @@ void main() {
   #endif
   gl_Position = projectionMatrix * viewMatrix * vec4(bent(vP), 1.0);
   #ifdef FAR
-  gl_Position.z = (log2(max(1e-6, 1.0 + gl_Position.w)) * logDepthBufFC - 1.0) * gl_Position.w;
+  gl_Position.z = ${logZ('gl_Position.w')} * gl_Position.w;
   #else
   #include <logdepthbuf_vertex>
   #endif

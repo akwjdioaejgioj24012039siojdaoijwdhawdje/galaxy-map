@@ -508,6 +508,100 @@ float relief(vec3 o, vec3 sun, float here, float east, float north) {
 }
 `;
 
+/** What the maps are too coarse for: finer and finer noise, each step coming in as the camera gets near enough to see it. */
+const CLOSE_GLSL = /* glsl */ `
+// .xyz: which way it rises, the same for every step; .w: how high
+vec4 snoiseG(vec3 v) {
+  const vec2 C = vec2(1.0 / 6.0, 1.0 / 3.0);
+  const vec4 D = vec4(0.0, 0.5, 1.0, 2.0);
+  vec3 i = floor(v + dot(v, C.yyy));
+  vec3 x0 = v - i + dot(i, C.xxx);
+  vec3 g = step(x0.yzx, x0.xyz);
+  vec3 l = 1.0 - g;
+  vec3 i1 = min(g.xyz, l.zxy);
+  vec3 i2 = max(g.xyz, l.zxy);
+  vec3 x1 = x0 - i1 + C.xxx;
+  vec3 x2 = x0 - i2 + C.yyy;
+  vec3 x3 = x0 - D.yyy;
+  i = n_mod289(i);
+  vec4 p = n_permute(n_permute(n_permute(i.z + vec4(0.0, i1.z, i2.z, 1.0)) + i.y + vec4(0.0, i1.y, i2.y, 1.0))
+    + i.x + vec4(0.0, i1.x, i2.x, 1.0));
+  float n_ = 0.142857142857;
+  vec3 ns = n_ * D.wyz - D.xzx;
+  vec4 j = p - 49.0 * floor(p * ns.z * ns.z);
+  vec4 x_ = floor(j * ns.z);
+  vec4 y_ = floor(j - 7.0 * x_);
+  vec4 x = x_ * ns.x + ns.yyyy;
+  vec4 y = y_ * ns.x + ns.yyyy;
+  vec4 h = 1.0 - abs(x) - abs(y);
+  vec4 b0 = vec4(x.xy, y.xy);
+  vec4 b1 = vec4(x.zw, y.zw);
+  vec4 s0 = floor(b0) * 2.0 + 1.0;
+  vec4 s1 = floor(b1) * 2.0 + 1.0;
+  vec4 sh = -step(h, vec4(0.0));
+  vec4 a0 = b0.xzyw + s0.xzyw * sh.xxyy;
+  vec4 a1 = b1.xzyw + s1.xzyw * sh.zzww;
+  vec3 p0 = vec3(a0.xy, h.x);
+  vec3 p1 = vec3(a0.zw, h.y);
+  vec3 p2 = vec3(a1.xy, h.z);
+  vec3 p3 = vec3(a1.zw, h.w);
+  vec4 norm = n_taylorInvSqrt(vec4(dot(p0, p0), dot(p1, p1), dot(p2, p2), dot(p3, p3)));
+  p0 *= norm.x; p1 *= norm.y; p2 *= norm.z; p3 *= norm.w;
+  vec4 m = max(0.6 - vec4(dot(x0, x0), dot(x1, x1), dot(x2, x2), dot(x3, x3)), 0.0);
+  vec4 m2 = m * m, m4 = m2 * m2;
+  vec4 along = vec4(dot(p0, x0), dot(p1, x1), dot(p2, x2), dot(p3, x3));
+  vec4 t = m2 * m * along;
+  vec3 grad = -8.0 * (t.x * x0 + t.y * x1 + t.z * x2 + t.w * x3) + m4.x * p0 + m4.y * p1 + m4.z * p2 + m4.w * p3;
+  return 42.0 * vec4(grad, dot(m4, along));
+}
+vec4 closeUp(vec3 o, float from, float px) {
+  vec4 s = vec4(0.0);
+  float a = 0.5, f = from;
+  for (int i = 0; i < 6; i++) {
+    if (i > 3 && uDetail < 0.9) break; // phones
+    float seen = 1.0 - smoothstep(0.15, 0.45, f * px);
+    if (seen <= 0.0) break;
+    s += a * seen * snoiseG(o * f + float(i) * 3.7);
+    f *= 2.17;
+    a *= 0.72;
+  }
+  return s;
+}
+// bowls with raised rims, at any size
+vec4 craterAt(vec3 p) {
+  vec3 i = floor(p), f = fract(p);
+  vec4 s = vec4(0.0);
+  for (int x = -1; x <= 1; x++)
+  for (int y = -1; y <= 1; y++)
+  for (int z = -1; z <= 1; z++) {
+    vec3 g = vec3(float(x), float(y), float(z));
+    vec3 k = hash33(i + g);
+    if (k.y < 0.5) continue;
+    float rad = 0.1 + 0.36 * k.z * k.z * k.z;
+    vec3 v = f - g - k;
+    float d = length(v) / rad;
+    if (d > 1.7) continue;
+    float e = (d - 1.0) / 0.2, rim = 0.35 * exp(-e * e);
+    s.w += (d < 1.0 ? d * d - 1.0 : 0.0) + rim;
+    s.xyz += v / max(d * rad, 1e-4) * ((d < 1.0 ? 2.0 * d : 0.0) - rim * 2.0 * e / 0.2);
+  }
+  return s;
+}
+// how much more light a slope gets than flat ground does
+float facing(vec3 rise, vec3 o, vec3 sun) { return -dot(rise - o * dot(rise, o), sun); }
+vec3 bumpNormal(vec3 n, float h, float strength) {
+  // heights are in radii, so places must be too: or a small ball gets slopes many times too steep
+  vec3 dpdx = dFdx(vPosW) / vSize, dpdy = dFdy(vPosW) / vSize;
+  float dhdx = dFdx(h), dhdy = dFdy(h);
+  vec3 r1 = cross(dpdy, n), r2 = cross(n, dpdx);
+  float det = dot(dpdx, r1);
+  if (abs(det) < 1e-12) return n;
+  vec3 grad = sign(det) * (dhdx * r1 + dhdy * r2);
+  return normalize(abs(det) * n - strength * grad);
+}
+
+`;
+
 const SURFACE_FRAG = /* glsl */ `
 ${LOGDEPTH_FRAG_HEAD}
 ${LIGHT_UNIFORMS}
@@ -541,17 +635,7 @@ ${RING_GLSL}
 ${RELIEF_GLSL}
 const vec3 LUM = vec3(0.3, 0.59, 0.11);
 
-vec3 bumpNormal(vec3 n, float h, float strength) {
-  // heights are in radii, so places must be too: or a small ball gets slopes many times too steep
-  vec3 dpdx = dFdx(vPosW) / vSize, dpdy = dFdy(vPosW) / vSize;
-  float dhdx = dFdx(h), dhdy = dFdy(h);
-  vec3 r1 = cross(dpdy, n), r2 = cross(n, dpdx);
-  float det = dot(dpdx, r1);
-  if (abs(det) < 1e-12) return n;
-  vec3 grad = sign(det) * (dhdx * r1 + dhdy * r2);
-  return normalize(abs(det) * n - strength * grad);
-}
-
+${CLOSE_GLSL}
 vec3 rotateAround(vec3 v, vec3 axis, float a) {
   float c = cos(a), s = sin(a);
   return v * c + cross(axis, v) * s + axis * dot(axis, v) * (1.0 - c);
@@ -568,6 +652,7 @@ void main() {
   float bump = 0.0;
   float wet = 0.0;
   float slope = 0.0;
+  vec3 rise = vec3(0.0); // slopes of what the camera is near enough to see
   float icy = 0.0; // light sinks in and comes out blue; smooth parts shine
   int oct = uDetail > 0.5 ? 6 : 4;
   // how much of the ball one pixel covers: what is finer than that would only flicker
@@ -575,18 +660,56 @@ void main() {
 
   if (uUseMap > 0.5) {
     // ---- real map; fine noise only stands in for detail below the map's resolution ----
-    col = texture2D(uMap, vMapUv).rgb;
+    vec2 muv = vMapUv;
+    float gas = 0.0;
+    if (uMode == 1 && uDetail > 0.5) {
+      // gas: the map is pulled into threads and eddies, drawn out along the wind
+      vec3 g = vec3(o.x * 0.5, o.y * 2.2, o.z * 0.5);
+      vec3 slow = vec3(snoise(g * 9.0), snoise(g.zxy * 9.0 + 4.0), snoise(g.yzx * 9.0 + 8.0));
+      float near_ = 1.0 - smoothstep(0.0012, 0.007, px);
+      float eddy = closeUp(g + slow * 0.05, 14.0, px * 2.0).w, other = closeUp(g.zxy + slow * 0.05 + 9.0, 17.0, px * 2.0).w;
+      vec4 thread = closeUp(g * vec3(0.6, 1.8, 0.6) + vec3(eddy, other, -eddy) * 0.06, 30.0, px * 2.6);
+      muv += vec2(eddy * 0.010, other * 0.0042) * near_;
+      gas = (0.16 * eddy + 0.2 * thread.w) * near_ * min(1.0, uBandContrast * 1.3);
+      rise = 0.06 * thread.xyz * near_ * min(1.0, uBandContrast * 1.3);
+    }
+    col = texture2D(uMap, muv).rgb;
+    col *= 1.0 + gas;
     col = max(mix(vec3(dot(col, LUM)), col, uMapTone.a), 0.0) * uMapTone.rgb;
     vec2 off = vec2(0.0008, 0.0016) * mix(1.6, 1.0, uDetail);
     slope = relief(o, vSun, dot(col, LUM), dot(texture2D(uMap, vMapUv + vec2(off.x, 0.0)).rgb, LUM), dot(texture2D(uMap, vMapUv + vec2(0.0, off.y)).rgb, LUM));
     slope *= uMode == 0 ? (uUseMap > 1.5 ? 1.6 : 3.4) : 1.1;
     icy = uMode == 0 ? smoothstep(0.62, 0.9, dot(col, LUM)) * smoothstep(-0.02, 0.04, col.b - col.r + 0.03) : 0.0;
     if (uMode == 0) {
-      float fine = uDetail > 0.5 ? fbm(o * 45.0, 4) : 0.0;
-      if (uUseMap > 1.5) wet = texture2D(uCloudsWater, vMapUv).g;
-      col *= 1.0 + 0.12 * fine * (1.0 - wet);
+      vec3 bent = o + 0.0007 * snoiseG(o * 17.0 + uSeedOff).xyz; // or the noise would show as even spots
+      vec4 ground = uDetail > 0.5 ? closeUp(bent, 48.0, px) : vec4(0.0);
+      float fine = ground.w;
+      if (uUseMap > 1.5) {
+        // a coast that is a blur on the map becomes a line with bays and capes
+        wet = texture2D(uCloudsWater, vMapUv).g;
+        float crisp = uDetail * (1.0 - smoothstep(0.0008, 0.004, px));
+        float coast = smoothstep(0.42, 0.58, wet + 0.3 * fine);
+        float was = wet;
+        wet = mix(wet, coast, crisp);
+        col = mix(col, vec3(0.02, 0.055, 0.13), clamp(wet - was, 0.0, 1.0) * crisp);
+        col = mix(col, vec3(0.16, 0.17, 0.09), clamp(was - wet, 0.0, 1.0) * crisp * 0.8);
+      }
+      float patchy = uDetail > 0.5 ? closeUp(bent.zxy + 5.0, 21.0, px).w : 0.0;
+      col *= 1.0 + (0.22 * fine + 0.2 * patchy) * (1.0 - wet);
+      col = mix(col, col * vec3(1.08, 1.0, 0.88), clamp(patchy * 1.6, -0.7, 0.7) * (uUseMap > 1.5 ? 1.0 - wet : 0.3));
       // the maps carry their own shading, so only the fine grain is lit
-      bump = 0.004 * fine * (1.0 - wet);
+      rise = 0.16 * ground.xyz * (1.0 - wet);
+      if (uCraters > 0.0 && uDetail > 0.5) {
+        for (int i = 0; i < 4; i++) {
+          if (i > 1 && uDetail < 0.9) break;
+          float f = i == 0 ? 17.0 : i == 1 ? 43.0 : i == 2 ? 107.0 : 263.0;
+          float seen = 1.0 - smoothstep(0.03, 0.11, f * px);
+          if (seen <= 0.0) break;
+          vec4 c = craterAt(o * f + uSeedOff) * seen * min(1.0, 0.5 + uCraters);
+          rise += 0.2 * c.xyz;
+          col *= 1.0 + 0.16 * c.w;
+        }
+      }
     }
   } else if (uMode == 0) {
     // ---- solid surface: domain-warped fBm continents ----
@@ -659,6 +782,13 @@ void main() {
       emis += uEmissive * crack * 1.6 * pulse;
       col *= 1.0 - 0.6 * crack;
     }
+    if (uDetail > 0.5) {
+      vec4 near_ = closeUp(o + 0.02 * q, 34.0, px);
+      float blot = closeUp(o.yzx + 3.0, 21.0, px).w;
+      hl += 0.03 * near_.w;
+      rise = 0.16 * near_.xyz;
+      col *= 1.0 + 0.2 * near_.w + 0.16 * blot;
+    }
     // liquid
     float edge = min(fwidth(hl), 0.25) * 0.7 + 1e-4; // a coast finer than a pixel is a mix of land and water
     float sea = smoothstep(-edge, edge, uSea - hl);
@@ -674,6 +804,7 @@ void main() {
         col = mix(col, water, sea);
         wet = sea;
         bump = mix(bump, uSea, smoothstep(0.0, 0.04, depth));
+        rise *= 1.0 - sea;
       }
     }
     // polar ice
@@ -727,6 +858,7 @@ void main() {
   float ndl0 = dot(N0, L);
   // relief shows most where the light comes in low
   float ndl = dot(N, L) + clamp(slope * (1.0 - wet), -0.45, 0.45) * (1.0 - 0.8 * smoothstep(0.1, 0.75, ndl0));
+  ndl += facing(rise, o, vSun) * smoothstep(-0.05, 0.12, ndl0);
   // soft terminator, scattered light reddens it on planets with air
   float diff = clamp((ndl + 0.04) / 1.04, 0.0, 1.0) * smoothstep(-0.12, 0.08, ndl0);
   float term = exp(-sq(ndl0 / 0.18)) * min(uAtmStrength, 1.0);
@@ -818,21 +950,32 @@ varying vec3 vObj;
 varying vec3 vNormalW;
 varying vec3 vPosW;
 varying vec3 vSun;
+varying float vSize;
 ${NOISE_GLSL}
 ${RELIEF_GLSL}
+${CLOSE_GLSL}
 void main() {
   vec3 o = vObj;
   float slope = 0.0;
+  float px = length(fwidth(o));
+  vec4 heap = vec4(0.0);
+  if (uDetail > 0.5) {
+    vec3 pull = vec3(snoise(o * 31.0), snoise(o.zxy * 31.0), snoise(o.yzx * 31.0)) * 0.006;
+    heap = closeUp(o + pull, 48.0, px);
+  }
   vec3 p = o * 2.4 + uSeedOff.yzx * 1.7;
   // latitude-dependent drift and swirls
   vec3 w = vec3(fbm(p + vec3(uTime * 0.01, 0.0, 0.0), 3), fbm(p + vec3(4.1, 2.2, uTime * 0.008), 3), 0.0);
   float c = fbm(vec3(p.x, p.y * 1.8, p.z) + 0.7 * vec3(w.x, w.y, w.x * w.y), uDetail > 0.5 ? 6 : 4);
   float streak = fbm(vec3(o.x * 3.0, o.y * 18.0, o.z * 3.0) + uSeedOff, 3);
   float thr = (0.5 - uCover) * 0.55;
-  float a = smoothstep(thr, thr + 0.28, c + 0.15 * streak) * 0.92;
+  float a = smoothstep(thr, thr + 0.28, c + 0.15 * streak + 0.3 * heap.w) * 0.92;
   if (uUseMap > 1.5) {
     c = texture2D(uCloudsWater, vMapUv).r;
-    a = smoothstep(0.08, 0.85, c) * 0.95;
+    // from close by the blur of the map breaks up into heaps and threads with gaps between them
+    float crisp = uDetail * (1.0 - smoothstep(0.0008, 0.004, px));
+    c += heap.w * (0.25 + 0.55 * crisp) * smoothstep(0.02, 0.3, c);
+    a = smoothstep(mix(0.08, 0.2, crisp), mix(0.85, 0.62, crisp), c) * 0.95;
     slope = 0.9 * relief(o, vSun, c, texture2D(uCloudsWater, vMapUv + vec2(0.0012, 0.0)).r, texture2D(uCloudsWater, vMapUv + vec2(0.0, 0.0024)).r);
   }
   if (uCover >= 0.99) a = 0.92 + 0.08 * c;
@@ -840,10 +983,11 @@ void main() {
   vec3 L = normalize(uLightDir);
   vec3 V = normalize(cameraPosition - vPosW);
   float ndl = dot(N, L);
+  slope += 0.4 * facing(heap.xyz, o, vSun) * smoothstep(0.1, 0.5, c);
   float diff = clamp((ndl + 0.1) / 1.1, 0.0, 1.0);
-  diff *= 1.0 + clamp(slope, -0.4, 0.3) * (1.0 - 0.6 * smoothstep(0.2, 0.9, ndl));
+  diff *= 1.0 + clamp(slope, -0.5, 0.35) * (1.0 - 0.6 * smoothstep(0.2, 0.9, ndl));
   float shade = 0.8 + 0.2 * c;
-  vec3 col = uCloudColor * uLightColor * diff * shade;
+  vec3 col = uCloudColor * uLightColor * min(diff * 1.25, 0.94) * shade;
   col *= mix(vec3(1.0), vec3(1.0, 0.6, 0.4), exp(-sq(ndl / 0.15)) * 0.6);
   float edge = smoothstep(0.0, 0.25, dot(N, V));
   gl_FragColor = vec4(col, a * edge * 0.95);
@@ -1015,7 +1159,7 @@ export function planetMaterial(
       uStormDir: { value: stormDir(seed) },
       uWarp: { value: L.warp },
       uFreq: { value: L.freq },
-      uDetail: { value: opts.detail ?? 1 },
+      uDetail: { value: Math.min(FINE, opts.detail ?? 1) },
       uHits: { value: Array.from({ length: 10 }, () => new Vector4()) },
       uHot: { value: new Array<number>(10).fill(0) },
       uHurt: { value: 0 },
@@ -1024,6 +1168,10 @@ export function planetMaterial(
 }
 
 const ATM_RADIUS = 1.035;
+/** how much is added from close by: less on phones */
+const FINE = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches ? 0.8 : 1;
+/** the ground of these is young: hardly a crater on it */
+const SMOOTH = new Set(['Io', 'Europa', 'Titan', 'Triton', 'Enceladus', 'Venus', 'Pluto']);
 
 /** A planet with all of its layers: tilted group > spinning body (+clouds) + atmosphere shell + rings. */
 export class PlanetObject {
@@ -1059,7 +1207,7 @@ export class PlanetObject {
     const old = this.body.geometry;
     const g = new SphereGeometry(1, 144, 72);
     for (const m of [this.body, this.clouds, this.atmosphere]) if (m) m.geometry = g;
-    for (const m of [this.body, this.clouds]) if (m) (m.material as ShaderMaterial).uniforms.uDetail.value = 1;
+    for (const m of [this.body, this.clouds]) if (m) (m.material as ShaderMaterial).uniforms.uDetail.value = FINE;
     old.dispose();
   }
   private fine = false;
@@ -1075,7 +1223,7 @@ export class PlanetObject {
     opts: { solarName?: string; segments?: number; detail?: number; moon?: boolean } = {},
   ) {
     const segs = opts.segments ?? 128;
-    const detail = opts.detail ?? 1;
+    const detail = Math.min(FINE, opts.detail ?? 1);
     this.look = planetLook(cls, seed, opts.solarName);
     const map = opts.solarName ? solarMap(opts.solarName) : undefined;
     this.mapped = !!map;
@@ -1083,6 +1231,7 @@ export class PlanetObject {
       // haze and generated clouds would hide the map; Earth's clouds are real
       this.look.haze = 0;
       if (!map.cloudsWater) this.look.clouds = 0;
+      if (SMOOTH.has(opts.solarName ?? '')) this.look.craters = 0;
       if (map.ring) this.look.rings = { ...this.look.rings!, inner: 1.24, outer: 2.35 };
       this.look.atmStrength *= 0.7;
       if (opts.solarName === 'Titan') Object.assign(this.look, { atmosphere: [1.0, 0.68, 0.3], atmStrength: 0.9 });

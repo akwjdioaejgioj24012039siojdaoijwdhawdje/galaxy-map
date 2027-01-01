@@ -3,7 +3,7 @@ import { PLANET_CLASS_LABELS, planetSeed, solarTypeLabel } from '../core/planetC
 import { UNKNOWN, type InfoRow } from '../ui/infoPanel';
 import { el, factNodes, sidebar } from '../ui/plain';
 import { nameEl } from '../ui/names';
-import { moonCountText, moonOrbits, type Moon, type MoonOrbit } from '../data/moons';
+import { moonCountText, moonOrbits, moonTilt, type Moon, type MoonOrbit } from '../data/moons';
 import { disposeTree, StarGlow, teffColor } from './localSky';
 import { hasTail, periodDays, SMALL_KIND, type SmallBody } from '../data/smallBodies';
 import { planetLook, PlanetObject } from './planetMaterial';
@@ -12,7 +12,7 @@ import { isVoyager } from '../core/voyage';
 import { CraftObject, mirrorSpace } from './craft';
 import { EarthOrbit, goesRound } from './earthOrbit';
 import { loadSatellites, type Satellites } from '../data/satellites';
-import { CRAFT_DAY, lowOrbit, SITES } from '../data/spacecraft';
+import { CRAFT_DAY, CRAFT_M, lowOrbit, SITES, SPACECRAFT } from '../data/spacecraft';
 import { EARTH_PLACES } from '../data/places';
 import { LandingSites } from './landingSites';
 import { solarMap } from './solarMaps';
@@ -166,8 +166,6 @@ function describeCraft(b: SmallBody, c: NonNullable<SmallBody['craft']>): Planet
 }
 
 const EARTH_KM = 6371;
-/** Closest moon orbit drawn (planet radii): clear of the rings. */
-export const moonsFrom = (edge: number): number => Math.max(1.8, edge + 0.3);
 /** Outer edge of the rings as drawn; Saturn's follow its map. */
 export const ringEdge = (p: SysPlanet, outer = 1): number => (p.name === 'Saturn' && solarMap('Saturn')?.ring ? 2.35 : outer);
 /** Distance at which a moon's planet is drawn behind it, at its true apparent size. */
@@ -175,15 +173,25 @@ const PARENT_DIST = 300;
 const MOON_KM = 1737;
 const MOON_ORBIT_KM = 384_400;
 const STAR_DIST = 600;
+const STATION_KM = CRAFT_M.station / 1000;
+/** moons are never drawn smaller than this, as a radius in pixels */
+const MOON_PX = 1.7;
+
+/** Where the Death Star hangs over the Earth (radii from its middle) for someone who looks along `viewDir`: in front of the night, near the edge. */
+export const stationPlace = (viewDir: Vector3, out: Vector3): Vector3 => out.set(-viewDir.x, 0, -viewDir.z).normalize().applyAxisAngle(new Vector3(0, 1, 0), 1.05).setY(0.42).normalize().multiplyScalar(1 + 1000 / EARTH_KM);
 const AU_PER_RSUN = 0.00465047;
 
 /** Something in the planet view that can be clicked: a moon, or the planet behind the moon being visited. */
 interface Spot {
   /** name of the moon; '' for the planet */
   moon: string;
-  obj: PlanetObject;
+  obj: PlanetObject | CraftObject;
   size: number;
   orbit: MoonOrbit | null;
+  /** where a moon is when the page opens (rad) */
+  start?: number;
+  /** the Death Star, over the Earth */
+  craft?: true;
   label: HTMLElement;
   screen: { x: number; y: number; r: number; seen: boolean };
 }
@@ -250,7 +258,6 @@ export class PlanetView {
   /** the planet or moon being visited, on screen */
   private readonly disc = { x: 0, y: 0, r: 0 };
   /** angle of the moons at the time of arrival, and seconds since then */
-  private moonStart = 0;
   private moonTime = 0;
   private moonPace = 1;
   /** the moons stop where they are */
@@ -261,7 +268,7 @@ export class PlanetView {
   constructor(
     private readonly renderer: WebGLRenderer,
     private readonly camera: PerspectiveCamera,
-    private readonly handlers: { onBack(): void; onLand(): void; onFlyDown(): void; onPlace(id: string): void; onVisit(name: string): void; onHelm(): void; sky(): Texture; onStandBack(distance: number, from?: Vector3): void; onRoute(name: string): void },
+    private readonly handlers: { onBack(): void; onLand(): void; onFlyDown(): void; onPlace(id: string): void; onVisit(name: string): void; onHelm(): void; onWarm(o: Scene): Promise<void>; sky(): Texture; onStandBack(distance: number, from?: Vector3): void; onRoute(name: string): void },
   ) {
     this.panel = document.createElement('aside');
     this.panel.className = 'planet-panel';
@@ -299,15 +306,24 @@ export class PlanetView {
     this.small = small ?? null;
     this.maxDistance = 40;
     this.minDistance = small?.craft?.invented ? 1.3 : 1.15;
+    if (model.solar && this.name === 'Earth' && !small) {
+      const station = new CraftObject(SPACECRAFT.find((c) => c.craft.invented)!, false);
+      stationPlace(viewDir, station.group.position);
+      station.setLight(toStar, light);
+      station.face(viewDir);
+      this.scene.add(station.group);
+      this.addSpot('Death Star', 'Death Star', station, CRAFT_M.station / 1000 / EARTH_KM, null);
+      this.spots[this.spots.length - 1].craft = true;
+    }
     const near = small?.craft?.nearEarthKm;
     if (near) {
       // the Earth: right below, or for Webb a small ball next to the Sun
       const invented = !!small?.craft?.invented;
       const low = lowOrbit(small?.craft);
-      const parent = new PlanetObject('temperate-rocky', planetSeed('Earth'), { solarName: 'Earth', segments: low ? 256 : invented ? 128 : 48, detail: 1 });
-      parent.group.scale.setScalar(low ? PARENT_DIST : (PARENT_DIST * EARTH_KM) / near);
+      const parent = new PlanetObject('temperate-rocky', planetSeed('Earth'), { solarName: 'Earth', segments: low || invented ? 256 : 48, detail: 1 });
+      parent.group.scale.setScalar(low ? PARENT_DIST : invented ? EARTH_KM / STATION_KM : (PARENT_DIST * EARTH_KM) / near);
       if (low) parent.group.position.set(viewDir.x, 0, viewDir.z).normalize().multiplyScalar(0.34).setY(-1).normalize().multiplyScalar((PARENT_DIST * (EARTH_KM + near)) / EARTH_KM);
-      else if (invented) parent.group.position.set(viewDir.x, 0, viewDir.z).normalize().applyAxisAngle(new Vector3(0, 1, 0), 0.5).setY(0.14).normalize().multiplyScalar(PARENT_DIST);
+      else if (invented) parent.group.position.set(viewDir.x, 0, viewDir.z).normalize().applyAxisAngle(new Vector3(0, 1, 0), 0.5).setY(-0.75).normalize().multiplyScalar((EARTH_KM + near) / STATION_KM);
       else parent.group.position.copy(toStar).applyAxisAngle(new Vector3(0, 1, 0), 0.2).normalize().multiplyScalar(PARENT_DIST);
       this.toStar.y += low ? 0.55 : 0;
       this.toStar.normalize();
@@ -319,8 +335,9 @@ export class PlanetView {
         this.addSpot('', 'Earth', parent, parent.group.scale.x, null);
         // and the Moon at its true size and distance from it
         const moon = new PlanetObject('unknown-rocky', planetSeed('Moon'), { solarName: 'Moon', segments: 24, detail: 0, moon: true });
-        moon.group.scale.setScalar((PARENT_DIST * MOON_KM) / near);
-        moon.group.position.copy(parent.group.position).addScaledVector(this.away.crossVectors(toStar, new Vector3(0, 1, 0)).normalize(), (PARENT_DIST * MOON_ORBIT_KM) / near);
+        const unit = invented ? 1 / STATION_KM : PARENT_DIST / near;
+        moon.group.scale.setScalar(MOON_KM * unit);
+        moon.group.position.copy(parent.group.position).addScaledVector(this.away.crossVectors(toStar, new Vector3(0, 1, 0)).normalize(), MOON_ORBIT_KM * unit);
         moon.setLight(this.toStar, light);
         this.second = moon;
         this.scene.add(moon.group);
@@ -351,14 +368,15 @@ export class PlanetView {
     this.scene.add(planet.group);
     this.viewDistance = this.distanceFor(model, p, moon);
     this.moonRoot = new Group();
-    this.moonRoot.rotation.z = planet.look.tilt;
+    this.moonRoot.rotation.z = moonTilt(this.name, planet.look.tilt);
     this.scene.add(this.moonRoot);
-    // the first moon starts in front, to the right of the planet
-    this.moonStart = Math.atan2(-viewDir.z, -viewDir.x) - 0.45;
     this.moonTime = 0;
     this.moonsHeld = false;
     this.satellitesOn = remembered('satellites') !== 'off';
-    if (model.solar && !moon && !small) this.addMoons(p, planet.look.rings?.outer ?? 1, toStar, light);
+    if (model.solar && !moon && !small) {
+      this.addMoons(p, toStar, light);
+      this.spreadMoons(viewDir, planet.look.rings?.outer ?? 1);
+    }
     // the star at its (clamped) apparent size as seen from this planet
     const rStarAU = (model.star.radiusSun ?? 1) * AU_PER_RSUN;
     const ang = rStarAU / Math.max(p.drawA, 1e-4);
@@ -368,7 +386,7 @@ export class PlanetView {
     this.scene.add(this.star.group);
     this.info = {
       panel: small ? describeSmall(small, planet.mapped) : moon ? describeMoon(moon, planet.mapped) : describePlanet(p, model, planet.mapped),
-      moons: this.spots.length > 0 && !moon && !small,
+      moons: this.spots.some((s) => s.orbit) && !moon && !small,
       land: canLand(p, moon, model.solar ? p.name : undefined),
     };
     if (this.name === 'Earth' && model.solar && (this.wantSatellites || this.satellitesOn)) void this.putUpSatellites();
@@ -382,15 +400,13 @@ export class PlanetView {
     if (p.small) return hasTail(p.small) ? 6.5 : p.small.shape && p.small.shape[0] > 1.3 ? 4.6 : 3.8;
     const rings = planetLook(p.cls, p.seed, model.solar ? p.name : undefined).rings;
     const base = rings ? 5.4 : 3.2;
-    const orbits = model.solar ? moonOrbits(p.name, (p.radiusE ?? 1) * EARTH_KM, moonsFrom(ringEdge(p, rings?.outer)), 0.4) : [];
-    if (!orbits.length) return base;
-    return Math.max(base + 1.8, orbits[orbits.length - 1].orbit * 1.9) * Math.min(1.7, Math.max(1, 1.1 / this.camera.aspect));
+    return (rings ? base : model.solar ? 3.9 : base) * Math.min(1.7, Math.max(1, 1.1 / this.camera.aspect));
   }
 
   /** The body being visited: how it hangs in space, and what stands in its sky. */
   get visited(): { body: Object3D; spots: { name: string; at: Vector3 }[] } | null {
     if (!this.planet) return null;
-    return { body: this.planet.body, spots: this.spots.map((s) => ({ name: s.moon, at: s.obj.group.getWorldPosition(new Vector3()) })) };
+    return { body: this.planet.body, spots: this.spots.filter((s) => !s.craft).map((s) => ({ name: s.moon, at: s.obj.group.getWorldPosition(new Vector3()) })) };
   }
 
   /** Fill in and show the panel (the scene may be ready well before it is on screen). */
@@ -398,8 +414,8 @@ export class PlanetView {
     if (this.info) this.renderPanel(this.info.panel, this.info.moons, this.info.land);
   }
 
-  private addMoons(p: SysPlanet, edge: number, toStar: Vector3, light: Color): void {
-    const orbits = moonOrbits(p.name, (p.radiusE ?? 1) * EARTH_KM, moonsFrom(edge), 0.4);
+  private addMoons(p: SysPlanet, toStar: Vector3, light: Color): void {
+    const orbits = moonOrbits(p.name, (p.radiusE ?? 1) * EARTH_KM);
     for (const o of orbits) {
       const obj = new PlanetObject('unknown-rocky', planetSeed(o.moon.name), { solarName: o.moon.name, segments: 32, detail: 0, moon: true });
       if (o.moon.shape) obj.body.scale.set(...o.moon.shape);
@@ -417,7 +433,40 @@ export class PlanetView {
     }
   }
 
-  private addSpot(moon: string, name: string, obj: PlanetObject, size: number, orbit: MoonOrbit | null): void {
+  /** Start each moon where it can be seen on arrival: beside the planet, clear of its rings and of the other moons. */
+  private spreadMoons(viewDir: Vector3, edge: number): void {
+    const look = viewDir.clone().normalize();
+    const right = new Vector3().crossVectors(look, new Vector3(0, 1, 0)).normalize();
+    const up = new Vector3().crossVectors(right, look);
+    const tall = Math.tan((this.camera.fov * Math.PI) / 360);
+    const d = this.viewDistance;
+    const taken: [number, number][] = [];
+    for (const s of this.spots) {
+      if (!s.orbit) continue;
+      let best = s.orbit.phase;
+      let most = -Infinity;
+      let spot: [number, number] = [0, 0];
+      for (let k = 0; k < 120; k++) {
+        const a = s.orbit.phase + (k / 120) * Math.PI * 2;
+        const at = new Vector3(Math.cos(a) * s.orbit.orbit, 0, Math.sin(a) * s.orbit.orbit).applyEuler(this.moonRoot.rotation);
+        const far = at.dot(look) + d;
+        if (far < d * 0.4) continue;
+        // in halves of the height of the picture
+        const [x, y] = [at.dot(right) / far / tall, at.dot(up) / far / tall];
+        const clear = Math.hypot(x, y) - (edge > 1.3 && Math.abs(y) < 0.3 ? Math.min(edge, 1.6) : 1.15) / d / tall;
+        const inside = Math.min(0.5 * Math.max(0.8, this.camera.aspect) - Math.abs(x), 0.6 - Math.abs(y));
+        const apart = taken.reduce((m, [u, v]) => Math.min(m, Math.hypot((u - x) * 0.5, v - y)), 1);
+        const score = Math.min(0.06, clear) * 6 + Math.min(0, inside) * 5 + Math.min(0.14, apart) * 2;
+        if (score > most) {
+          [most, best, spot] = [score, a, [x, y]];
+        }
+      }
+      s.start = best;
+      taken.push(spot);
+    }
+  }
+
+  private addSpot(moon: string, name: string, obj: PlanetObject | CraftObject, size: number, orbit: MoonOrbit | null): void {
     const label = el('div', 'sys-label', name);
     label.style.display = 'none';
     this.labels.append(label);
@@ -511,7 +560,7 @@ export class PlanetView {
     this.hovered = -1;
     const onDisc = Math.hypot(this.disc.x - x, this.disc.y - y) < this.disc.r;
     this.spots.forEach((s, i) => {
-      if (onDisc && !s.orbit) return; // the visited moon covers its planet here
+      if (onDisc && !s.orbit && !s.craft) return; // the visited moon covers its planet here
       const d = Math.hypot(s.screen.x - x, s.screen.y - y);
       if (s.screen.seen && d < Math.max(16, s.screen.r + 6) && d < bestD) {
         bestD = d;
@@ -544,7 +593,7 @@ export class PlanetView {
   }
   /** The moons stand where they stood in the view that this one takes over from. */
   matchMoons(time: number): void {
-    this.moonStart = 0;
+    for (const s of this.spots) if (s.orbit) s.start = s.orbit.phase;
     this.moonTime = time;
   }
   get turn(): number {
@@ -554,7 +603,7 @@ export class PlanetView {
   /** The moon at these canvas coordinates ('' for the planet of the moon you are at), or null. */
   moonAt(x: number, y: number): string | null {
     if (Math.hypot(this.disc.x - x, this.disc.y - y) < this.disc.r) return null;
-    const s = this.spots.find((q) => q.screen.seen && Math.hypot(q.screen.x - x, q.screen.y - y) < Math.max(28, q.screen.r * 1.3));
+    const s = this.spots.find((q) => q.screen.seen && !q.craft && Math.hypot(q.screen.x - x, q.screen.y - y) < Math.max(28, q.screen.r * 1.3));
     return s ? s.moon : null;
   }
 
@@ -583,12 +632,12 @@ export class PlanetView {
       const dist = cam.position.distanceTo(at);
       const hidden = behindPlanet(cam.position, at);
       at.project(cam);
-      const seen = !hidden && at.z < 1 && at.z > -1;
+      const seen = !hidden && at.z < 1;
       const x = (at.x * 0.5 + 0.5) * w;
       const y = (-at.y * 0.5 + 0.5) * h;
       s.screen = { x, y, r: (s.size * pxPerUnit) / Math.max(dist, 1e-6), seen };
       // the name of a planet that is mostly behind its moon would land on the moon
-      const covered = !s.orbit && Math.hypot(x + s.screen.r + 30 - this.disc.x, y - this.disc.y) < this.disc.r + 40;
+      const covered = !s.orbit && !s.craft && Math.hypot(x + s.screen.r + 30 - this.disc.x, y - this.disc.y) < this.disc.r + 40;
       s.label.style.display = seen && !covered ? '' : 'none';
       s.label.style.transform = `translate(${x + s.screen.r + 6}px, ${y - 10}px)`;
       s.label.classList.toggle('hover', i === this.hovered);
@@ -603,11 +652,22 @@ export class PlanetView {
   }
 
   private placeMoons(): void {
+    // never smaller than a dot that can be found
+    const dot = (MOON_PX * 2 * Math.tan((this.camera.fov * Math.PI) / 360)) / Math.max(1, this.renderer.getSize(this.size).y);
     for (const s of this.spots) {
+      if (s.craft) this.nearStation(s, dot);
       if (!s.orbit) continue;
-      const a = this.moonStart + s.orbit.phase - this.moonTime * s.orbit.rate; // anticlockwise seen from the north, like the planets
+      const a = s.start! - this.moonTime * s.orbit.rate; // anticlockwise seen from the north, like the planets
       s.obj.group.position.set(Math.cos(a) * s.orbit.orbit, 0, Math.sin(a) * s.orbit.orbit);
+      s.obj.group.scale.setScalar(Math.max(s.size, dot * this.camera.position.distanceTo(s.obj.group.getWorldPosition(this.v))));
     }
+  }
+
+  private nearStation(s: Spot, dot: number): void {
+    const craft = s.obj as CraftObject;
+    const d = this.camera.position.distanceTo(craft.group.position);
+    craft.group.scale.setScalar(Math.max(s.size, dot * d));
+    craft.fit((s.size * MOON_PX) / (dot * d), () => mirrorSpace(this.renderer, this.handlers.sky), this.handlers.onWarm);
   }
 
   close(): void {
@@ -621,7 +681,10 @@ export class PlanetView {
       this.tail.dispose();
       this.tail = null;
     }
-    for (const s of this.spots) if (s.orbit) s.obj.dispose();
+    for (const s of this.spots) if (s.orbit || s.craft) {
+      if (s.craft) this.scene.remove(s.obj.group);
+      s.obj.dispose();
+    }
     this.spots = [];
     this.hovered = -1;
     this.labels.replaceChildren(this.ring);
@@ -718,7 +781,7 @@ export class PlanetView {
       ...factNodes(info.rows),
       ...(sites ? [sites.list()] : []),
       ...(land || craft ? [] : [el('p', 'note', 'There is no ground to land on: it is gas and cloud all the way down.')]),
-      ...(moons ? [el('p', 'note', 'Click a moon to visit it. Moons are drawn larger and closer than they are.')] : []),
+      ...(moons ? [el('p', 'note', 'Click a moon to visit it. Their sizes and distances are true; small ones show as a dot. Zoom out to see the far ones.')] : []),
       el('p', 'note', `${info.note}.`.replace('..', '.')),
     );
     this.panel.scrollTop = 0;

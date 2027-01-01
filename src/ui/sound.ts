@@ -329,6 +329,62 @@ export class Synth {
     this.ray = { gain, oscs, hiss };
   }
 
+  /** Something huge: the engines of the Death Star, and the deep tone of a world that fills the view. Both 0..1. */
+  rumble(power: number, near: number): void {
+    const { ctx } = this;
+    const t = ctx.currentTime;
+    let r = this.deep;
+    if (!r) {
+      if (power + near < 0.02) return;
+      const tone = (hz: number[], to: AudioNode): void => hz.forEach((f, i) => {
+        const o = ctx.createOscillator();
+        o.type = i ? 'sine' : 'triangle';
+        o.frequency.value = f;
+        o.connect(to);
+        o.start();
+        r!.all.push(o);
+      });
+      const gain = (to: AudioNode): GainNode => {
+        const g = ctx.createGain();
+        g.gain.value = 0;
+        g.connect(to);
+        return g;
+      };
+      const low = ctx.createBiquadFilter();
+      low.type = 'lowpass';
+      low.frequency.value = 90;
+      r = this.deep = { engine: gain(low), world: gain(this.out), low, all: [] };
+      low.connect(this.out);
+      tone([41, 41.6, 82.7], r.engine);
+      tone([55, 55.4, 82.5, 110.3], r.world);
+      const n = ctx.createBufferSource();
+      n.buffer = this.noise;
+      n.loop = true;
+      n.playbackRate.value = 0.3;
+      n.connect(r.engine);
+      n.start();
+      r.all.push(n);
+    }
+    r.engine.gain.setTargetAtTime(0.34 * power, t, 0.5);
+    r.low.frequency.setTargetAtTime(70 + 190 * power, t, 0.6);
+    r.world.gain.setTargetAtTime(0.045 * near * near, t, 0.9);
+    const quiet = power + near < 0.02;
+    if (!quiet) clearTimeout(this.deepEnd);
+    if (quiet && !this.deepEnding) {
+      this.deepEnd = window.setTimeout(() => {
+        for (const s of r.all) s.stop();
+        r.low.disconnect();
+        r.world.disconnect();
+        this.deep = null;
+        this.deepEnding = false;
+      }, 5000);
+    }
+    this.deepEnding = quiet;
+  }
+  private deep: { engine: GainNode; world: GainNode; low: BiquadFilterNode; all: AudioScheduledSourceNode[] } | null = null;
+  private deepEnd = 0;
+  private deepEnding = false;
+
   thunder(wait: number): void {
     const { ctx } = this;
     const at = ctx.currentTime + wait;
@@ -425,6 +481,10 @@ export class Sound {
 
   beam(on: boolean): void {
     if (this.playing || !on) this.synth?.beam(on);
+  }
+
+  rumble(power: number, near: number): void {
+    if (this.playing) this.synth?.rumble(power, near);
   }
 
   thunder(wait: number): void {

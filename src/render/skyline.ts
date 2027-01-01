@@ -1,3 +1,4 @@
+import { LOG_FC, logZ } from './depth';
 import { DynamicDrawUsage, Group, InstancedBufferAttribute, InstancedBufferGeometry, BufferAttribute, Mesh, Vector2, type ShaderMaterial } from 'three';
 import type { CityStyle } from './cityStyle';
 import { HEAD_F, HEAD_V, LIT, SHADOW_F } from './surfaceShaders';
@@ -27,7 +28,7 @@ ${HEAD_V}
 attribute vec3 aFace;
 attribute vec4 iPlace, iSize, iHue;
 uniform vec2 uRing; // m: nearer than this stand the detailed houses; from there on there is nothing
-uniform float logDepthBufFC;
+${LOG_FC}
 varying vec3 vP;
 flat varying vec3 vN;
 varying vec2 vWall;
@@ -48,7 +49,7 @@ void main() {
   vSize = iSize.z;
   vOwn = vec2(iSize.w, aFace.y);
   gl_Position = here > 0.0 ? projectionMatrix * viewMatrix * vec4(bent(p), 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
-  gl_Position.z = (log2(max(1e-6, 1.0 + gl_Position.w)) * logDepthBufFC - 1.0) * gl_Position.w;
+  gl_Position.z = ${logZ('gl_Position.w')} * gl_Position.w;
 }
 `;
 const F = /* glsl */ `

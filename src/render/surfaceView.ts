@@ -799,7 +799,7 @@ export class SurfaceView {
       this.turn.setFromEuler(new Euler(this.pitch, this.yaw, 0, 'YXZ'));
     } else if (this.aboard) {
       this.turn.setFromEuler(new Euler(flight.lookPitch, flight.lookYaw, Math.sin(flight.roll) * 0.3, 'YXZ'));
-      const back = (14.5 + 5 * Math.min(1, flight.speed / 500)) * this.ship!.design.back;
+      const back = (21 + 9 * Math.min(1, flight.speed / 500)) * this.ship!.design.back;
       const ship = new Vector3(flight.x, flight.y + 3.6, flight.z);
       const behind = new Vector3(0, 0, 1).applyQuaternion(this.turn);
       let room = back;
