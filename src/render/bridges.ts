@@ -486,9 +486,9 @@ function oneWorld(b: Bricks, ground: Ground): Solid[] {
   for (let i = 0; i < 4; i++) {
     const j = (i + 1) % 4;
     b.fan([lo[j], lo[i], hi[i]], [[30, 57], [0, 57], [15, 406]]);
-    b.fan([hi[i], hi[j], lo[j]].reverse(), [[15, 57], [30, 406], [0, 406]]);
+    b.fan([lo[j], hi[i], hi[j]], [[15, 57], [0, 406], [30, 406]]);
   }
-  b.small(1, [196, 202, 206]);
+  b.small(1, [150, 160, 170]);
   loft(b, hi, sq(417, 21.6, true));
   b.fan(sq(412, 21.5, true).reverse(), [[0, 0], [1, 0], [1, 1], [0, 1]]);
   const c = at(0, 0, 0);

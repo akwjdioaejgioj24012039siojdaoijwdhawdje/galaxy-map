@@ -79,6 +79,15 @@ describe('the ship', () => {
     fly(f, 30, { climb: -1 });
     expect(f.height).toBeGreaterThan(2);
   });
+  it('keeps its wings out of a higher roof beside it', () => {
+    // a roof 20 m high everywhere, and one of 23 m from 5 m to the right of the middle
+    const top = (x: number): number => (x > 5 ? 23 : 20);
+    const f = new Flight((x, _z, y = Infinity) => (top(x) <= y + 0.75 ? top(x) : 0), 30000, (x, _z, y) => y - 1 < top(x));
+    Object.assign(f, { state: 'flying', x: 0, z: 0, y: 23.2, yaw: 0 });
+    fly(f, 3);
+    expect(f.y).toBeGreaterThan(25.5);
+    expect(f.y).toBeLessThan(29);
+  });
   it('can leave for space within a minute', () => {
     const f = new Flight(() => 0, 16000);
     f.park(0, 0, 0);

@@ -3,8 +3,8 @@ import { mulberry32 } from '../gen/rng';
 import { Bricks, rim, type House } from './cityMesh';
 import type { CityStyle } from './cityStyle';
 
-/** Everything that sticks out of a building: cornices, balconies, dormers, chimneys, stairs, signs. Made only for buildings near you, and
- *  all of it made up, after the style of the city. */
+/** Everything that sticks out of a building, all of it made up, after the style of the city. What shows against the sky or from above (`crest`)
+ *  is made for a wide circle round you; balconies, dormers, pipes, signs and the small parts on roofs (`dress`) only for buildings near you. */
 
 type RGB = readonly number[];
 /** Is there open air at this place and height? */
@@ -74,25 +74,59 @@ const inside = (ps: Vector2[], x: number, z: number): boolean => {
   return on;
 };
 
+const trimOf = (h: House, style: CityStyle): RGB => {
+  const own = h.seed / 255;
+  return style.trim && h.kind === 0 ? tone(style.trim, 0.86 + 0.14 * ((own * 5) % 1)) : tone(h.wall, h.mat === 1 ? 0.95 : 1.06, h.mat === 1 ? 40 : 8);
+};
+const floorArea = (h: House): number => Math.abs(h.out.reduce((a, p, i) => a + h.out[(i + h.out.length - 1) % h.out.length].cross(p), 0)) / 2;
+const lottery = (h: House, k: number): (() => number) => mulberry32(((h.out[0].x * 73.1) | 0) ^ ((h.out[0].y * 179.3) | 0) ^ h.seed ^ k);
+const small = (h: House, area: number): boolean => h.eaves - h.ground < 2.6 || area < 14;
+/** how far a cornice comes out, 0 for none */
+const cornice = (h: House, style: CityStyle): number => {
+  const high = h.eaves - h.ground;
+  return ((h.seed / 255) * 43) % 1 < style.cornice && high > 5 ? Math.min(1.25, 0.6 + Math.max(1, Math.round(high / h.floor)) * 0.1) : 0;
+};
+
+/** What makes the outline of a town: low walls round the roofs, cornices, chimneys, the heads of stairs, coolers and tanks. */
+export function crest(b: Bricks, h: House, style: CityStyle): void {
+  const area = floorArea(h);
+  if (small(h, area)) return;
+  const high = h.eaves - h.ground;
+  const trim = trimOf(h, style);
+  const e = h.eaves;
+  if (!h.faced && !h.roof && h.kind !== 1 && h.kind !== 4) {
+    if (h.kind === 2) rim(b.small(0, h.wall), h.out, [[0.18, e - 0.3], [0.18, e + 1.08], [-0.26, e + 1.08], [-0.26, e]], tone(h.wall, 0.8, 40));
+    else {
+      const k = cornice(h, style);
+      if (k) rim(b.small(0, trim), h.out, [[0, e - 0.6 * k], [0.36 * k, e + 0.01], [0.04, e + 0.03]], trim);
+      // duller than the cornice: such a thin bright line would break up into dashes from afar
+      if (!h.mansard) rim(b.small(0, trim), h.out, [[0.04, e], [0.04, e + 0.85], [-0.28, e + 0.85], [-0.28, e]], tone(h.wall, 0.8));
+    }
+  }
+  if (h.kind === 0 && !h.faced) chimneys(b, h, style, area, trim, false);
+  if (!h.roof && !h.mansard && (h.kind === 0 || h.kind === 2 || h.faced) && !h.raised) roofTop(b, h, style, area, high, false);
+}
+
+/** The rest of it, for when you are near. */
 export function dress(b: Bricks, h: House, style: CityStyle, open: Open): void {
   const own = h.seed / 255;
   const lot = (k: number): number => (own * k) % 1;
-  const r = mulberry32(((h.out[0].x * 73.1) | 0) ^ ((h.out[0].y * 179.3) | 0) ^ h.seed);
-  const area = Math.abs(h.out.reduce((a, p, i) => a + h.out[(i + h.out.length - 1) % h.out.length].cross(p), 0)) / 2;
+  const r = lottery(h, 0);
+  const area = floorArea(h);
   const high = h.eaves - h.ground;
-  if (high < 2.6 || area < 14) return;
-  const trim = style.trim && h.kind === 0 ? tone(style.trim, 0.86 + 0.14 * lot(5)) : tone(h.wall, h.mat === 1 ? 0.95 : 1.06, h.mat === 1 ? 40 : 8);
-  if (h.faced) {
-    if (!h.roof && !h.raised) roofTop(b, h, style, r, area, high);
-    return;
+  if (small(h, area)) return;
+  const trim = trimOf(h, style);
+  if (!h.faced) {
+    if (h.kind === 0) {
+      house(b, h, style, open, r, trim, high, lot);
+      chimneys(b, h, style, area, trim, true);
+    } else if (h.kind === 2) glassTower(b, h, open, r, lot);
+    else if (h.kind === 1 && !h.roof) stoneHouse(b, h, style, high);
   }
-  if (h.kind === 0) house(b, h, style, open, r, trim, high, area, lot);
-  else if (h.kind === 2) glassTower(b, h, open, r, lot);
-  else if (h.kind === 1 && !h.roof) stoneHouse(b, h, style, high);
-  if (!h.roof && !h.mansard && (h.kind === 0 || h.kind === 2) && !h.raised) roofTop(b, h, style, r, area, high);
+  if (!h.roof && !h.mansard && (h.kind === 0 || h.kind === 2 || h.faced) && !h.raised) roofTop(b, h, style, area, high, true);
 }
 
-function house(b: Bricks, h: House, style: CityStyle, open: Open, r: () => number, trim: RGB, high: number, area: number, lot: (k: number) => number): void {
+function house(b: Bricks, h: House, style: CityStyle, open: Open, r: () => number, trim: RGB, high: number, lot: (k: number) => number): void {
   const { ground, eaves, floor: H } = h;
   const floors = Math.max(1, Math.round(high / H));
   // foot, a band over the shops, and the edge of the roof
@@ -100,14 +134,9 @@ function house(b: Bricks, h: House, style: CityStyle, open: Open, r: () => numbe
     rim(b.small(0, trim), h.out, [[0.07, h.foot], [0.07, ground + 0.45], [0, ground + 0.5]], tone(h.wall, 0.72));
     if (floors > 2) rim(b, h.out, [[0, ground + H - 0.02], [0.14, ground + H + 0.04], [0.16, ground + H + 0.2], [0, ground + H + 0.26]], trim);
   }
-  const proud = lot(43) < style.cornice && high > 5;
+  const k = cornice(h, style);
   if (h.roof === 3 || h.roof === 4 || h.roof === 1) rim(b.small(0, trim), h.out, [[0, eaves - 0.35], [0.34, eaves - 0.12], [0.38, eaves + 0.02], [0, eaves + 0.16]], tone(trim, 0.8));
-  else {
-    const wall = h.mansard || h.roof ? 0 : 0.85;
-    const k = proud ? Math.min(1.25, 0.6 + floors * 0.1) : 0;
-    const low: [number, number][] = proud ? [[0, eaves - 0.75 * k], [0.1 * k, eaves - 0.7 * k], [0.13 * k, eaves - 0.42 * k], [0.38 * k, eaves - 0.3 * k], [0.42 * k, eaves - 0.14 * k], [0.52 * k, eaves - 0.1 * k], [0.52 * k, eaves + 0.03]] : [[0, eaves - 0.12], [0.06, eaves - 0.1]];
-    rim(b.small(0, trim), h.out, wall ? [...low, [0.05, eaves + 0.06], [0.05, eaves + wall], [-0.24, eaves + wall], [-0.24, eaves]] : [...low, [0, eaves + 0.05]], proud ? trim : tone(h.wall, 0.94));
-  }
+  else if (k) rim(b.small(0, trim), h.out, [[0, eaves - 0.75 * k], [0.1 * k, eaves - 0.7 * k], [0.13 * k, eaves - 0.42 * k], [0.38 * k, eaves - 0.3 * k], [0.42 * k, eaves - 0.14 * k], [0.52 * k, eaves - 0.1 * k], [0.52 * k, eaves + 0.03], [0.04, eaves + 0.06]], trim);
   const balconies = lot(47) < style.balconies && floors > 1;
   const cooled = lot(53) < style.coolers;
   const solid = style.long && style.panels > 0.3;
@@ -149,8 +178,9 @@ function house(b: Bricks, h: House, style: CityStyle, open: Open, r: () => numbe
           f.rail((x + 0.5) * c - half, (x + 0.5) * c + half, k * H + sill, 0.8, 0.12, false);
         }
       } else {
-        const every = r() < 0.4 ? 1 : 2;
-        const from = Math.floor(r() * every);
+        // the same ones as the shader paints on houses farther off
+        const every = lot(37) < 0.4 ? 1 : 2;
+        const from = Math.floor(lot(89) * every);
         for (let k = 1; k < floors; k++) for (let x = from; x < n; x += every) one((x + 0.5) * c - half - 0.35, (x + 0.5) * c + half + 0.35, k, 0.85);
         // boxes with flowers on some of them
         for (let k = 1; k < Math.min(floors, 5); k++) for (let x = from; x < n; x += every) if (r() < 0.22) {
@@ -249,27 +279,34 @@ function house(b: Bricks, h: House, style: CityStyle, open: Open, r: () => numbe
       }
     }
   });
-  // chimneys stand on the walls between houses
-  if (lot(67) < style.chimneys && area > 30 && h.roof !== 2) {
-    const n = 1 + Math.floor(area / 160);
-    for (let i = 0; i < Math.min(n, 5); i++) {
-      const k = Math.floor(r() * h.out.length);
-      const [p, q] = [h.out[k], h.out[(k + 1) % h.out.length]];
-      const w = p.distanceTo(q);
-      if (w < 3) continue;
-      const t = q.clone().sub(p).divideScalar(w);
-      const a = 0.8 + r() * (w - 1.6);
-      const [x, z] = [p.x + t.x * a - t.y * 0.75, p.y + t.y * a + t.x * 0.75];
-      const long = Math.min(w * 0.5, 0.9 + 1.8 * r());
-      const base = h.mansard ? h.top - 1.4 : h.eaves - 0.1;
-      const top = h.top + 1.1 + 0.7 * r();
-      b.small(0, r() < 0.5 ? [146, 92, 72] : tone(h.wall, 0.86));
+}
+
+/** Chimneys stand on the walls between houses. `fine`: only their pots. */
+function chimneys(b: Bricks, h: House, style: CityStyle, area: number, trim: RGB, fine: boolean): void {
+  if (((h.seed / 255) * 67) % 1 >= style.chimneys || area <= 30 || h.roof === 2) return;
+  const r = lottery(h, 977);
+  const n = 1 + Math.floor(area / 160);
+  for (let i = 0; i < Math.min(n, 5); i++) {
+    const k = Math.floor(r() * h.out.length);
+    const [p, q] = [h.out[k], h.out[(k + 1) % h.out.length]];
+    const w = p.distanceTo(q);
+    if (w < 3) continue;
+    const t = q.clone().sub(p).divideScalar(w);
+    const a = 0.8 + r() * (w - 1.6);
+    const [x, z] = [p.x + t.x * a - t.y * 0.75, p.y + t.y * a + t.x * 0.75];
+    const long = Math.min(w * 0.5, 0.9 + 1.8 * r());
+    const base = h.mansard ? h.top - 1.4 : h.eaves - 0.1;
+    const top = h.top + 1.1 + 0.7 * r();
+    const red = r() < 0.5;
+    if (!fine) {
+      b.small(0, red ? [146, 92, 72] : tone(h.wall, 0.86));
       crate(b, x, base, z, long, top - base, 0.62, Math.atan2(t.y, t.x));
       b.small(0, tone(trim, 0.9));
       crate(b, x, top, z, long + 0.16, 0.14, 0.78, Math.atan2(t.y, t.x));
-      b.small(0, [176, 98, 66]);
-      for (let j = 0; j < Math.floor(long / 0.42); j++) turned(b, x + t.x * (j * 0.42 - long / 2 + 0.3), top + 0.14, z + t.y * (j * 0.42 - long / 2 + 0.3), [[0.13, 0], [0.1, 0.45], [0.13, 0.5], [0.07, 0.5]], 7);
+      continue;
     }
+    b.small(0, [176, 98, 66]);
+    for (let j = 0; j < Math.floor(long / 0.42); j++) turned(b, x + t.x * (j * 0.42 - long / 2 + 0.3), top + 0.14, z + t.y * (j * 0.42 - long / 2 + 0.3), [[0.13, 0], [0.1, 0.45], [0.13, 0.5], [0.07, 0.5]], 7);
   }
 }
 
@@ -344,9 +381,10 @@ function stoneHouse(b: Bricks, h: House, style: CityStyle, high: number): void {
   });
 }
 
-/** What stands on flat roofs: stairs, coolers, tanks, masts. */
-function roofTop(b: Bricks, h: House, style: CityStyle, r: () => number, area: number, high: number): void {
+/** What stands on flat roofs: stairs, coolers, tanks, masts. Once for the big parts, and once with `fine` for the small ones on them. */
+function roofTop(b: Bricks, h: House, style: CityStyle, area: number, high: number, fine: boolean): void {
   if (area < 60) return;
+  const r = lottery(h, 4421);
   let [x0, x1, z0, z1] = [Infinity, -Infinity, Infinity, -Infinity];
   for (const p of h.out) [x0, x1, z0, z1] = [Math.min(x0, p.x), Math.max(x1, p.x), Math.min(z0, p.y), Math.max(z1, p.y)];
   const long = h.out.reduce((best, p, i) => {
@@ -356,7 +394,7 @@ function roofTop(b: Bricks, h: House, style: CityStyle, r: () => number, area: n
   const turn = Math.atan2(long.y, long.x);
   const taken: [number, number, number][] = [];
   const place = (room: number): [number, number] | null => {
-    for (let i = 0; i < 14; i++) {
+    for (let i = 0; i < 24; i++) {
       const [x, z] = [x0 + r() * (x1 - x0), z0 + r() * (z1 - z0)];
       if (![[0, 0], [1, 1], [1, -1], [-1, 1], [-1, -1]].every(([a, c]) => inside(h.out, x + a * room, z + c * room) && !h.holes.some((o) => inside(o, x + a * room, z + c * room)))) continue;
       if (h.crown && [[0, 0], [1, 1], [1, -1], [-1, 1], [-1, -1]].some(([a, c]) => inside(h.crown!, x + a * room, z + c * room))) continue;
@@ -368,30 +406,36 @@ function roofTop(b: Bricks, h: House, style: CityStyle, r: () => number, area: n
   };
   const y = h.eaves;
   const at = place(2.4);
-  if (at) {
+  if (at && fine) {
+    b.small(1, [92, 98, 104]);
+    crate(b, at[0] - Math.sin(turn) * 1.3, y, at[1] + Math.cos(turn) * 1.3, 0.95, 2.05, 0.1, turn);
+  } else if (at) {
     // the head of the stairs, with a door
     b.small(0, tone(h.wall, 0.92));
     crate(b, at[0], y, at[1], 3.4, 2.7, 2.6, turn);
     b.small(0, [96, 94, 92]);
     crate(b, at[0], y + 2.7, at[1], 3.7, 0.15, 2.9, turn);
-    b.small(1, [92, 98, 104]);
-    crate(b, at[0] - Math.sin(turn) * 1.3, y, at[1] + Math.cos(turn) * 1.3, 0.95, 2.05, 0.1, turn);
   }
-  const coolers = Math.min(10, Math.floor(area / 170) + (high > 40 ? 3 : 1));
+  const coolers = Math.min(18, Math.floor(area / 150) + (high > 40 ? 3 : 1));
   for (let i = 0; i < coolers; i++) {
     const big = high > 40 || area > 900;
     const c = place(big ? 2 : 1);
-    if (!c) break;
+    if (!c) continue;
     const k = big ? 2 : 1;
-    b.small(7, [176, 178, 176]);
-    crate(b, c[0], y + 0.25, c[1], 1.5 * k, 0.9 * k, 1.1 * k, turn);
+    if (!fine) {
+      b.small(7, [176, 178, 176]);
+      crate(b, c[0], y + 0.25, c[1], 1.5 * k, 0.9 * k, 1.1 * k, turn);
+      continue;
+    }
     b.small(0, [70, 70, 72]);
     crate(b, c[0], y, c[1], 1.2 * k, 0.25, 0.9 * k, turn);
     turned(b, c[0], y + 0.25 + 0.9 * k, c[1], [[0.42 * k, 0], [0.42 * k, 0.16], [0.36 * k, 0.16], [0.34 * k, 0.04], [0.02, 0.06]], 12);
   }
   if (r() < style.tanks && high > 9) {
     const c = place(2.2);
-    if (c && style.escapes > 0) {
+    if (fine) {
+      // they are big enough to be there already
+    } else if (c && style.escapes > 0) {
       // staves of wood on iron legs, under a pointed lid
       b.small(1, [62, 58, 56]);
       for (const [a, d] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) crate(b, c[0] + a * 1.05, y, c[1] + d * 1.05, 0.16, 2.6, 0.16, 0);
@@ -400,23 +444,26 @@ function roofTop(b: Bricks, h: House, style: CityStyle, r: () => number, area: n
       turned(b, c[0], y + 2.68, c[1], [[1.5, 0], [1.46, 1.3], [1.42, 2.9]], 16);
       b.small(0, [84, 66, 54]);
       turned(b, c[0], y + 5.58, c[1], [[1.62, -0.05], [0.8, 0.75], [0.02, 1.3]], 16);
-      b.small(1, [50, 50, 52]);
-      for (const k of [0.4, 1.1, 1.8, 2.5]) turned(b, c[0], y + 2.68 + k, c[1], [[1.5, 0], [1.52, 0.03], [1.5, 0.06]], 16);
     } else if (c) {
-      const n = 1 + Math.floor(r() * 3);
+      const own = lottery(h, 31);
+      const n = 1 + Math.floor(own() * 3);
       for (let i = 0; i < n; i++) {
-        b.small(0, r() < 0.6 ? [34, 36, 40] : [210, 212, 208]);
-        turned(b, c[0] + (i - 1) * 1.35 * Math.cos(turn), y, c[1] + (i - 1) * 1.35 * Math.sin(turn), [[0.56, 0], [0.6, 0.2], [0.56, 0.4], [0.6, 0.6], [0.56, 0.8], [0.58, 1.05], [0.24, 1.3], [0.22, 1.4], [0.02, 1.42]], 12);
+        b.small(0, own() < 0.6 ? [34, 36, 40] : [210, 212, 208]);
+        turned(b, c[0] + (i - 1) * 1.35 * Math.cos(turn), y, c[1] + (i - 1) * 1.35 * Math.sin(turn), [[0.58, 0], [0.6, 0.55], [0.58, 1.05], [0.24, 1.3], [0.02, 1.42]], 9);
       }
     }
   }
   if (r() < 0.45 || high > 60) {
     const c = place(0.6);
-    if (c) {
-      const tall = 2.5 + 3 * r() + (high > 90 ? 9 : 0);
+    const long = r();
+    // thin masts can't be seen from afar, those of towers can
+    if (c && fine === high <= 60) {
+      const tall = 2.5 + 3 * long + (high > 90 ? 9 : 0);
       b.small(1, [150, 150, 152]);
-      crate(b, c[0], y, c[1], 0.09, tall, 0.09, turn);
-      for (const k of [0.62, 0.74, 0.86, 0.96]) crate(b, c[0], y + tall * k, c[1], 1.1 * (1.4 - k), 0.04, 0.04, turn);
+      // seen from far off on towers: a little thicker there, or it would break up into dashes
+      const w = high > 60 ? 0.4 : 0.09;
+      crate(b, c[0], y, c[1], w, tall, w, turn);
+      for (const k of [0.62, 0.74, 0.86, 0.96]) crate(b, c[0], y + tall * k, c[1], 1.1 * (1.4 - k) + 2 * (w - 0.09), w / 2, w / 2, turn);
       if (high > 60) {
         b.small(3, [255, 40, 30], 128);
         turned(b, c[0], y + tall, c[1], [[0.02, 0], [0.16, 0.12], [0.16, 0.26], [0.02, 0.38]], 7);
@@ -425,7 +472,7 @@ function roofTop(b: Bricks, h: House, style: CityStyle, r: () => number, area: n
   }
   // glass over the stairwell of a big house
   const s = area > 260 && r() < 0.5 ? place(2) : null;
-  if (s) {
+  if (s && !fine) {
     b.small(0, [150, 150, 146]);
     crate(b, s[0], y, s[1], 3.4, 0.5, 1.9, turn);
     b.small(2, [96, 122, 134]);

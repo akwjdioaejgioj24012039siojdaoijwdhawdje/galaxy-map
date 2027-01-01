@@ -645,7 +645,7 @@ export class City {
   show(mat: (v: string, f: string, extra?: object) => ShaderMaterial, u: Record<string, IUniform>): { near: ShaderMaterial; far: ShaderMaterial } {
     const s = styleOf(this.id);
     const taxi = s.taxi.map((v) => v / 255);
-    const uniforms_ = { ...u, uWindow: { value: new Vector4(s.window[0], s.window[1], s.window[2], s.window[3]) }, uShutters: { value: new Vector4(...s.shutters) }, uFrame: { value: new Color(...s.frame) }, uStone: { value: s.arches }, uTaxi: { value: new Vector4(taxi[0], taxi[1], taxi[2], s.taxis) } };
+    const uniforms_ = { ...u, uWindow: { value: new Vector4(s.window[0], s.window[1], s.window[2], s.window[3]) }, uShutters: { value: new Vector4(...s.shutters) }, uFrame: { value: new Color(...s.frame) }, uStone: { value: s.arches }, uBalcony: { value: new Vector4(s.balconies, s.long ? 1 : 0, s.long && s.panels > 0.3 ? 1 : 0, s.window[2]) }, uTrim: { value: new Vector3(...(s.trim ?? [200, 192, 176])).multiplyScalar(0.92 / 255) }, uTaxi: { value: new Vector4(taxi[0], taxi[1], taxi[2], s.taxis) } };
     const walls = (this.walls = mat(CITY_V, CITY_F, { uniforms: uniforms_ }));
     this.farWalls = mat(CITY_V, CITY_F, { uniforms: uniforms_, defines: { FAR: '' } });
     for (const b of this.pieces) {
@@ -663,7 +663,7 @@ export class City {
 
   /** Far blocks use a material that lets the graphics card skip what is hidden. */
   look(eye: { x: number; z: number }, up: number): void {
-    this.closeup.update(up < 260 ? eye : { x: 1e6, z: 0 });
+    this.closeup.update(up < 2500 ? eye : { x: 1e6, z: 0 }, up);
     for (const m of this.chunks) {
       const s = m.geometry.boundingSphere!;
       m.material = Math.hypot(s.center.x - eye.x, s.center.z - eye.z) - s.radius > 450 ? this.farWalls! : this.walls!;

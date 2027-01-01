@@ -33,11 +33,18 @@ describe('AdaptiveQuality', () => {
     expect(q.level).toBe(1);
     expect(run(q, 50, 120)).toBe(0);
   });
-  it('never goes back to a level that was too slow', () => {
+  it('tries a level that was too slow again, but less and less often', () => {
     const q = new AdaptiveQuality();
     run(q, (level) => (level === 0 ? 50 : 60), 300);
     expect(q.level).toBe(1);
-    expect(run(q, 60, 120)).toBe(0);
+    expect(run(q, (level) => (level === 0 ? 50 : 60), 600)).toBeLessThanOrEqual(6);
+  });
+  it('recovers after a slow spell, such as a city being built', () => {
+    const q = new AdaptiveQuality();
+    run(q, (level) => 25 + 8 * level, 40);
+    expect(q.level).toBeGreaterThan(1);
+    run(q, 60, 300);
+    expect(q.level).toBe(0);
   });
   it('steps down one level at a time to the lowest and stops there', () => {
     const q = new AdaptiveQuality();
@@ -60,6 +67,8 @@ describe('dots per point', () => {
   const low = QUALITY_LEVELS[QUALITY_LEVELS.length - 1];
   it('stay high enough on a small screen, and low on a large one', () => {
     expect(pixelRatio(low, 924, 284, 3)).toBeGreaterThan(1.2);
+    expect(pixelRatio(QUALITY_LEVELS[1], 924, 284, 3)).toBeGreaterThan(2.5);
+    expect(pixelRatio(QUALITY_LEVELS[1], 1536, 730, 1.25)).toBe(1.25);
     expect(pixelRatio(low, 1920, 1000, 2)).toBe(0.75);
     expect(pixelRatio(low, 924, 284, 1)).toBe(1);
   });

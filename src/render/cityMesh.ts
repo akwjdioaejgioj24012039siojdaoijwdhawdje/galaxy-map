@@ -243,7 +243,7 @@ export function raise(b: Bricks, s: Solid, ground: number, low: number, colours:
   b.colour = roof;
   if (s.gloss !== undefined) b.small(s.gloss, wall);
   const out = rings[0];
-  const house: House = { out, holes: rings.slice(1), ground, foot, eaves, top, kind: s.kind, mat, roof: s.roof, seed: b.seed, wall, cell, floor: floor / up, mansard, raised: s.low > 0, faced, crown: s.crown ? points(s.crown, false) : null };
+  const house: House = { out, holes: rings.slice(1), ground, foot, eaves, top: drawn || mansard ? top : eaves, kind: s.kind, mat, roof: drawn ? s.roof : 0, seed: b.seed, wall, cell, floor: floor / up, mansard, raised: s.low > 0, faced, crown: s.crown ? points(s.crown, false) : null };
   if (mansard) {
     // sheet metal, steep at first and nearly flat on top
     const [mid, up_] = [inset(out, 1.1)!, inset(out, 1.5)!];

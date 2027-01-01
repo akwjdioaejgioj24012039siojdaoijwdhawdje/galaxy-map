@@ -1,7 +1,7 @@
 import { type BufferGeometry, type Group, Matrix4, Mesh, Quaternion, type ShaderMaterial, Vector3 } from 'three';
 import type { PlaceData } from '../data/places';
 import { mulberry32 } from '../gen/rng';
-import { dress, type Open } from './cityDetails';
+import { crest, dress, type Open } from './cityDetails';
 import { Bricks, type House } from './cityMesh';
 import { bench, bin, bollard, bus, car, hydrant, lampPost, planter, trafficLight } from './cityProps';
 import { crossing, paint, Streets } from './cityStreets';
@@ -11,6 +11,8 @@ import type { Sight } from './sight';
 
 /** Side of a square that gets its details at one go, m. */
 const CELL = 66;
+/** Squares of this many on a side share the outlines of their roofs. */
+const PATCH = 2;
 /** Time for this in one frame, ms. */
 const BUDGET = 3.5;
 
@@ -33,6 +35,9 @@ export class Closeup {
   private readonly houses = new Map<string, House[]>();
   private readonly cells = new Map<string, Cell>();
   private readonly streets: Streets;
+  /** roofs for a wide circle round you */
+  private readonly patches = new Map<string, { mesh: Mesh | null; cx: number; cz: number }>();
+  private roofJob: Generator<void, void> | null = null;
   private job: { cell: Cell; work: Generator<void, void> } | null = null;
   private herds: Herd[] = [];
   private material: ShaderMaterial | null = null;
@@ -77,7 +82,11 @@ export class Closeup {
   private group!: Group;
 
   private reach(): number {
-    return 70 + 120 * this.share;
+    return 90 + 100 * this.share;
+  }
+  /** How far off houses still get what stands on their roofs, m. */
+  private roofs(): number {
+    return 320 + 300 * this.share;
   }
   /** Less for slow machines; `k` 0..1. */
   thin(k: number): void {
@@ -170,10 +179,65 @@ export class Closeup {
     }
   }
 
+  private *top(c: { mesh: Mesh | null; cx: number; cz: number }): Generator<void, void> {
+    const b = new Bricks();
+    for (let i = 0; i < PATCH; i++) for (let j = 0; j < PATCH; j++) for (const h of this.houses.get(`${c.cx * PATCH + i},${c.cz * PATCH + j}`) ?? []) {
+      crest(b, h, this.style);
+      yield;
+    }
+    if (!b.size) return;
+    c.mesh = new Mesh(b.geometry(), this.material!);
+    c.mesh.matrixAutoUpdate = false;
+    this.group.add(c.mesh);
+  }
+  /** Roofs, nearest first, out to `reach`. True when all of them are there. */
+  private crown(eye: { x: number; z: number }, reach: number, until: number): boolean {
+    const S = CELL * PATCH;
+    while (performance.now() < until) {
+      if (this.roofJob) {
+        if (this.roofJob.next().done) {
+          this.roofJob = null;
+          this.version++;
+        }
+        continue;
+      }
+      let best: [number, number, number] | null = null;
+      const n = Math.ceil(reach / S);
+      const [ex, ez] = [Math.floor(eye.x / S), Math.floor(eye.z / S)];
+      for (let i = -n; i <= n; i++) for (let j = -n; j <= n; j++) {
+        const d = Math.hypot((ex + i + 0.5) * S - eye.x, (ez + j + 0.5) * S - eye.z);
+        if (d < reach && (!best || d < best[2]) && !this.patches.has(`${ex + i},${ez + j}`)) best = [ex + i, ez + j, d];
+      }
+      if (!best) return true;
+      const c = { mesh: null, cx: best[0], cz: best[1] };
+      this.patches.set(`${c.cx},${c.cz}`, c);
+      this.roofJob = this.top(c);
+    }
+    return false;
+  }
+
   /** Works on the nearest square that isn't ready yet. True when all are. */
-  update(eye: { x: number; z: number }, budget = BUDGET): boolean {
+  update(eye: { x: number; z: number }, up: number, budget = BUDGET): boolean {
     if (!this.material) return true;
     const until = performance.now() + budget;
+    const wide = this.roofs();
+    for (const [k, c] of this.patches) {
+      if (Math.hypot((c.cx + 0.5) * CELL * PATCH - eye.x, (c.cz + 0.5) * CELL * PATCH - eye.z) < wide + CELL * PATCH * 2) continue;
+      if (!c.mesh && this.roofJob) continue; // perhaps the one being built
+      this.shed(c.mesh);
+      this.patches.delete(k);
+    }
+    // the roofs right round you come first, then the streets, then the other roofs
+    if (!this.crown(eye, Math.min(wide, 260), until)) return false;
+    const near = this.streetsOf(up < 260 ? eye : { x: 1e6, z: 0 }, until);
+    return near && this.crown(eye, wide, until);
+  }
+  private shed(m: Mesh | null): void {
+    if (!m) return;
+    this.group.remove(m);
+    m.geometry.dispose();
+  }
+  private streetsOf(eye: { x: number; z: number }, until: number): boolean {
     const reach = this.reach();
     const away = (cx: number, cz: number): number => Math.hypot((cx + 0.5) * CELL - eye.x, (cz + 0.5) * CELL - eye.z);
     for (const [k, c] of this.cells) if (away(c.cx, c.cz) > reach + CELL * 1.5) this.drop(k, c);
@@ -218,10 +282,7 @@ export class Closeup {
   }
   private drop(k: string, c: Cell): void {
     if (this.job?.cell === c) this.job = null;
-    if (c.mesh) {
-      this.group.remove(c.mesh);
-      c.mesh.geometry.dispose();
-    }
+    this.shed(c.mesh);
     this.cells.delete(k);
     this.changed = true;
   }
@@ -237,6 +298,9 @@ export class Closeup {
   }
 
   dispose(): void {
+    for (const c of this.patches.values()) this.shed(c.mesh);
+    this.patches.clear();
+    this.roofJob = null;
     for (const [k, c] of this.cells) this.drop(k, c);
     for (const h of this.herds) h.dispose();
   }

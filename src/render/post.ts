@@ -226,6 +226,23 @@ uniform mat3 uBack;    // from this view to the one a moment ago
 uniform vec4 uLens;    // how the camera projects: scale x, y and shift x, y
 uniform float uRush, uKeep;
 varying vec2 vUv;
+uniform vec2 uTexel;
+uniform float uEdges;
+/** Steps along an edge are smoothed by looking along it: cheap enough for a phone, where extra samples aren't. */
+vec3 even(vec3 m) {
+  vec3 k = vec3(0.299, 0.587, 0.114);
+  float nw = dot(texture2D(tMap, vUv + vec2(-1.0, 1.0) * uTexel).rgb, k), ne = dot(texture2D(tMap, vUv + uTexel).rgb, k);
+  float sw = dot(texture2D(tMap, vUv - uTexel).rgb, k), se = dot(texture2D(tMap, vUv + vec2(1.0, -1.0) * uTexel).rgb, k), o = dot(m, k);
+  float lo = min(o, min(min(nw, ne), min(sw, se))), hi = max(o, max(max(nw, ne), max(sw, se)));
+  if (hi - lo < max(0.03, hi * 0.1)) return m;
+  vec2 way = vec2(sw + se - nw - ne, nw + sw - ne - se);
+  float small = 1.0 / (min(abs(way.x), abs(way.y)) + max((nw + ne + sw + se) * 0.03, 0.008));
+  way = clamp(way * small, -8.0, 8.0) * uTexel;
+  vec3 a = 0.5 * (texture2D(tMap, vUv - way / 6.0).rgb + texture2D(tMap, vUv + way / 6.0).rgb);
+  vec3 b = 0.5 * a + 0.25 * (texture2D(tMap, vUv - way * 0.5).rgb + texture2D(tMap, vUv + way * 0.5).rgb);
+  float l = dot(b, k);
+  return l < lo || l > hi ? a : b;
+}
 vec2 smear() {
   vec2 at = vUv * 2.0 - 1.0;
   vec3 before = uBack * vec3((at + uLens.zw) / uLens.xy, -1.0);
@@ -238,6 +255,7 @@ vec2 smear() {
 void main() {
   float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
   vec3 c = min(texture2D(tMap, vUv).rgb, 1.0);
+  if (uEdges > 0.0) c = min(even(c), 1.0);
   if (uSmear > 0.0) {
     vec2 v = smear();
     if (dot(v, v) > 4e-7) {
@@ -267,7 +285,7 @@ void main() {
 `;
 
 export class Post {
-  /** 0 off, 1 without smooth edges, 2 everything */
+  /** 0 only even edges and colours, no glow; 1 everything, with edges evened out afterwards; 2 everything, with edges drawn four times as fine */
   level = 2;
   /** set while a view is taken through a lens with a focus */
   lens: Lens | null = null;
@@ -296,7 +314,7 @@ export class Post {
   private readonly bright = pass(BRIGHT, { uFrom: { value: 1 }, uPoints: { value: 0 } });
   private readonly down = pass(DOWN);
   private readonly up = pass(UP, { uGain: { value: 1 } }, true);
-  private readonly finish = pass(FINISH, { tGlow: { value: null }, uGlow: { value: 1 }, uContrast: { value: 0 }, uShade: { value: null }, uLight: { value: null }, uVivid: { value: 0 }, uCalm: { value: 0 }, tShafts: { value: null }, uShafts: { value: 0 }, uSmear: { value: 0 }, uBack: { value: new Matrix3() }, uLens: { value: [1, 1, 0, 0] }, uRush: { value: 0 }, uKeep: { value: 0 } });
+  private readonly finish = pass(FINISH, { tGlow: { value: null }, uGlow: { value: 1 }, uContrast: { value: 0 }, uShade: { value: null }, uLight: { value: null }, uVivid: { value: 0 }, uCalm: { value: 0 }, tShafts: { value: null }, uShafts: { value: 0 }, uSmear: { value: 0 }, uBack: { value: new Matrix3() }, uLens: { value: [1, 1, 0, 0] }, uRush: { value: 0 }, uKeep: { value: 0 }, uEdges: { value: 0 } });
   private readonly shafts = pass(SHAFTS, { uSunAt: { value: new Vector2() }, uWide: { value: 1 }, uFade: { value: 1 } });
   private readonly focus = pass(FOCUS_F, { tDepth: { value: null }, uFocus: { value: new Vector2() }, uFar: { value: 1 }, uMost: { value: 0 }, uTaps: { value: 30 } }, false, FOCUS_V);
   private readonly size = new Vector2();
@@ -311,8 +329,9 @@ export class Post {
   view(name: LookName, draw: () => void): void {
     const r = this.renderer;
     const lens = (name === 'ground' || name === 'earth') && this.lens && this.lens.blur > 0 ? this.lens : null;
-    if ((this.level < 1 && !lens && !this.onRaw) || this.busy || r.getRenderTarget()) return draw();
     const look: Look = LOOKS[name];
+    const plain = this.level < 1 && !lens && !this.onRaw;
+    if ((plain && (!look.smooth || name === 'space')) || this.busy || r.getRenderTarget()) return draw();
     this.sun = this.motion = this.mood = null;
     r.getDrawingBufferSize(this.size);
     this.fit(this.size.x, this.size.y, look.smooth && this.level > 1, !!lens);
@@ -329,20 +348,22 @@ export class Post {
         r.readRenderTargetPixels(picture, 0, 0, width, height, data);
         this.onRaw(data, width, height);
       }
-      this.glow(picture.texture, look);
+      if (!plain) this.glow(picture.texture, look);
     } finally {
       this.busy = false;
       r.setRenderTarget(null);
     }
     const u = this.finish.uniforms;
     u.tGlow.value = this.chain[0].texture;
-    u.uGlow.value = look.glow;
+    u.uGlow.value = plain ? 0 : look.glow;
+    u.uEdges.value = look.smooth && !this.smooth && name !== 'space' ? 1 : 0;
     u.uContrast.value = look.contrast;
     const mood = this.mood as Post['mood'];
     u.uShade.value = mood ? look.shade.map((v, i) => v * mood.shade[i]) : look.shade;
     u.uLight.value = mood ? look.light.map((v, i) => v * mood.light[i]) : look.light;
-    u.uShafts.value = this.light(look);
+    u.uShafts.value = plain ? 0 : this.light(look);
     u.tShafts.value = this.rays?.texture ?? null;
+    if (plain) this.motion = null;
     this.move();
     u.uVivid.value = look.vivid;
     u.uCalm.value = look.calm;

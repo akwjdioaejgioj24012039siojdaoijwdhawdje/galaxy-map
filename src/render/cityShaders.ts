@@ -296,6 +296,38 @@ vec3 mirrored(vec3 r) {
   }
   return mix(town, skyMirror(vec3(r.x, max(r.y, 0.02), r.z)), clear_);
 }
+uniform vec4 uBalcony; // share of houses with them, 1: along the whole wall, 1: with walls instead of railings, height of the sill
+uniform vec3 uTrim;
+/** Balconies painted on the wall, where the real ones are too far off to be built: floor, railing and shade (cityDetails.ts has the same ones). */
+void balconies(inout vec3 c, vec3 wall, vec3 lum, vec2 at, vec2 px, float size, float dist) {
+  float seen = smoothstep(45.0, 85.0, dist) * (1.0 - smoothstep(0.35, 1.1, size));
+  if (seen <= 0.0 || fract(vSeed * 47.0) >= uBalcony.x || at.y < 3.0) return;
+  float w = 2.5 + 1.3 * fract(vSeed * 5.0);
+  float y = at.y - (uBalcony.w < 0.2 ? uBalcony.w * 3.2 - 0.12 : 0.0);
+  float k = floor((y + 0.9) / 3.2);
+  y -= k * 3.2;
+  if (k < 1.0) return;
+  float id = floor(at.x / w), x = abs(at.x - (id + 0.5) * w);
+  float half_ = w * (uWindow.x + uWindow.y * fract(vSeed * 3.0));
+  float there = 1.0, tall = 1.0, across = 1.0;
+  if (uBalcony.y < 0.5) {
+    float every = fract(vSeed * 37.0) < 0.4 ? 1.0 : 2.0;
+    there = step(abs(mod(id - floor(fract(vSeed * 89.0) * every), every)), 0.1);
+    across = 1.0 - smoothstep(half_ + 0.35 - px.x, half_ + 0.35 + px.x, x);
+  } else if (uBalcony.z < 0.5 && k != 2.0) {
+    across = 1.0 - smoothstep(half_ - px.x, half_ + px.x, x);
+    tall = 0.0;
+  }
+  float on = seen * there * across;
+  float slab = bar(y, -0.2, 0.02, px.y) * tall, rail = bar(y, 0.02, 1.0, px.y), under = bar(y, -0.9, -0.2, px.y) * tall;
+  c *= 1.0 - 0.42 * on * under * (0.4 + 0.6 * clamp(lum.g, 0.0, 1.0));
+  c = mix(c, uTrim * lum * 0.95, on * slab);
+  if (uBalcony.z > 0.5) c = mix(c, wall * lum * 1.02, on * rail);
+  else {
+    float bars = mix(step(fract(at.x / 0.26), 0.45), 0.45, smoothstep(0.05, 0.13, px.x));
+    c = mix(c, vec3(0.03, 0.03, 0.035) + 0.05 * lum, on * rail * max(bars, bar(y, 0.93, 1.0, px.y)) * 0.8);
+  }
+}
 void main() {
   aboveWater(vP);
   float dist = length(vP - uEye);
@@ -424,8 +456,10 @@ void main() {
     // the ground floor is a lobby or shops: taller panes, with a band over them
     bool lobby = id.y == 0.0 && mat_ != 7.0 && vWall.y > -3.0;
     if (lobby) { P = min(P, 0.09); S = 0.1; }
-    float pier = P > 0.0 ? mix(1.0 - bar(f.x, P, 1.0 - P, e.x), 2.0 * P, melt.x) : 0.0;
-    float sill = mix(1.0 - bar(f.y, S, 1.01, e.y), S, melt.y);
+    // thinner than a pixel: paler instead, or they would break up into dashes
+    vec2 thin_ = min(vec2(1.0), vec2(2.0 * P, S) / max(e, 1e-4));
+    float pier = P > 0.0 ? mix((1.0 - bar(f.x, P, 1.0 - P, e.x)) * thin_.x, 2.0 * P, melt.x) : 0.0;
+    float sill = mix((1.0 - bar(f.y, S, 1.01, e.y)) * thin_.y, S, melt.y);
     // every dozen floors a band of louvres, where the machines are
     float plant = mat_ == 7.0 || mat_ == 6.0 ? 0.0 : step(mod(id.y + floor(vSeed * 11.0), 17.0), 0.5) * step(6.0, id.y) * (1.0 - melt.y);
     vec3 under = mat_ == 0.0 ? vec3(0.2, 0.205, 0.215) + 0.12 * vPaint : mat_ == 1.0 ? vPaint * 0.62 : mat_ == 5.0 ? vPaint * 0.45 : vPaint * 0.94;
@@ -453,7 +487,7 @@ void main() {
     gOpen *= 1.0 - 0.3 * (1.0 - pier) * (1.0 - melt.x) * step(0.1, deep);
     float edge = (bar(f.x, P - 0.05, P + 0.015, e.x) - bar(f.x, 1.0 - P - 0.015, 1.0 - P + 0.05, e.x)) * (1.0 - melt.x) * step(0.01, P);
     n = normalize(n + side * edge * 0.7);
-    mirror = glass * (mat_ == 5.0 || mat_ == 1.0 ? 0.92 : 0.7) * (1.0 - 0.6 * blind) + (mat_ == 1.0 || mat_ == 7.0 ? 0.18 : 0.0) * (1.0 - glass);
+    mirror = glass * (mat_ == 5.0 || mat_ == 1.0 ? 0.92 : 0.7) * (1.0 - (mat_ == 5.0 || mat_ == 1.0 ? 0.12 : 0.45) * blind) + (mat_ == 1.0 || mat_ == 7.0 ? 0.18 : 0.0) * (1.0 - glass);
     shine = mix(mat_ == 1.0 || mat_ == 7.0 ? 0.8 : 0.1, 1.0, glass); gloss = mix(0.34, 0.14, glass);
     // lights after dark, in fewer and bigger dots the farther off
     float many_ = max(log2(max(e.x, e.y) * 1.5), 0.0), some = exp2(floor(many_));
@@ -694,6 +728,7 @@ void main() {
           c0 = mix(c0, g, pane * open);
         }
         c0 += col * vec3(1.0, 0.72, 0.42) * (1.0 - day) * 0.3 * exp(-max(vWall.y, 0.0) / 16.0) * (1.0 - open);
+        if (house) balconies(c0, col0, light(n0, shade0) + bounced(shade0) * open0, at, px, size, dist);
         near_ = c0 * (1.0 - 0.25 * uWet * (1.0 - open));
         if (blur <= 0.0) {
           gl_FragColor = vec4(shoulder(haze(near_, vP, dist)), 1.0);
@@ -738,6 +773,7 @@ void main() {
   c += glow;
   // the glow of the streets on the lower floors
   c += col * vec3(1.0, 0.72, 0.42) * (1.0 - day) * 0.3 * exp(-max(vWall.y, 0.0) / 16.0) * (roof || kind == 5.0 ? 0.0 : 1.0);
+  if (kind == 0.0 && !roof && nearer < 1.0) balconies(c, vPaint, light(flat_n, shade) + bounced(shade) * gOpen, vWall, px, size, dist);
   c = mix(c, near_, nearer);
   gl_FragColor = vec4(shoulder(haze(c, vP, dist)), 1.0);
   #ifndef FAR

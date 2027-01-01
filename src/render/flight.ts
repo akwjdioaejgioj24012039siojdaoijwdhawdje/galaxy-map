@@ -161,7 +161,22 @@ export class Flight {
       if (this.lookPitch < 0) this.lookPitch *= Math.exp(-dt * 3);
       this.y = Math.max(this.y, this.ground(this.x, this.z, over) + 2.5);
     }
+    if (this.wall) this.float(dt);
     return false;
+  }
+
+  /** Keeps wings, nose and tail out of roofs that are a little higher than the one under the middle of the ship. Over a street it does nothing. */
+  private float(dt: number): void {
+    const under = this.ground(this.x, this.z, this.y);
+    if (this.y - under > 7 || this.lookPitch < -0.3) return;
+    const [s, c] = [Math.sin(this.yaw) * 6, Math.cos(this.yaw) * 6];
+    let roof = -Infinity;
+    for (const [x, z] of [[-s, -c], [s, c], [c, -s], [-c, s]]) {
+      const h = this.ground(this.x + x, this.z + z, this.y + 3);
+      if (h < under + 4) roof = Math.max(roof, h);
+    }
+    const low = roof + 3.4 - this.y;
+    if (low > 0) this.y += Math.min(low, 9 * dt);
   }
 
   /** Among buildings: slide along a wall, slow down for it, and rise until there is a way over it. */

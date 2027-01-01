@@ -83,6 +83,7 @@ function anvil(h: Hull): void {
   const r = mulberry32(411);
   const PALE: RGB = [0.36, 0.36, 0.37];
   h.loft('z', BODY, [slice(-128, 0, 0, 30, 10), slice(-90, 0, 0, 38, 15), slice(-30, 0, 0, 46, 20), slice(60, 0, 0, 54, 23), slice(150, 0, 0, 56, 25), slice(180, 0, 0, 48, 21)], PALE, PAINT, { smooth: 3 });
+  h.loft('z', BODY, [slice(179, 0, 0, 46, 20), slice(188, 0, 0, 42, 17)], DARK);
   // armour laid over it, in steps
   h.loft('z', BODY, [slice(-62, 0, 1.5, 34, 20.5), slice(28, 0, 2, 42, 23.5)], IRON);
   h.loft('z', BODY, [slice(40, 0, 2, 46, 25), slice(138, 0, 2, 48, 27.5)], IRON);
