@@ -2,6 +2,7 @@ import { DynamicDrawUsage, Group, InstancedBufferAttribute, InstancedBufferGeome
 import type { Town } from '../data/earth';
 import { Bricks } from './cityMesh';
 import type { CityStyle } from './cityStyle';
+import { frontOf } from './fronts';
 import { HOUSE_KINDS, houseShapes } from './houseShapes';
 import { noiseVolume } from './noiseTexture';
 
@@ -58,10 +59,10 @@ export const density = (x: number, z: number, t: Quarter): number =>
   1 - smooth(0.62, 1, Math.hypot(x - t.x, z - t.z) / t.radius + 0.75 * (noise(x / (t.radius * 1.1), z / (t.radius * 1.1), t.own) - 0.5));
 
 /** 0..1: how much of a big city it is. */
-export const bigness = (q: Pick<Quarter, 'people'>): number => Math.min(1, Math.max(0, Math.log10(Math.max(1, q.people / 90)) * 0.55));
+export const bigness = (q: Pick<Quarter, 'people' | 'town'>, tall = 1): number =>
+  Math.min(1, Math.max(0, Math.log10(Math.max(1, q.people / 90)) * 0.55)) * (!q.town && tall < 0.2 ? 0.35 : 1); // round Rome or Giza nothing overlooks the old middle
 
-export interface Flat { u: number; v: number; w: number; h: number; d: number; seed: number; wall: readonly number[]; glass: boolean }
-const GLASS = [[96, 116, 132], [120, 128, 134], [82, 98, 116], [146, 150, 152]] as const;
+export interface Flat { u: number; v: number; w: number; h: number; d: number; seed: number; wall: readonly number[]; glass: boolean; face: number }
 /** Blocks of flats and offices, more of them in the middle of big towns: two on a block, or none. Seen from afar (skyline.ts) they are the same. */
 export function flats(bi: number, bj: number, big: number, centre: number, style: Pick<CityStyle, 'tall' | 'houses'>): Flat[] {
   // the centre of a city of millions has towers everywhere in the world
@@ -70,6 +71,7 @@ export function flats(bi: number, bj: number, big: number, centre: number, style
   return [0, 1].map((k) => {
     const r = plot(bi * 2 + k, bj, 4);
     const glass = tall > 0.4 && r > 0.68;
+    const front = frontOf(glass, glass ? 0.12 : 0.2, plot(bi * 2 + k, bj, 15), plot(bi, bj, 5 + k), style.houses);
     return {
       u: bi * BLOCK[0] + 29 + 46 * k,
       v: bj * BLOCK[1] + 34,
@@ -77,8 +79,9 @@ export function flats(bi: number, bj: number, big: number, centre: number, style
       h: 17 + r * 14 + tall * (r * r * 90 * big * centre + 14 * big + 190 * big * r ** 4 * smooth(0.6, 0.97, centre)),
       d: 26 + 16 * plot(bi, bj, 9 + k),
       seed: r,
-      wall: glass ? GLASS[Math.floor(plot(bi, bj, 5 + k) * 4)] : pick(style.houses, plot(bi, bj, 5 + k)),
+      wall: front.ink,
       glass,
+      face: front.face,
     };
   });
 }
@@ -331,7 +334,7 @@ export class TownHouses {
       lo = Math.min(lo, y);
       hi = Math.max(hi, y + h + Math.max(top, 4));
     };
-    const big = bigness(q);
+    const big = bigness(q, this.style.tall);
     for (let bi = pi * PIECE[0]; bi < (pi + 1) * PIECE[0]; bi++)
       for (let bj = pj * PIECE[1]; bj < (pj + 1) * PIECE[1]; bj++) {
         const [u0, v0] = [bi * BLOCK[0], bj * BLOCK[1]];
@@ -352,7 +355,7 @@ export class TownHouses {
         high.forEach((t, k) => {
           const spot = land.seen?.(...world(t.u, t.v));
           if (spot && spot[3] !== 1) return;
-          put(plot(bi, bj, 13 + k) < 0.55 ? 5 : 6, t.u, t.v, ground(t.u, t.v), t.w, t.h, t.d, 3.2, t.wall, [128, 124, 118], t.seed, t.glass ? 2 : 48);
+          put(plot(bi, bj, 13 + k) < 0.55 ? 5 : 6, t.u, t.v, ground(t.u, t.v), t.w, t.h, t.d, 3.2, t.wall, [128, 124, 118], t.seed, 6 + 16 * t.face);
         });
         for (let i = 0; i < LOTS[0]; i++)
           for (let j = 0; j < LOTS[1]; j++) {

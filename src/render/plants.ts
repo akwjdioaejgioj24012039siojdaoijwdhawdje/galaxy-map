@@ -116,15 +116,16 @@ export class Plants {
     const kinds = plantKinds(g.seed, g.homely);
     if (g.kinds) [kinds[0], kinds[1]] = g.kinds;
     const r = mulberry32(g.seed ^ 0x77aa11);
+    const home = g.homely ? { HOMELY: '' } : {};
     const layer = (tall: boolean, cell: number, reach: number, max: number, perCell: number): Layer => {
-      const m = material(PLANT_V, PLANT_F, { side: DoubleSide, defines: { LEAVES: '' }, uniforms: { ...uniforms, uReach: { value: cell * reach }, uSwing: { value: tall ? 0.0011 : 0.022 } } });
+      const m = material(PLANT_V, PLANT_F, { side: DoubleSide, defines: { LEAVES: '', ...home }, uniforms: { ...uniforms, uReach: { value: cell * reach }, uSwing: { value: tall ? 0.0011 : 0.022 } } });
       const shapes: BufferGeometry[] = [];
       // two different plants of each kind, so that a forest is not one tree over and over
       for (let i = tall ? 0 : 2; i < (tall ? 2 : 4); i++) for (let v = 0; v < 2; v++) shapes.push(plantShape(kinds[i], colours[i], r));
       let card: ShaderMaterial | null = null;
       if (tall) {
         this.cards = new Impostors(renderer, shapes);
-        card = material(CARD_V, PLANT_F, { side: DoubleSide, defines: { CARD: '', SIDES: SIDES.toFixed(1) }, uniforms: { ...m.uniforms, uSheet: { value: this.cards.colour }, uFacing: { value: this.cards.facing } } });
+        card = material(CARD_V, PLANT_F, { side: DoubleSide, defines: { CARD: '', ...home, SIDES: SIDES.toFixed(1) }, uniforms: { ...m.uniforms, uSheet: { value: this.cards.colour }, uFacing: { value: this.cards.facing } } });
       }
       const herds = shapes.map((g, k) => new Herd(compact(g), m, max, card && { shape: this.cards!.card(k), material: card, from: CARDS_FROM }, scene));
       return { cell, reach, max, perCell, tall, herds, cells: new Map(), at: '' };

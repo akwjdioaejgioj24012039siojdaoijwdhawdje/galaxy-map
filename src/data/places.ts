@@ -44,6 +44,20 @@ export interface Solid {
   /** numbers in `colours`; 0: unknown */
   wall: number;
   cover: number;
+  /** What is added here to the map of a place, for buildings that get a front of their own (facades in cityShaders.ts). */
+  /** you bump into it, but something better is drawn in its place */
+  ghost?: boolean;
+  /** which front: 0 stone piers, 1 thin fins, 2 bands, 3 deep small windows, 4 a frame of concrete, 5 dark glass, 6 balconies, 7 bare panels */
+  face?: number;
+  /** m from pier to pier */
+  bay?: number;
+  ink?: readonly number[];
+  /** all of one skin like this, walls and roof (the small things of cityShaders.ts) */
+  gloss?: number;
+  /** 0..1, the same for all parts of one building */
+  kin?: number;
+  /** the outline of a storey that was put on its roof */
+  crown?: Ring;
 }
 export interface StreetLines {
   /** 0 road, 1 path, 2 rails */

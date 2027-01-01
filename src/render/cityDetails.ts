@@ -82,6 +82,10 @@ export function dress(b: Bricks, h: House, style: CityStyle, open: Open): void {
   const high = h.eaves - h.ground;
   if (high < 2.6 || area < 14) return;
   const trim = style.trim && h.kind === 0 ? tone(style.trim, 0.86 + 0.14 * lot(5)) : tone(h.wall, h.mat === 1 ? 0.95 : 1.06, h.mat === 1 ? 40 : 8);
+  if (h.faced) {
+    if (!h.roof && !h.raised) roofTop(b, h, style, r, area, high);
+    return;
+  }
   if (h.kind === 0) house(b, h, style, open, r, trim, high, area, lot);
   else if (h.kind === 2) glassTower(b, h, open, r, lot);
   else if (h.kind === 1 && !h.roof) stoneHouse(b, h, style, high);
@@ -355,6 +359,7 @@ function roofTop(b: Bricks, h: House, style: CityStyle, r: () => number, area: n
     for (let i = 0; i < 14; i++) {
       const [x, z] = [x0 + r() * (x1 - x0), z0 + r() * (z1 - z0)];
       if (![[0, 0], [1, 1], [1, -1], [-1, 1], [-1, -1]].every(([a, c]) => inside(h.out, x + a * room, z + c * room) && !h.holes.some((o) => inside(o, x + a * room, z + c * room)))) continue;
+      if (h.crown && [[0, 0], [1, 1], [1, -1], [-1, 1], [-1, -1]].some(([a, c]) => inside(h.crown!, x + a * room, z + c * room))) continue;
       if (taken.some(([a, c, s]) => Math.hypot(a - x, c - z) < s + room * 1.4)) continue;
       taken.push([x, z, room * 1.4]);
       return [x, z];

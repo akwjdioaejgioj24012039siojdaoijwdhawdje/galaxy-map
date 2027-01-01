@@ -3,7 +3,7 @@ import type { PlaceData } from '../data/places';
 import { mulberry32 } from '../gen/rng';
 import { dress, type Open } from './cityDetails';
 import { Bricks, type House } from './cityMesh';
-import { bench, bin, bollard, car, hydrant, lampPost, planter, trafficLight } from './cityProps';
+import { bench, bin, bollard, bus, car, hydrant, lampPost, planter, trafficLight } from './cityProps';
 import { crossing, paint, Streets } from './cityStreets';
 import type { CityStyle } from './cityStyle';
 import { Herd, type Member } from './herd';
@@ -71,6 +71,7 @@ export class Closeup {
     this.herds = [
       herd(420, () => car('saloon', true), () => car('saloon', false)), herd(300, () => car('hatch', true), () => car('hatch', false)), herd(160, () => car('van', true), () => car('van', false)),
       herd(260, () => lampPost(old, true), () => lampPost(old, false)), herd(90, trafficLight), herd(160, bench), herd(160, bin), herd(260, bollard), herd(60, hydrant), herd(120, planter),
+      herd(60, () => bus(this.style.bus, this.style.decks, true), () => bus(this.style.bus, this.style.decks, false), 70), herd(260, () => car('suv', true), () => car('suv', false)),
     ];
   }
   private group!: Group;
@@ -118,6 +119,8 @@ export class Closeup {
     };
     const poor = style.tanks > 0.55 && style.coolers >= 0.4 && style.signs < 0.3 && !style.escapes; // fewer benches and lights there
     let n = 0;
+    // the last one in each lane, so that nobody stands in the back of a bus
+    const lane = [0, 1, 2].map(() => ({ line: null as unknown, i: 0 }));
     for (const p of streets.pieces(c.cx, c.cz)) {
       const turn = Math.atan2(-p.tz, p.tx);
       for (const side of [-1, 1]) {
@@ -130,13 +133,18 @@ export class Closeup {
           const [x, z] = at(w - 1.15);
           if (r() < 0.5 && !streets.onRoad(x, z, p.line, 5) && this.free(x, z)) {
             const k = r();
-            put(k < 0.5 ? 0 : k < 0.85 ? 1 : 2, x, z, way + (r() - 0.5) * 0.04, { top: 2, wide: 2.6, r: 0.75, length: 2.4 });
+            put(k < 0.38 ? 0 : k < 0.62 ? 1 : k < 0.87 ? 11 : 2, x, z, way + (r() - 0.5) * 0.04, { top: 2, wide: 2.6, r: 0.75, length: 2.4 });
           }
         }
         // someone waiting or driving on the wider ones
-        if (p.width >= 9 && r() < 0.1) {
+        if (p.width >= 9 && r() < 0.13 && (p.line !== lane[side + 1].line || Math.abs(p.i - lane[side + 1].i) > 1)) {
           const [x, z] = at(w * 0.42);
-          if (!streets.onRoad(x, z, p.line, 6)) put(r() < 0.7 ? 0 : 2, x, z, way, { top: 2, wide: 2.6, r: 0.75, length: 2.4 }, r() < 0.5 ? r() * style.taxis : r());
+          const big = p.width >= 10 && r() < 0.24;
+          if (!streets.onRoad(x, z, p.line, big ? 8 : 6)) {
+            lane[side + 1] = { line: p.line, i: p.i };
+            if (big) put(10, x, z, way, { top: style.decks === 2 ? 4.4 : 3.3, wide: 6, r: 1.3, length: 8.4 });
+            else put(r() < 0.7 ? 0 : 2, x, z, way, { top: 2, wide: 2.6, r: 0.75, length: 2.4 }, r() < 0.5 ? r() * style.taxis : r());
+          }
         }
         const out = w + 0.75;
         const [x, z] = at(out);
@@ -200,8 +208,10 @@ export class Closeup {
       for (const c of this.cells.values())
         for (const p of c.props) {
           this.herds[p.herd].add(p);
-          const [a, b] = [p.m.elements[0] * p.length * 0.6, p.m.elements[2] * p.length * 0.6];
-          for (const s of p.length ? [-1, 0, 1] : [0]) this.near.push({ x: p.x + a * s, y: p.top - 0.4, z: p.z + b * s, r: p.r });
+          // circles close enough together that nobody fits through a bus
+          const n = p.length ? Math.ceil(p.length / p.r / 2) : 0;
+          const far = Math.max(p.length * 0.6, p.length - p.r);
+          for (let s = -n; s <= n; s++) this.near.push({ x: p.x + (n && (p.m.elements[0] * far * s) / n), y: p.top - 0.4, z: p.z + (n && (p.m.elements[2] * far * s) / n), r: p.r });
         }
     }
     return done;

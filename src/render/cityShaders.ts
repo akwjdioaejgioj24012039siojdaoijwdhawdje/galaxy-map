@@ -43,6 +43,9 @@ void main() {
   float dist = length(p - uEye);
   gGrey = 0.42; gSun = 1.85; gFill = 1.35;
   vec3 col = plan(p.xz);
+  // parks are blue-green from space, which would pass for water
+  float park = smoothstep(2150.0, 2390.0, max(abs(p.x), abs(p.z))) * smoothstep(-0.015, 0.005, col.g - col.b) * smoothstep(0.0, 0.03, col.b - col.r);
+  col = mix(col, vec3(0.78, 1.04, 0.5) * mix(col.g, 0.25, 0.3), park);
   #ifdef EARTH
   float out_ = smoothstep(9000.0, 13000.0, length(p.xz));
   float lamps = 0.0;
@@ -50,7 +53,9 @@ void main() {
     vec3 seen = earthPicture(p.xz);
     float size = max(length(dFdx(p.xz)), length(dFdy(p.xz)));
     float vast = texture(uNoise, vec3(p.xz / 43000.0, 0.23)).r; // so that nothing repeats
-    float leaf = leafy(seen), woods = smoothstep(0.5, 0.56, texture(uNoise, vec3(p.xz / 3300.0, 0.52 + 1.9 * vast)).r + 0.3 * (0.33 - dot(seen, vec3(0.33))));
+    float leaf = leafy(seen), mid_ = texture(uNoise, vec3(p.xz / 640.0, 0.37)).r, blur = 0.05 + 0.0016 * size;
+    float woods = smoothstep(0.53 - blur, 0.53 + blur, texture(uNoise, vec3(p.xz / 3300.0, 0.52 + 1.9 * vast)).r + 0.35 * (mid_ - 0.5) * (1.0 - smoothstep(12.0, 50.0, size)) + 0.3 * (0.33 - dot(seen, vec3(0.33))));
+    woods = mix(woods, 0.4, smoothstep(40.0, 190.0, size));
     vec4 farm = fields(p.xz, size);
     vec3 land = mix(seen, seen * farm.rgb, leaf * (1.0 - woods) * (1.0 - smoothstep(90.0, 260.0, size)));
     land = mix(land, seen * vec3(0.62, 0.74, 0.58), leaf * woods);
@@ -201,8 +206,9 @@ void main() {
       vPaint = roof ? iRoof.rgb : iWall.rgb;
       float w = (abs(aFace.x) > abs(aFace.z) ? iSize.z : iSize.x) * aWall.y; // part of the side
       // whole windows only
-      float cell = what == 2.0 ? 1.6 + 1.4 * fract(vSeed * 7.0) : 2.5 + 1.3 * fract(vSeed * 5.0);
-      vWall = vec2(aWall.x * max(1.0, floor(w / cell + 0.5)) * cell, up * iSize.y + (aPaint.g - 128.0 / 255.0) * 12.75 - 2.5 * step(up, 0.001));
+      bool front = mod(what, 16.0) > 5.5;
+      float cell = front ? (what > 90.0 ? 3.6 : what == 22.0 || what == 86.0 ? 1.6 : 2.9) : what == 2.0 ? 1.6 + 1.4 * fract(vSeed * 7.0) : 2.5 + 1.3 * fract(vSeed * 5.0);
+      vWall = vec2(aWall.x * max(1.0, floor(w / cell + 0.5)) * (front ? 1.0 : cell), up * iSize.y + (aPaint.g - 128.0 / 255.0) * 12.75 - 2.5 * step(up, 0.001));
       if (up > 1.001) vWall.y = iSize.y + 0.3;
     } else if (aFace.w < 80.0) {
       // small parts: paler than the wall, like the roof, brick, concrete, white, dark, wood, like the wall
@@ -314,6 +320,7 @@ void main() {
   float sun = 1.0;          // 0: in the shade of its own opening
   float shine = 0.0, gloss = 0.4, mirror = 0.0;
   vec3 glow = vec3(0.0), near_ = vec3(0.0);
+  float cut = 1.0;          // 0: in the shade of what stands out of the same wall
   float nearer = 0.0;       // how much of the close-up version shows
   col *= 0.86 + 0.2 * grime + (kind == 0.0 ? 0.07 : 0.16) * (fine - 0.5) * exp(-dist / 60.0);
 
@@ -406,6 +413,52 @@ void main() {
     col *= 1.0 + (1.0 - smoothstep(0.05, 0.12, size)) * (0.35 * (1.0 - smoothstep(0.1, 0.16, length(rv))) - 0.12) - 0.3 * (1.0 - big);
     shine = 0.35;
     glow = vec3(1.0, 0.68, 0.3) * 0.57 * (1.0 - day) * mix(1.0, 0.75, fine);
+  } else if (kind == 6.0) {
+    // fronts of towers: bays from pier to pier, and floors. 0 stone piers, 1 thin fins, 2 bands, 3 deep small windows, 4 a frame of concrete, 5 dark glass,
+    // 6 balconies, 7 bare panels
+    float H = mat_ == 6.0 ? 3.1 : 3.9;
+    vec2 q = vec2(vWall.x, vWall.y / H), e = vec2(px.x, px.y / H), f = fract(q), id = floor(q);
+    float P = mat_ == 0.0 ? 0.27 : mat_ == 1.0 ? 0.055 : mat_ == 2.0 ? 0.0 : mat_ == 3.0 ? 0.2 : mat_ == 4.0 ? 0.11 : mat_ == 5.0 ? 0.025 : mat_ == 6.0 ? 0.03 : 0.5;
+    float S = mat_ == 0.0 ? 0.34 : mat_ == 1.0 ? 0.2 : mat_ == 2.0 ? 0.4 : mat_ == 3.0 ? 0.5 : mat_ == 4.0 ? 0.22 : mat_ == 5.0 ? 0.08 : mat_ == 6.0 ? 0.36 : 1.0;
+    vec2 melt = smoothstep(0.3, 0.9, e);
+    // the ground floor is a lobby or shops: taller panes, with a band over them
+    bool lobby = id.y == 0.0 && mat_ != 7.0 && vWall.y > -3.0;
+    if (lobby) { P = min(P, 0.09); S = 0.1; }
+    float pier = P > 0.0 ? mix(1.0 - bar(f.x, P, 1.0 - P, e.x), 2.0 * P, melt.x) : 0.0;
+    float sill = mix(1.0 - bar(f.y, S, 1.01, e.y), S, melt.y);
+    // every dozen floors a band of louvres, where the machines are
+    float plant = mat_ == 7.0 || mat_ == 6.0 ? 0.0 : step(mod(id.y + floor(vSeed * 11.0), 17.0), 0.5) * step(6.0, id.y) * (1.0 - melt.y);
+    vec3 under = mat_ == 0.0 ? vec3(0.2, 0.205, 0.215) + 0.12 * vPaint : mat_ == 1.0 ? vPaint * 0.62 : mat_ == 5.0 ? vPaint * 0.45 : vPaint * 0.94;
+    float glass = (1.0 - pier) * (1.0 - sill) * (1.0 - plant);
+    vec3 skin = mix(under, vPaint, pier);
+    float band_ = lobby ? bar(f.y, 0.84, 1.01, e.y) * (1.0 - melt.y) : 0.0;
+    glass *= 1.0 - band_;
+    skin = mix(skin, vPaint * 0.7 + 0.06, band_);
+    skin = mix(skin, vPaint * (0.5 + 0.25 * step(0.5, fract(vWall.y / 0.3)) * close), plant * (1.0 - pier));
+    float own = rnd(id);
+    // blinds in some of the windows
+    vec3 pane = mix(vec3(0.05, 0.062, 0.075), vPaint * 0.18, 0.35);
+    float blind = step(0.72, own) * step(1.0 - 0.75 * fract(own * 17.0), (f.y - S) / max(1.0 - S, 0.01)) * (1.0 - max(melt.x, melt.y));
+    pane = mix(pane, vec3(0.5, 0.48, 0.44), blind * (mat_ == 5.0 ? 0.25 : 0.7));
+    if (lobby) pane = mix(pane, vec3(0.34, 0.27, 0.19) * (0.5 + 0.9 * rnd(vec2(floor(q.x / 4.0), 3.0))), 0.45 * close);
+    col = mix(skin * (0.9 + 0.16 * grime), pane, glass);
+    // stone: its joints and stains
+    if (mat_ == 0.0 || mat_ >= 3.0 && mat_ != 5.0) col *= 1.0 + (1.0 - glass) * (0.1 * (fine - 0.5) - 0.16 * smoothstep(0.5, 0.8, texture(uNoise, vec3(vP.xz / 2.4, vP.y / 40.0)).r));
+    // what stands out throws its shade on what lies deeper
+    float deep = mat_ == 1.0 ? 0.05 : mat_ == 5.0 ? 0.02 : mat_ == 6.0 ? 0.3 : 0.11;
+    float toSun = max(dot(uSun, n), 0.06);
+    vec2 to = vec2(dot(uSun, side), uSun.y * 0.8) / toSun * deep;
+    float casts = max(P > 0.0 ? 1.0 - bar(fract(q.x + clamp(to.x, -0.45, 0.45)), P, 1.0 - P, e.x) : 0.0, mat_ == 1.0 || mat_ == 5.0 ? 0.0 : 1.0 - bar(fract(q.y + clamp(to.y, 0.0, 0.6)), S, 1.01, e.y));
+    cut = 1.0 - casts * (1.0 - pier) * (1.0 - sill * step(1.5, mat_)) * (1.0 - max(melt.x, melt.y)) * 0.85;
+    gOpen *= 1.0 - 0.3 * (1.0 - pier) * (1.0 - melt.x) * step(0.1, deep);
+    float edge = (bar(f.x, P - 0.05, P + 0.015, e.x) - bar(f.x, 1.0 - P - 0.015, 1.0 - P + 0.05, e.x)) * (1.0 - melt.x) * step(0.01, P);
+    n = normalize(n + side * edge * 0.7);
+    mirror = glass * (mat_ == 5.0 || mat_ == 1.0 ? 0.92 : 0.7) * (1.0 - 0.6 * blind) + (mat_ == 1.0 || mat_ == 7.0 ? 0.18 : 0.0) * (1.0 - glass);
+    shine = mix(mat_ == 1.0 || mat_ == 7.0 ? 0.8 : 0.1, 1.0, glass); gloss = mix(0.34, 0.14, glass);
+    // lights after dark, in fewer and bigger dots the farther off
+    float many_ = max(log2(max(e.x, e.y) * 1.5), 0.0), some = exp2(floor(many_));
+    float lit_ = mix(pow(rnd(floor(q / some) + some), 5.0), pow(rnd(floor(q / (some * 2.0)) + some * 2.0), 5.0), fract(many_));
+    glow = glass * dark * (0.12 + 2.3 * mix(lit_, 0.167, clamp(many_ * 0.22, 0.0, 0.85))) * mix(vec3(1.0, 0.72, 0.4), vec3(0.86, 0.92, 1.0), step(0.6, rnd(id + 3.0)));
   } else {
     bool tower = kind == 2.0, house = kind == 0.0;
     // what the wall is made of
@@ -670,7 +723,7 @@ void main() {
     }
   }
   col *= 1.0 - 0.25 * uWet;
-  float shade = sunlight(vP + normalize(vN) * 0.15, dist);
+  float shade = sunlight(vP + normalize(vN) * 0.15, dist) * cut;
   vec3 c = col * (light(n, shade) + bounced(shade) * gOpen + headlights(vP, n));
   if (mirror > 0.0) {
     float fres = 0.05 + 0.95 * pow(1.0 - max(dot(n, v), 0.0), 5.0);

@@ -965,6 +965,11 @@ void main() {
 
 /** With CARD: from the two sheets of pictures instead of from the triangles of a real one. */
 export const PLANT_F = /* glsl */ `
+#ifdef HOMELY
+#define THROUGH 0.9
+#else
+#define THROUGH 1.5
+#endif
 ${HEAD_F}
 ${SHADOW_F}
 ${LIT}
@@ -1014,17 +1019,34 @@ void main() {
   #ifndef LEAVES
   if (dot(n, v) < 0.0) n = -n;
   #endif
+  #ifdef HOMELY
+  gGrey = 0.42; gSun = 1.85; gFill = 1.6; // the same light as on the houses and lawns around them
+  #endif
   float fine = texture(uNoise, vP * 0.9).r;
+  #ifdef HOMELY
+  n = normalize(n + vec3(0.0, 0.35, 0.0) + 0.5 * uSun * smoothstep(-0.1, 0.1, uSun.y)); // light wanders about in a crown
+  #endif
   n = normalize(n + 0.5 * (vec3(fine, texture(uNoise, vP.yzx * 0.9 + 0.3).r, texture(uNoise, vP.zxy * 0.9 + 0.6).r) - 0.5) * exp(-dist / 40.0));
+  #ifdef HOMELY
+  // a crown lets light in: what its own leaves throw on it is soft, and only what stands before the whole tree makes it dark
+  float shade = mix(sunlight(vP + n * 0.06, dist), sunlight(vP + uSun * (2.2 + 2.0 * fine) + n * 0.5, dist), 0.72);
+  #else
   float shade = sunlight(vP + n * 0.06, dist);
+  #endif
   vec3 col = vColor.rgb * (0.75 + 0.5 * fine);
+  #ifdef HOMELY
+  col = vColor.rgb * (0.88 + 0.24 * fine) * vec3(1.95, 1.85, 1.75);
+  #ifdef LEAVES
+  col = mix(col, vColor.rgb * (0.8 + 0.3 * fine) * vec3(0.98, 1.0, 0.95) * mix(1.0, 1.7, smoothstep(6.0, 60.0, dist)), leafy); // single leaves up close are not as pale as a whole crown
+  #endif
+  #endif
   // light that comes through the leaves
   float through = pow(max(dot(-v, uSun), 0.0), 3.0) * 0.6 + 0.15 * max(-dot(n, uSun), 0.0);
   gOpen = 0.55 + 0.45 * smoothstep(-0.4, 0.6, n.y) * smoothstep(0.2, 0.6, fine);
   #ifdef LEAVES
   gOpen = mix(gOpen, 0.6 + 0.5 * smoothstep(-0.6, 0.8, n.y), leafy);
   #endif
-  vec3 c = col * (light(n, shade) + headlights(vP, n) + uSunColor * vec3(1.05, 1.1, 0.7) * through * 1.5 * shade * smoothstep(-0.012, 0.035, uSun.y));
+  vec3 c = col * (light(n, shade) + headlights(vP, n) + uSunColor * vec3(1.05, 1.1, 0.7) * through * THROUGH * shade * smoothstep(-0.012, 0.035, uSun.y));
   c += vColor.rgb * vColor.a * 1.5 * (1.0 - smoothstep(-0.12, 0.12, uSun.y));
   gl_FragColor = vec4(shoulder(haze(c, vP, dist)), 1.0);
   #include <logdepthbuf_fragment>

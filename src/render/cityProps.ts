@@ -66,16 +66,17 @@ function wheel(b: Bricks, x: number, z: number, r: number, fine: boolean): void 
   }
 }
 
-export type Car = 'saloon' | 'hatch' | 'van';
+export type Car = 'saloon' | 'hatch' | 'van' | 'suv';
 export function car(kind: Car, fine: boolean): BufferGeometry {
   const b = new Bricks();
   const van = kind === 'van';
+  const up = kind === 'suv' ? 1.17 : 1; // the same car, higher
   // along the car: x, half its width, underside, top of the body
   const body: [number, number, number, number][] = van
     ? [[-2.5, 0.86, 0.42, 1.7], [-2.44, 0.94, 0.3, 1.98], [-2, 0.97, 0.24, 2.05], [0, 0.98, 0.24, 2.05], [0.9, 0.97, 0.24, 2.02], [1.25, 0.95, 0.24, 1.86], [1.9, 0.94, 0.25, 1.16], [2.35, 0.9, 0.3, 0.98], [2.5, 0.78, 0.4, 0.74]]
     : [[-2.2, 0.72, 0.44, 0.7], [-2.13, 0.84, 0.32, 0.9], [-1.85, 0.89, 0.25, 0.98], [-1, 0.91, 0.22, 0.97], [0, 0.91, 0.2, 0.95], [1, 0.9, 0.22, 0.93], [1.6, 0.88, 0.25, 0.86], [2.05, 0.8, 0.32, 0.74], [2.2, 0.66, 0.42, 0.6]];
   b.small(1, PAINT);
-  hull(b, (fine ? body : body.filter((_, i) => i % 2 === 0)).map(([x, w, lo, hi]) => arch(x, w, lo, hi, van ? 0.35 : 0.2, fine)));
+  hull(b, (fine ? body : body.filter((_, i) => i % 2 === 0)).map(([x, w, lo, hi]) => arch(x, w * (up > 1 ? 1.04 : 1), lo + (up - 1) * 0.9, hi * up, van ? 0.35 : 0.2, fine)));
   if (van) {
     b.small(2, [30, 36, 42]);
     const z = 0.985;
@@ -87,19 +88,19 @@ export function car(kind: Car, fine: boolean): BufferGeometry {
     b.fan(w, w.map((p) => [p.z, p.y]));
   } else {
     // glass all round, a painted roof and posts
-    const tail = kind === 'hatch' ? -2.02 : -1.62;
-    const rear = kind === 'hatch' ? -1.55 : -0.95;
+    const tail = kind === 'saloon' ? -1.62 : kind === 'suv' ? -2.1 : -2.02;
+    const rear = kind === 'saloon' ? -0.95 : kind === 'suv' ? -1.8 : -1.55;
     const cabin: [number, number, number][] = [[tail, 0.8, 0.96], [rear - 0.12, 0.74, 1.3], [rear + 0.1, 0.71, 1.41], [-0.3, 0.7, 1.46], [0.25, 0.7, 1.43], [0.42, 0.71, 1.36], [1.15, 0.8, 0.92]];
     b.small(2, [26, 31, 36]);
-    const over = (x: number, w: number, top: number, up = 0): Vector3[] => {
+    const over = (x: number, w: number, top: number, lift = 0): Vector3[] => {
       const p: [number, number][] = [[0.86, 0.9], [w + 0.02, top - 0.07], [w - 0.06, top], [0.3, top + 0.02]];
-      return [...p.map(([a, y]) => new Vector3(x, y + up, -a)), ...[...p].reverse().map(([a, y]) => new Vector3(x, y + up, a))];
+      return [...p.map(([a, y]) => new Vector3(x, y * up + lift, -a)), ...[...p].reverse().map(([a, y]) => new Vector3(x, y * up + lift, a))];
     };
     hull(b, (fine ? cabin : cabin.filter((_, i) => i % 2 === 0)).map(([x, w, top]) => over(x, w, top)), false);
     b.small(1, PAINT);
     hull(b, cabin.slice(2, 6).map(([x, w, top]) => over(x, w, top, 0.012).slice(1, 7)), false);
     if (fine) for (const s of [-1, 1]) for (const [x0, x1, top] of [[-0.28, -0.2, 1.4], [rear - 0.3, rear + 0.14, 1.33], [0.98, 0.42, 1.33]]) {
-      const q = [new Vector3(x0, 0.93, s * 0.875), new Vector3(x0 + 0.1, 0.93, s * 0.875), new Vector3(x1 + 0.08, top, s * 0.745), new Vector3(x1, top, s * 0.745)];
+      const q = [new Vector3(x0, 0.93 * up, s * 0.875), new Vector3(x0 + 0.1, 0.93 * up, s * 0.875), new Vector3(x1 + 0.08, top * up, s * 0.745), new Vector3(x1, top * up, s * 0.745)];
       b.fan(s > 0 ? q : q.reverse(), q.map((p) => [p.x, p.y]));
     }
   }
@@ -120,9 +121,52 @@ export function car(kind: Car, fine: boolean): BufferGeometry {
     crate(b, front - 0.17, van ? 0.78 : 0.58, s * 0.62, 0.22, 0.12, 0.26, 0);
     b.small(3, [220, 24, 16], 128);
     crate(b, rear + 0.05, van ? 0.9 : 0.68, s * 0.68, 0.12, 0.14, 0.24, 0);
-    const [w, r] = van ? [0.98, 0.35] : [0.915, 0.32];
+    const [w, r] = van ? [0.98, 0.35] : up > 1 ? [0.955, 0.38] : [0.915, 0.32];
     wheel(b, van ? 1.62 : 1.36, s * w, r, fine);
     wheel(b, van ? -1.55 : -1.32, s * w, r, fine);
+  }
+  return b.geometry();
+}
+
+/** A bus of the city, 11 m long; `decks`: London's have two. */
+export function bus(paint: RGB, decks: 1 | 2, fine: boolean): BufferGeometry {
+  const b = new Bricks();
+  const [half, top] = [1.25, decks === 2 ? 4.35 : 3.05];
+  b.small(1, paint);
+  const body: [number, number, number][] = [[-5.5, 1.14, 0.5], [-5.42, 1.24, 0.34], [-5.1, half, 0.3], [5.1, half, 0.3], [5.4, 1.22, 0.34], [5.5, 1.08, 0.5]];
+  hull(b, body.map(([x, w, low]) => arch(x, w, low, top, 0.28, fine)));
+  for (let d = 0; d < decks; d++) {
+    const [lo, hi] = d ? [2.95, 3.85] : [1.22, decks === 2 ? 2.2 : 2.5];
+    // panes between posts, all round
+    b.small(2, [24, 29, 34]);
+    for (const s of [-1, 1]) for (let i = 0; i < (fine ? 7 : 1); i++) {
+      const [x0, x1] = fine ? [-5 + i * 1.42, -5 + i * 1.42 + 1.34] : [-5, 4.9];
+      const q = [[x0, lo], [x1, lo], [x1, hi], [x0, hi]].map(([x, y]) => new Vector3(x, y, s * (half * 1.016 + 0.012)));
+      b.fan(s > 0 ? q : q.reverse(), q.map((p) => [p.x, p.y]));
+    }
+    for (const e of [-1, 1]) {
+      const q = [[1, d || e < 0 ? lo : 1], [-1, d || e < 0 ? lo : 1], [-1, hi], [1, hi]].map(([z, y]) => new Vector3(e * 5.53, y, z * e * 1.02));
+      b.fan(q, q.map((p) => [p.z, p.y]));
+    }
+  }
+  if (fine) {
+    b.small(3, [255, 190, 60], 90); // where it goes
+    crate(b, 5.5, decks === 2 ? 2.42 : 2.62, 0, 0.1, 0.26, 1.5, 0);
+    b.small(0, DARK);
+    for (const e of [-1, 1]) crate(b, e * 5.42, 0.34, 0, 0.24, 0.26, 2.2, 0);
+    for (const s of [-1, 1]) crate(b, 5.62, 1.9, s * 1.32, 0.12, 0.5, 0.2, 0);
+    b.small(0, [214, 216, 214]);
+    if (decks === 1) crate(b, -0.6, top, 0, 3.4, 0.26, 1.7, 0);
+    // doors on both sides, so that it does where people drive on the left
+    b.small(0, [30, 32, 34]);
+    for (const s of [-1, 1]) for (const x of [4.3, 0.3]) crate(b, x, 0.42, s * (half + 0.005), 1.15, 0.82, 0.05, 0);
+  }
+  for (const s of [-1, 1]) {
+    b.small(3, [255, 246, 220], 128);
+    crate(b, 5.48, 0.66, s * 0.92, 0.1, 0.16, 0.3, 0);
+    b.small(3, [220, 24, 16], 128);
+    crate(b, -5.48, 0.8, s * 1.0, 0.1, 0.3, 0.16, 0);
+    for (const x of [3.3, -3]) wheel(b, x, s * 1.27, 0.48, fine);
   }
   return b.geometry();
 }

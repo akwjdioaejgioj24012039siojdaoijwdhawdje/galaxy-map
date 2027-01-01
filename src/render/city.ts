@@ -7,6 +7,9 @@ import { Bricks, middle, raise } from './cityMesh';
 import { CITY_F, CITY_V, PLAN_F } from './cityShaders';
 import { styleOf } from './cityStyle';
 import { landmarks, touchUp } from './landmarks';
+import { landmarksAround, ownBridge, RIVERS } from './bridges';
+import { fronts } from './fronts';
+import { dressUp, monuments } from './monuments';
 import { TALL, grounded, tallPicture } from './tall';
 import type { PlantKind } from './plantShapes';
 import { GROUND_V } from './surfaceShaders';
@@ -74,7 +77,24 @@ export class PlaceField extends HeightField {
     }
     return this.close(x, z);
   }
+  /** A river where the map of the middle has ended. */
+  river: readonly (readonly [number, number, number])[] = [];
+  private banks(h: number, x: number, z: number): number {
+    for (let i = 0; i + 1 < this.river.length; i++) {
+      const [[ax, az, aw], [bx, bz, bw]] = [this.river[i], this.river[i + 1]];
+      const [dx, dz] = [bx - ax, bz - az];
+      if (ax < 0 && bx > 0) continue; // the map itself has the river between
+      const t = Math.min(1, Math.max(0, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz)));
+      const half = (aw + (bw - aw) * t) / 2;
+      const d = Math.hypot(x - ax - dx * t, z - az - dz * t) - half;
+      if (d < 90) h = Math.min(h, d < 7 ? -4 + 7.4 * smooth(-9, 7, d) : 3.4 + Math.max(0, h - 3.4) * smooth(7, 90, d));
+    }
+    return h;
+  }
   private close(x: number, z: number): number {
+    return this.river.length ? this.banks(this.land(x, z), x, z) : this.land(x, z);
+  }
+  private land(x: number, z: number): number {
     const h = sample(this.d.far, x, z);
     if (!this.wet) return h;
     if (Math.abs(this.d.level) >= 3 || h > 4) return Math.max(1.6, h);
@@ -279,6 +299,8 @@ export class City {
   static async make(id: string, data: PlaceData, photo: ImageBitmap, t: Terrain): Promise<City> {
     const c = new City(id, data);
     data.solids = grounded(touchUp(id, data.solids, data.look));
+    dressUp(id, data.solids);
+    data.solids.push(...fronts(data.solids, styleOf(id), data.colours));
     // fountains and garden pools lie above the river: they are painted, not dug out
     const high = (rings: Ring[]): boolean => {
       const r = rings[0];
@@ -290,6 +312,7 @@ export class City {
     data.areas[0] = data.areas[0].filter((a) => !high(a));
     c.wet = c.flood();
     c.field = new PlaceField(t, data, c.wet);
+    c.field.river = RIVERS[id] ?? [];
     await pause();
     const big = matchMedia('(pointer: coarse)').matches ? 2048 : 4096;
     const px = photo.height;
@@ -377,8 +400,10 @@ export class City {
       const r = s.rings[0];
       if (!s.low) for (let i = 0; i < r.length; i += 2) low = Math.min(low, field.height(r[i], r[i + 1]));
       const y = Math.max(ground, 0.5); // houses on piers
-      const house = raise(b, s, y, Math.min(low, y), data.colours, roofs, styleOf(this.id));
-      this.closeup.add(house);
+      if (!s.ghost) {
+        const house = raise(b, s, y, Math.min(low, y), data.colours, roofs, styleOf(this.id));
+        if (s.gloss === undefined && (s.face === undefined || (s.top > 30 && !s.low))) this.closeup.add(house);
+      }
       this.blocks.add(s, y);
       if (performance.now() > until) {
         await pause();
@@ -387,9 +412,16 @@ export class City {
     }
     const own = new Bricks();
     this.bridges(own);
-    for (const s of landmarks(this.id, own, (x, z) => field.height(x, z))) this.blocks.add(s, field.height(...middle(s.rings[0])));
+    const ground = (x: number, z: number): number => field.height(x, z);
+    for (const s of [...landmarks(this.id, own, ground), ...monuments(this.id, own, data.solids, ground)]) this.blocks.add(s, field.height(...middle(s.rings[0])));
     this.pieces.push(...cells.values());
     if (own.size) this.pieces.push(own);
+    const lone = (): Bricks => {
+      const b = new Bricks();
+      this.pieces.push(b);
+      return b;
+    };
+    for (const s of landmarksAround(this.id, lone, ground)) this.blocks.add(s, 0);
   }
 
   /** Decks for the bridges over water. The map doesn't know how high they are, so they go from bank to bank with a little rise. */
@@ -414,7 +446,11 @@ export class City {
         for (let i = 2; i < r.length; i += 2) {
           const [x, z] = [r[i], r[i + 1]];
           const from = a;
-          const n = Math.max(1, Math.ceil(Math.hypot(x - from.x, z - from.z) / 14));
+          if (ownBridge(this.id, x, z) || ownBridge(this.id, r[i - 2], r[i - 1])) {
+            a = knot(x, z);
+            continue;
+          }
+          const n = Math.max(1, Math.ceil(Math.hypot(x - from.x, z - from.z) / 7));
           for (let j = 1; j <= n; j++) {
             const next = knot(from.x + ((x - from.x) * j) / n, from.z + ((z - from.z) * j) / n);
             if (next === a) continue;
@@ -583,6 +619,7 @@ export class City {
       const r = Math.max(Math.abs(x), Math.abs(z));
       const c = r < WIDE - 200 ? near(x, z) : far(x, z);
       const [d, bright] = [Math.hypot(x, z), 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2]];
+      if (d >= this.known && d < 10800 && r > WIDE - 200 && c[2] > c[0] + 8 && c[1] >= c[2] - 1) return [60, 80, 40, 2];
       if (d < this.known || d > 10800 || c[2] > c[0] + 12) return [...c, 0];
       if (c[1] > Math.max(c[0], c[2]) + 5) return [...c, 2];
       // near the middle streets are drawn, and nothing stands on those

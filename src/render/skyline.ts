@@ -11,7 +11,7 @@ const PIECE = [4, 6] as const;
 const SPAN = [PIECE[0] * BLOCK[0], PIECE[1] * BLOCK[1]] as const;
 /** boxes of one piece */
 const SLOT = PIECE[0] * PIECE[1] * 3;
-/** numbers of one box: x, y, z, turn; width, height, depth, a number of its own; red, green, blue, glass */
+/** numbers of one box: x, y, z, turn; width, height, depth, a number of its own; red, green, blue, (front + 1) * 28 or 0: a row of houses */
 const N = 12;
 /** pieces at once */
 const SLOTS = 430;
@@ -35,13 +35,21 @@ varying vec2 vWall;
 flat varying vec4 vHue;
 flat varying vec2 vOwn; // a number of its own, and whether this is the roof
 flat varying float vSize; // depth
+flat varying float vTop; // where the walls end and the crown begins, m
 void main() {
   float d = distance(iPlace.xz, uEye.xz);
   float here = step(0.5, iSize.y) * smoothstep(uRing.x * 0.72, uRing.x * 0.86, d) * (1.0 - smoothstep(uRing.y * 0.9, uRing.y, d + uRing.y * 0.3 * fract(iSize.w * 37.0))); // they thin out, without an edge
   float c = cos(iPlace.w), s = sin(iPlace.w);
   vec2 q = position.xz * iSize.xz;
   float up = iSize.y * here;
-  vec3 p = vec3(iPlace.x + c * q.x + s * q.y, iPlace.y + mix(-9.0, up, position.y), iPlace.z - s * q.x + c * q.y);
+  // high ones carry a smaller storey for the machines, and the highest step back once more
+  float tier = floor(position.y * 0.5), lid = position.y - 2.0 * tier;
+  float crown_ = step(0.05, iHue.a) * step(45.0, iSize.y) * here, slim = step(0.45, fract(iSize.w * 23.0));
+  float thin = 0.78 - 0.24 * fract(iSize.w * 51.0), more = (slim > 0.5 ? 0.13 * iSize.y : 4.0 + 3.0 * fract(iSize.w * 71.0)) * crown_;
+  if (tier > 0.5) q *= thin * step(0.5, crown_);
+  vTop = slim > 0.5 ? iSize.y * 1.13 - 3.0 : iSize.y;
+  float y = tier > 0.5 ? up + lid * more : mix(-9.0, up, lid);
+  vec3 p = vec3(iPlace.x + c * q.x + s * q.y, iPlace.y + y, iPlace.z - s * q.x + c * q.y);
   vN = vec3(c * aFace.x + s * aFace.z, aFace.y, -s * aFace.x + c * aFace.z);
   vP = p;
   vWall = aFace.y > 0.5 ? q + 0.5 * iSize.xz : vec2(dot(q, vec2(abs(aFace.z), abs(aFace.x))) + 0.5 * dot(iSize.xz, vec2(abs(aFace.z), abs(aFace.x))), p.y - iPlace.y);
@@ -62,6 +70,7 @@ varying vec2 vWall;
 flat varying vec4 vHue;
 flat varying vec2 vOwn;
 flat varying float vSize;
+flat varying float vTop;
 float own(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233)) + vOwn.x * 37.0) * 43758.5453); }
 void main() {
   aboveWater(vP);
@@ -76,7 +85,7 @@ void main() {
   // a row of houses is one box: each still has a roof, a wall and a yard of its own
   vec2 lot = vWall / (roof ? vec2(15.33, 12.0) : vec2(15.33, 1e6));
   float px = max(length(dFdx(vWall)), length(dFdy(vWall)));
-  float row = step(vHue.a, 0.5) * step(vSize, 24.5) * (1.0 - smoothstep(6.0, 22.0, px));
+  float row = step(vHue.a, 0.05) * step(vSize, 24.5) * (1.0 - smoothstep(6.0, 22.0, px));
   float n1 = own(floor(lot)), n2 = own(floor(lot) + 7.0);
   vec2 e0 = (0.5 - abs(fract(lot) - 0.5)) * vec2(15.33, 12.0);
   float gap = roof ? 1.0 - smoothstep(0.9, 1.0 + px, min(e0.x, e0.y)) : 1.0 - smoothstep(0.5, 0.6 + px, e0.x);
@@ -87,19 +96,29 @@ void main() {
     col = mix(plain, cover * (1.0 - 0.6 * gap), row);
   } else {
     col *= 1.0 + row * (0.5 * (n1 - 0.5) - 0.55 * gap);
-    vec2 cell = vHue.a > 0.5 ? vec2(2.4, 3.9) : vec2(3.1, 3.2);
+    // the same fronts as in cityShaders.ts, with less on them
+    float front = floor(vHue.a * 255.0 / 28.0 + 0.5) - 1.0;
+    bool high = front > -0.5;
+    vec2 cell = high ? vec2(front == 6.0 ? 3.6 : front == 1.0 || front == 5.0 ? 1.6 : 2.9, front == 6.0 ? 3.1 : 3.9) : vec2(3.1, 3.2);
     vec2 w = vWall / cell, e = max(fwidth(w), 1e-4);
-    float size = max(e.x, e.y), fade = 1.0 - smoothstep(0.35, 0.9, size);
-    vec2 f = abs(fract(w) - 0.5);
-    float open = vHue.a > 0.5 ? 0.78 : 0.3;
-    float pane = mix(open, vHue.a > 0.5 ? step(f.y, 0.42) : step(f.x, 0.26) * step(f.y, 0.28), fade);
-    col = mix(col, vHue.a > 0.5 ? col * 0.5 : vec3(0.1, 0.11, 0.12), pane);
-    glass = pane * (vHue.a > 0.5 ? 0.75 : 0.3);
+    float size = max(e.x, e.y);
+    vec2 melt = smoothstep(0.35, 0.9, e), f = fract(w);
+    vec2 wide = !high ? vec2(0.52, 0.56) : front == 0.0 ? vec2(0.46, 0.66) : front == 1.0 ? vec2(0.89, 0.8) : front == 2.0 ? vec2(1.0, 0.6) : front == 3.0 ? vec2(0.6, 0.5) : front == 4.0 ? vec2(0.78, 0.78) : front == 5.0 ? vec2(0.95, 0.92) : vec2(0.94, 0.64);
+    vec2 in_ = mix(step(abs(f - 0.5), 0.5 * wide), wide, melt);
+    float pane = in_.x * in_.y;
+    bool sleek = front == 1.0 || front == 5.0;
+    vec3 under = front == 0.0 ? vec3(0.2) + 0.12 * col : sleek ? col * 0.55 : col * 0.94;
+    if (high) col = mix(under, col, 1.0 - in_.x);
+    // every dozen floors one for the machines; the crown has none to look out of
+    float plant = high && front != 6.0 ? max(step(mod(floor(w.y) + floor(vOwn.x * 11.0), 17.0), 0.5) * step(6.0, w.y) * (1.0 - melt.y), step(vTop, vWall.y)) : 0.0;
+    pane *= 1.0 - plant;
+    col = mix(mix(col, col * 0.62, plant), high ? mix(vec3(0.05, 0.062, 0.075), vHue.rgb * 0.18, 0.35) : vec3(0.1, 0.11, 0.12), pane);
+    glass = pane * (!high ? 0.3 : sleek ? 0.92 : 0.7);
     // lit windows; farther off a few of them share a light, which fades into an even glow
     float k = max(log2(size * 1.6), 0.0), a = exp2(floor(k));
     float lit = mix(pow(own(floor(w / a) + a), 6.0), pow(own(floor(w / (2.0 * a)) + 2.0 * a), 6.0), fract(k));
     lit = mix(lit, 0.143, clamp(k * 0.22, 0.0, 0.85));
-    glow = pane * dark * (0.12 + 2.3 * lit) * (0.35 + 0.9 * fract(vOwn.x * 91.0)) * mix(vec3(1.0, 0.7, 0.36), vec3(0.82, 0.88, 1.0), step(0.7, fract(vOwn.x * 57.0)) * vHue.a);
+    glow = pane * dark * (0.12 + 2.3 * lit) * (0.35 + 0.9 * fract(vOwn.x * 91.0)) * mix(vec3(1.0, 0.7, 0.36), vec3(0.82, 0.88, 1.0), step(0.7, fract(vOwn.x * 57.0)) * step(0.05, vHue.a));
   }
   vec3 c = col * (light(n, shade) + uSunColor * vec3(0.2, 0.188, 0.17) * smoothstep(-0.03, 0.3, uSun.y) * (1.0 - 0.75 * shade) * gOpen);
   if (glass > 0.0) {
@@ -113,15 +132,15 @@ void main() {
 `;
 export const SKYLINE_SHADERS = [V, F] as const;
 
-/** A box one metre each way without a floor, standing on the ground. */
-function box(): InstancedBufferGeometry {
+/** A box one metre each way without a floor, standing on the ground, and a second one (2 higher) for its crown. */
+function box(crowned: boolean): InstancedBufferGeometry {
   const g = new InstancedBufferGeometry();
   const [pos, face, idx]: number[][] = [[], [], []];
-  for (const [nx, ny, nz] of [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0]]) {
+  for (const [nx, ny, nz, up] of (crowned ? [0, 2] : [0]).flatMap((k) => [[1, 0, 0, k], [-1, 0, 0, k], [0, 0, 1, k], [0, 0, -1, k], [0, 1, 0, k]])) {
     const at = pos.length / 3;
     for (const [a, b] of [[-1, 0], [1, 0], [1, 1], [-1, 1]]) {
-      if (ny) pos.push(a / 2, 1, 0.5 - b);
-      else pos.push(nx ? nx / 2 : (a * nz) / 2, b, nz ? nz / 2 : (-a * nx) / 2);
+      if (ny) pos.push(a / 2, up + 1, 0.5 - b);
+      else pos.push(nx ? nx / 2 : (a * nz) / 2, up + b, nz ? nz / 2 : (-a * nx) / 2);
       face.push(nx, ny, nz);
     }
     idx.push(at, at + 1, at + 2, at, at + 2, at + 3);
@@ -137,8 +156,8 @@ class Boxes {
   private readonly place: InstancedBufferAttribute;
   private readonly size: InstancedBufferAttribute;
   private readonly hue: InstancedBufferAttribute;
-  constructor(readonly most: number, mat: ShaderMaterial) {
-    const g = box();
+  constructor(readonly most: number, mat: ShaderMaterial, crowned: boolean) {
+    const g = box(crowned);
     this.place = new InstancedBufferAttribute(new Float32Array(most * 4), 4).setUsage(DynamicDrawUsage);
     this.size = new InstancedBufferAttribute(new Float32Array(most * 4), 4).setUsage(DynamicDrawUsage);
     this.hue = new InstancedBufferAttribute(new Uint8Array(most * 4), 4, true).setUsage(DynamicDrawUsage);
@@ -179,7 +198,7 @@ const keyOf = (q: Quarter): string => q.own.toFixed(5);
 /** What towers over a town, highest first; works until time is up, and gives back whether it is done. */
 export function* towers(q: Quarter, land: Pick<Land, 'height' | 'sea'>, style: Pick<CityStyle, 'tall' | 'houses'>, clear = 0): Generator<undefined, Float32Array> {
   const [c, s] = turn(q.own);
-  const big = bigness(q);
+  const big = bigness(q, style.tall);
   const angle = Math.fround(q.own) * 6.283;
   const reach = q.radius * 0.72;
   const [u0, v0] = [c * q.x - s * q.z, s * q.x + c * q.z];
@@ -192,7 +211,7 @@ export function* towers(q: Quarter, land: Pick<Land, 'height' | 'sea'>, style: P
       for (const t of flats(bi, bj, big, centre, style)) {
         const [x, z] = [c * t.u + s * t.v, -s * t.u + c * t.v];
         if (Math.hypot(x, z) < clear || density(c * mu + s * mv, -s * mu + c * mv, q) < 0.45) break;
-        found.push({ h: t.h, at: [x, 0, z, angle, t.w, t.h, t.d, t.seed, t.wall[0] * 0.86, t.wall[1] * 0.86, t.wall[2] * 0.86, t.glass ? 255 : 0] });
+        found.push({ h: t.h, at: [x, 0, z, angle, t.w, t.h, t.d, t.seed, t.wall[0] * 0.86, t.wall[1] * 0.86, t.wall[2] * 0.86, (t.face + 1) * 28] });
       }
     }
     yield;
@@ -225,8 +244,8 @@ export class Skyline {
 
   /** `mats`: for the blocks near you and for the towers far off; they differ in `uRing`. */
   constructor(private readonly land: Land, private readonly style: CityStyle, private readonly mats: readonly [ShaderMaterial, ShaderMaterial]) {
-    this.near = new Boxes(SLOTS * SLOT, mats[0]);
-    this.far = new Boxes(TOWERS, mats[1]);
+    this.near = new Boxes(SLOTS * SLOT, mats[0], false);
+    this.far = new Boxes(TOWERS, mats[1], true);
     for (let i = SLOTS - 1; i >= 0; i--) this.free.push(i);
     this.group.add(this.near.mesh, this.far.mesh);
   }
@@ -365,12 +384,12 @@ export function blocks(q: Quarter, pi: number, pj: number, land: Land, style: Pi
   const out: number[] = [];
   const [c, s] = turn(q.own);
   const angle = Math.fround(q.own) * 6.283;
-  const big = bigness(q);
-  const add = (u: number, v: number, w: number, h: number, d: number, seed: number, wall: readonly number[], glass: boolean): void => {
+  const big = bigness(q, style.tall);
+  const add = (u: number, v: number, w: number, h: number, d: number, seed: number, wall: readonly number[], face: number): void => {
     const [x, z] = [c * u + s * v, -s * u + c * v];
     if (land.seen && land.seen(x, z)[3] !== 1) return;
     const y = land.height(x, z);
-    if (y > land.sea + 0.9) out.push(x, y, z, angle, w, h, d, seed, wall[0] * 0.86, wall[1] * 0.86, wall[2] * 0.86, glass ? 255 : 0);
+    if (y > land.sea + 0.9) out.push(x, y, z, angle, w, h, d, seed, wall[0] * 0.86, wall[1] * 0.86, wall[2] * 0.86, (face + 1) * 28);
   };
   for (let bi = pi * PIECE[0]; bi < (pi + 1) * PIECE[0]; bi++)
     for (let bj = pj * PIECE[1]; bj < (pj + 1) * PIECE[1]; bj++) {
@@ -380,14 +399,14 @@ export function blocks(q: Quarter, pi: number, pj: number, land: Land, style: Pi
       if (thick < 0.45 || plot(bi, bj, 2) >= 0.93 || Math.hypot(x, z) < clear) continue;
       const centre = Math.max(0, 1 - Math.hypot(x - q.x, z - q.z) / q.radius);
       const high = flats(bi, bj, big, centre, style);
-      for (const t of high) add(t.u, t.v, t.w, t.h, t.d, t.seed, t.wall, t.glass);
+      for (const t of high) add(t.u, t.v, t.w, t.h, t.d, t.seed, t.wall, t.face);
       if (high.length) continue;
       const floors = (n: number): number => 3.2 * (1.5 + Math.floor(thick * centre * Math.min(4.2, q.people ** 0.22) * (0.5 + 0.7 * n) + n));
       const [a, b, d] = [plot(bi, bj, 21), plot(bi, bj, 22), plot(bi, bj, 23)];
       const cut = 24 + 40 * a;
-      add(u0 + 6 + cut / 2, v0 + 19.5, cut - 4, floors(b), 24, b, pick(style.houses, d), false);
-      add(u0 + 6 + cut + (92 - cut) / 2, v0 + 19.5, 92 - cut - 4, floors(d), 24, d, pick(style.houses, a), false);
-      add(u0 + 52, v0 + 47.5, 88, floors(a), 24, a, pick(style.houses, b), false);
+      add(u0 + 6 + cut / 2, v0 + 19.5, cut - 4, floors(b), 24, b, pick(style.houses, d), -1);
+      add(u0 + 6 + cut + (92 - cut) / 2, v0 + 19.5, 92 - cut - 4, floors(d), 24, d, pick(style.houses, a), -1);
+      add(u0 + 52, v0 + 47.5, 88, floors(a), 24, a, pick(style.houses, b), -1);
     }
   return out;
 }

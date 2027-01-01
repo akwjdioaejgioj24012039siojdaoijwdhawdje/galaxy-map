@@ -73,33 +73,6 @@ function arch(b: Bricks, x: number, y: number, z: number, turn: number, out: num
   }
 }
 
-/** One shell of the Opera House: a ridge that leans forward over the hall, with a side falling to a foot on either hand. */
-function shell(b: Bricks, at: (along: number, y: number, side: number) => Vector3, foot: number, long: number, high: number, wide: number, base: number): void {
-  const N = 9;
-  for (const hand of [-1, 1]) {
-    const grid: Vector3[][] = [];
-    for (let i = 0; i <= N; i++) {
-      const t = i / N;
-      // along the ridge: up from the back, over, and out to the tip
-      const ridge: [number, number] = [foot - long * 0.62 + long * 1.25 * t, base + high * Math.sin((0.06 + 0.56 * t) * Math.PI) * (0.55 + 0.45 * t)];
-      grid.push(Array.from({ length: N + 1 }, (_, j) => {
-        const v = j / N;
-        const bulge = Math.sin(Math.PI * v);
-        return at(ridge[0] * (1 - v) + foot * v + bulge * long * 0.03, ridge[1] * (1 - v) + base * v + bulge * high * 0.2, hand * wide * (v + bulge * 0.16));
-      }));
-    }
-    for (let i = 0; i < N; i++)
-      for (let j = 0; j < N; j++) {
-        const q = [grid[i][j], grid[i + 1][j], grid[i + 1][j + 1], grid[i][j + 1]];
-        if (hand < 0) q.reverse();
-        for (const f of [q, [...q].reverse()]) {
-          if (f[0].distanceToSquared(f[1]) < 1e-6) f.push(f.shift()!);
-          b.fan(j === N - 1 ? f.filter((p, k) => f.findIndex((o) => o.distanceToSquared(p) < 1e-6) === k) : f, f.map((p) => [p.x, p.z]));
-        }
-      }
-  }
-}
-
 /** Half the width of a pointed arch that starts to close at `spring` and ends at `top`, seen from the front: its outline from the right foot over the tip. */
 function pointed(half: number, spring: number, top: number, n = 7): Vector2[] {
   const side = Array.from({ length: n + 1 }, (_, i) => {
@@ -256,26 +229,6 @@ export function landmarks(id: string, b: Bricks, ground: (x: number, z: number) 
       clock(b, 1.9 + Math.cos(a) * 7.1, y + 56, -0.1 + Math.sin(a) * 7.1, a, 3.45);
     }
     return [];
-  }
-  if (id === 'sydney') {
-    b.kind = 9;
-    b.colour = [240, 237, 226];
-    const y = ground(0, 20) + 9;
-    const solids: Solid[] = [];
-    // two halls side by side, pointing north to the harbour, and the small restaurant behind them
-    for (const [hx, hz, turn, k, shells] of [
-      [-26, 12, 0.2, 1, [[34, 34, 44, 25], [6, 32, 58, 27], [-26, 26, 40, 22]]],
-      [23, 8, 0.3, 0.86, [[34, 34, 44, 24], [6, 32, 56, 25], [-26, 26, 38, 20]]],
-      [-48, 72, 0.5, 0.4, [[10, 32, 40, 24]]],
-    ] as [number, number, number, number, [number, number, number, number][]][]) {
-      const [c, s] = [Math.cos(turn), Math.sin(turn)];
-      const at = (along: number, up: number, side: number): Vector3 => new Vector3(hx + (side * c + along * s) * k, y + up * k, hz + (side * s - along * c) * k);
-      for (const [foot, long, high, wide] of shells) shell(b, at, foot, long, high, wide, 0);
-      // the one that looks back to the city
-      if (k > 0.5) shell(b, (a, u, v) => at(-a, u, v), 42, 24, 34, 20, 0);
-      solids.push(block(hx, hz, 20 * k, 0, 9 + 34 * k, turn));
-    }
-    return solids;
   }
   return [];
 }

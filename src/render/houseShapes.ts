@@ -89,7 +89,8 @@ class Kit {
 
 /** Part number `id` (1..13), which `share` of the houses has. */
 const some = (id: number, share: number): number => id * 16 + Math.round(Math.min(1, Math.max(0, share)) * 15);
-const [NOT_GLASS, ONLY_GLASS] = [14 * 16 + 15, 15 * 16 + 14];
+/** LOW: on the lower part of a tower that steps back */
+const [LOW, NOT_GLASS, ONLY_GLASS] = [13 * 16 + 15, 14 * 16 + 15, 15 * 16 + 14];
 
 /** Balconies above each other on one side: a floor of concrete and a railing round it. */
 function balconies(k: Kit, x: number, half: number, out: 1 | -1, floors: readonly number[], deep = 1.1): void {
@@ -324,7 +325,7 @@ function high(style: CityStyle, rich: boolean, split: boolean): BufferGeometry {
     for (const x of [-0.36, -0.12, 0.12, 0.36]) k.box([x, 10, 0.5 * s, 0, 1.9, 1.5 * s], 0.2, 1.95, 0.2, PLAIN, TRIM, 'xXzZ');
   }
   // flats have balconies, offices have fins
-  k.who = NOT_GLASS;
+  k.who = split ? LOW : NOT_GLASS;
   const floors = Array.from({ length: 24 }, (_, i) => i + 2);
   for (const s of [1, -1] as const) balconies(k, 0.2 * s, 0.13, s, split ? floors.slice(0, 12) : floors, 1.3);
   k.who = ONLY_GLASS;
@@ -354,11 +355,13 @@ vec3 town_(vec3 corner, vec4 face, vec4 more, float grown) {
   vec3 p = vec3(corner.x * iSize.x, (min(corner.y, 1.0) * iSize.y + max(corner.y - 1.0, 0.0) * iSize.w), corner.z * iSize.z);
   if (!leaves) {
     float who = floor(more.a * 255.0 + 0.5), id = floor(who / 16.0), share = who - 16.0 * id;
-    float glass = step(1.5, floor(iRoof.a * 255.0 + 0.5)) * step(floor(iRoof.a * 255.0 + 0.5), 2.5);
-    bool there = who > 254.5 || (id > 14.5 ? glass > 0.5 : id > 13.5 ? glass < 0.5 : fract(iWall.a * (11.7 + 3.1 * id) + id * 0.618) * 15.0 < share);
+    // 2: glass; 6: a front of its own, of which 1 has fins, and 3 and 6 have balconies
+    float walls_ = floor(iRoof.a * 255.0 + 0.5);
+    float glass = walls_ == 22.0 ? 1.0 : walls_ == 54.0 || walls_ == 102.0 ? 0.0 : mod(walls_, 16.0) < 5.5 ? step(1.5, walls_) * step(walls_, 2.5) : -1.0;
+    bool there = who > 254.5 || (id > 14.5 ? glass > 0.5 : id > 12.5 ? abs(glass) < 0.5 : fract(iWall.a * (11.7 + 3.1 * id) + id * 0.618) * 15.0 < share);
     if (corner.y > 9.5) {
       p.y = (corner.y - 10.0) * 3.2;
-      there = there && (corner.y < 10.5 || p.y + 2.6 < iSize.y);
+      there = there && (corner.y < 10.5 || p.y + 2.6 < iSize.y * (id > 12.5 && id < 13.5 ? 0.62 : 1.0));
     }
     if (!there) return vec3(0.0, -6.0, 0.0);
     p += (floor(more.rgb * 255.0 + 0.5) - 128.0) / 20.0;

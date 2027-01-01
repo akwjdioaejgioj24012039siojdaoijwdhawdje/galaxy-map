@@ -10,7 +10,7 @@ export class Bricks {
   private face: number[] = [];
   private paint: number[] = [];
   private idx: number[] = [];
-  /** 0 house, 1 stone, 2 glass, 3 iron lattice, 4 arches, 5 something small; +8: a roof */
+  /** 0 house, 1 stone, 2 glass, 3 iron lattice, 4 arches, 5 something small, 6 the front of a tower; +8: a roof */
   kind = 0;
   /** what it is made of (cityShaders.ts). Houses: 0 plaster, 1 brick, 2 cut stone, 3 panels. Stone: 1 with windows. Small things: 0 plain,
    *  1 painted metal, 2 glass, 3 lamp, 4 railing, 5 tiles, 6 leaves, 7 sheet metal */
@@ -141,6 +141,10 @@ export interface House {
   mansard: boolean;
   /** it doesn't stand on the ground */
   raised: boolean;
+  /** it has a front of its own: only its roof is furnished */
+  faced: boolean;
+  /** outline of the storey on its roof */
+  crown: Vector2[] | null;
 }
 
 /** An outline pulled in (or out: less than 0) by `d`; null where it would fold over itself. */
@@ -184,10 +188,10 @@ export function rim(b: Bricks, ps: Vector2[], profile: readonly (readonly [numbe
 export function raise(b: Bricks, s: Solid, ground: number, low: number, colours: readonly (readonly number[])[], roofs: (x: number, z: number) => readonly number[], style: CityStyle): House {
   const rings = s.rings.map((r, i) => points(r, i > 0));
   const [cx, cz] = middle(s.rings[0]);
-  const hash = Math.abs(Math.sin(Math.round(cx) * 12.9898 + Math.round(cz) * 78.233) * 43758.5453) % 1;
+  const hash = s.kin ?? Math.abs(Math.sin(Math.round(cx) * 12.9898 + Math.round(cz) * 78.233) * 43758.5453) % 1;
   b.seed = Math.floor(hash * 255);
   const pool = s.kind === 2 ? TOWERS : s.kind === 1 || s.kind === 4 ? STONES : style.houses;
-  const wall = s.wall ? mild(colours[s.wall], s.kind === 1 ? 168 : 196) : pool[Math.floor(hash * pool.length)];
+  const wall = s.ink ?? (s.wall ? mild(colours[s.wall], s.kind === 1 ? 168 : 196) : pool[Math.floor(hash * pool.length)]);
   const roof = s.cover ? mild(colours[s.cover], s.kind === 1 ? 168 : 190) : s.kind === 1 && s.wall ? wall : topping(roofs(cx, cz), hash, s.kind);
   const top = ground + s.top;
   const own = b.seed / 255;
@@ -208,7 +212,8 @@ export function raise(b: Bricks, s: Solid, ground: number, low: number, colours:
   b.kind = s.kind;
   b.colour = wall;
   // whole windows only: floors and widths stretch a little to fit
-  const glazed = s.kind === 0 || s.kind === 2;
+  const faced = s.face !== undefined;
+  const glazed = !faced && (s.kind === 0 || s.kind === 2);
   const [cell, floor] = s.kind === 2 ? [1.6 + 1.4 * ((own * 7) % 1), 3.9] : [2.5 + 1.3 * ((own * 5) % 1), 3.2];
   const fit = (long: number, by: number): number => (glazed ? (Math.max(1, Math.round(long / by)) * by) / long : 1);
   const up = fit(eaves - ground, floor);
@@ -224,7 +229,10 @@ export function raise(b: Bricks, s: Solid, ground: number, low: number, colours:
         const windows = arched && w > 3.4;
         if (glazed || windows) u = 0;
         if (s.kind === 1) b.mat = windows ? 1 : 0;
-        const e = u + (windows ? Math.round(w / 4.6) * 4.6 || w : w * fit(w, cell));
+        if (faced) [b.kind, b.mat] = [6, s.face!];
+        if (s.gloss !== undefined) [b.kind, b.mat] = [5, s.gloss];
+        if (faced) u = 0;
+        const e = faced ? Math.max(1, Math.round(w / (s.bay ?? 3))) : u + (windows ? Math.round(w / 4.6) * 4.6 || w : w * fit(w, cell));
         b.fan([new Vector3(q.x, foot, q.y), new Vector3(p.x, foot, p.y), new Vector3(p.x, eaves, p.y), new Vector3(q.x, eaves, q.y)], [[e, v0], [u, v0], [u, v1], [e, v1]]);
         u += w;
       }
@@ -233,8 +241,9 @@ export function raise(b: Bricks, s: Solid, ground: number, low: number, colours:
   if (s.low > 0) b.flat(rings[0], rings.slice(1), foot, -1);
   b.kind = s.kind | 8;
   b.colour = roof;
+  if (s.gloss !== undefined) b.small(s.gloss, wall);
   const out = rings[0];
-  const house: House = { out, holes: rings.slice(1), ground, foot, eaves, top, kind: s.kind, mat, roof: s.roof, seed: b.seed, wall, cell, floor: floor / up, mansard, raised: s.low > 0 };
+  const house: House = { out, holes: rings.slice(1), ground, foot, eaves, top, kind: s.kind, mat, roof: s.roof, seed: b.seed, wall, cell, floor: floor / up, mansard, raised: s.low > 0, faced, crown: s.crown ? points(s.crown, false) : null };
   if (mansard) {
     // sheet metal, steep at first and nearly flat on top
     const [mid, up_] = [inset(out, 1.1)!, inset(out, 1.5)!];
