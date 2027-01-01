@@ -112,6 +112,15 @@ function mild(c: readonly number[], most = 196): readonly number[] {
 const TOWERS = [[92, 112, 130], [70, 88, 104], [120, 134, 142], [104, 118, 122], [140, 146, 150], [62, 76, 92], [150, 148, 140], [98, 92, 86], [168, 174, 178]] as const;
 const STONES = [[208, 194, 166], [196, 180, 150], [214, 204, 184]] as const;
 
+/** Felt, gravel, concrete, paint and rust: what flat roofs are covered with. */
+const TOPS = [[142, 140, 136], [112, 113, 115], [92, 94, 98], [164, 158, 148], [176, 174, 168], [128, 118, 106], [104, 116, 108], [126, 118, 108]] as const;
+/** The picture from space gives the roofs of a quarter one and the same tan. Each gets a cover of its own, and keeps some of that. */
+const topping = (seen: readonly number[], hash: number, kind: number): readonly number[] => {
+  const own = TOPS[Math.floor(((hash * 17) % 1) * TOPS.length)];
+  const k = kind === 2 ? 0.8 : 0.62;
+  return seen.map((v, i) => v * (1 - k) + own[i] * k);
+};
+
 /** What is known of a building once it stands: enough to hang balconies and gutters on it later, when you come near. */
 export interface House {
   /** its outline, always the same way round */
@@ -179,12 +188,15 @@ export function raise(b: Bricks, s: Solid, ground: number, low: number, colours:
   b.seed = Math.floor(hash * 255);
   const pool = s.kind === 2 ? TOWERS : s.kind === 1 || s.kind === 4 ? STONES : style.houses;
   const wall = s.wall ? mild(colours[s.wall], s.kind === 1 ? 168 : 196) : pool[Math.floor(hash * pool.length)];
-  const roof = s.cover ? mild(colours[s.cover], s.kind === 1 ? 168 : 190) : s.kind === 1 && s.wall ? wall : roofs(cx, cz);
+  const roof = s.cover ? mild(colours[s.cover], s.kind === 1 ? 168 : 190) : s.kind === 1 && s.wall ? wall : topping(roofs(cx, cz), hash, s.kind);
   const top = ground + s.top;
   const own = b.seed / 255;
   const lot = (k: number): number => (own * k) % 1; // as in the shader
   const mansard = s.kind === 0 && !s.roof && !s.low && s.top > 11 && Math.abs(twiceArea(s.rings[0])) < 3000 && lot(31) < style.mansard && !!inset(rings[0], 1.1) && !!inset(rings[0], 1.5) && rings.length === 1;
-  const eaves = top - (s.roof ? s.roofHeight : mansard ? 3.3 : 0);
+  // a roof of a shape that isn't drawn here is flat: halfway up, or at the top where there would be no walls left to carry it
+  const drawn = s.roof === 1 || s.roof === 2 || s.roof === 4 || (s.roof === 3 && rings[0].length === 4);
+  const whole = s.top - s.low;
+  const eaves = top - (drawn ? s.roofHeight : s.roof ? (s.roofHeight > 0.6 * whole ? 0 : s.roofHeight / 2) : mansard ? 3.3 : 0);
   const foot = s.low ? ground + s.low : low - 1.5;
   const hues = Math.max(...wall) - Math.min(...wall);
   const pick = lot(41);
@@ -279,6 +291,6 @@ export function raise(b: Bricks, s: Solid, ground: number, low: number, colours:
       if (s.roof === 3) [b.kind, b.colour] = [s.kind, wall];
       b.fan(f, f.map((p) => [Math.hypot(p.x - f[0].x, p.z - f[0].z), 3 + p.y - eaves]));
     }
-  } else b.flat(out, rings.slice(1), s.roof ? (eaves + top) / 2 : top, 1);
+  } else b.flat(out, rings.slice(1), eaves, 1);
   return house;
 }

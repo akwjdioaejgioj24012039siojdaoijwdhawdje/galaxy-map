@@ -177,20 +177,46 @@ uniform mat4 uShadowMatrix;
 uniform float uSpan; // the picture of shadows covers this many times 88 m
 // the edge of the Moon's shadow sweeping over the land: its way (x, z), where it starts and where it ends
 uniform vec4 uUmbra;
+// all of a city's shadows in one coarse picture, for what lies farther off than the fine one
+uniform sampler2D uShadowFar;
+uniform mat4 uFarMatrix;
+uniform float uFarOn; // metres to each side, 0: none
+uniform vec3 uDrift;  // shadows of clouds: how far they have gone (x, z), and how dark they are
+float farShade(vec3 p, float turn) {
+  if (uFarOn <= 0.0) return 1.0;
+  vec3 c = (uFarMatrix * vec4(p + uSun * 2.5, 1.0)).xyz * 0.5 + 0.5;
+  vec2 edge = abs(c.xy - 0.5);
+  if (max(edge.x, edge.y) > 0.5 || c.z > 1.0) return 1.0;
+  float sum = 0.0;
+  vec2 w = vec2(cos(turn), sin(turn)) * 1.1 / 2048.0;
+  sum += step(c.z - 0.0009, texture2D(uShadowFar, c.xy + w).r) + step(c.z - 0.0009, texture2D(uShadowFar, c.xy - w).r);
+  if (uFine > 0.5) {
+    w = vec2(-w.y, w.x) * 1.4;
+    sum = 0.5 * (sum + step(c.z - 0.0009, texture2D(uShadowFar, c.xy + w).r) + step(c.z - 0.0009, texture2D(uShadowFar, c.xy - w).r));
+  }
+  return mix(0.5 * sum, 1.0, smoothstep(0.44, 0.5, max(edge.x, edge.y)));
+}
+float cloudShade(vec3 p) {
+  if (uDrift.z <= 0.0) return 1.0;
+  vec2 q = p.xz + uDrift.xy - uSun.xz / max(uSun.y, 0.2) * p.y;
+  float c = texture(uNoise, vec3(q / 5200.0, 0.31)).r * 0.7 + texture(uNoise, vec3(q / 1500.0, 0.77)).r * 0.3;
+  return 1.0 - uDrift.z * smoothstep(0.54, 0.66, c);
+}
 float sunlight(vec3 p, float dist) {
+  float cloud = cloudShade(p);
   if (uUmbra.w > uUmbra.z) {
     float s = dot(p.xz - uEye.xz, uUmbra.xy);
     float dark = smoothstep(uUmbra.z - 900.0, uUmbra.z + 900.0, s) * (1.0 - smoothstep(uUmbra.w - 900.0, uUmbra.w + 900.0, s));
     if (dark > 0.98) return 0.02;
     if (dist > 85.0 * uSpan) return 1.0 - 0.98 * dark;
   }
-  if (dist > 85.0 * uSpan) return 1.0;
+  float turn = 6.2832 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+  if (dist > 85.0 * uSpan) return cloud * farShade(p, turn);
   vec4 s = uShadowMatrix * vec4(p, 1.0);
   vec3 c = s.xyz * 0.5 + 0.5;
-  if (c.x < 0.0 || c.x > 1.0 || c.y < 0.0 || c.y > 1.0 || c.z > 1.0) return 1.0;
+  if (c.x < 0.0 || c.x > 1.0 || c.y < 0.0 || c.y > 1.0 || c.z > 1.0) return cloud * farShade(p, turn);
   // how far the thing that throws the shadow is: near its foot a shadow is sharp, farther out it is soft, and more so
   // under a big sun
-  float turn = 6.2832 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
   float gap = 0.0, hits = 0.0;
   if (dist < 60.0 * uSpan && uFine > 0.5) {
     for (int i = 0; i < 6; i++) {
@@ -207,11 +233,13 @@ float sunlight(vec3 p, float dist) {
   float slack = 0.0008 + 0.00022 * wide;
   float sum = 0.0;
   // a spiral of looks, turned a little from pixel to pixel: soft edges without steps
-  for (int i = 0; i < 12; i++) {
-    float r = sqrt((float(i) + 0.5) / 12.0) * wide, a = turn + float(i) * 2.39996;
+  for (int i = 0; i < 10; i++) {
+    float r = sqrt((float(i) + 0.5) / 10.0) * wide, a = turn + float(i) * 2.39996;
     sum += step(c.z - slack, texture2D(uShadow, c.xy + vec2(cos(a), sin(a)) * r / 2048.0).r);
   }
-  return mix(sum / 12.0, 1.0, smoothstep(65.0 * uSpan, 85.0 * uSpan, dist));
+  sum /= 10.0;
+  float off = smoothstep(65.0 * uSpan, 85.0 * uSpan, dist);
+  return cloud * (off > 0.0 ? mix(sum, farShade(p, turn), off) : sum);
 }
 `;
 
@@ -227,6 +255,18 @@ uniform mat3 uToScene;
 // set before light() is called: how open to the sky the place is, and how deep light sinks in (snow, ice)
 float gOpen = 1.0;
 float gDeep = 0.0;
+// how tall a city is, seen from above (tall.ts)
+uniform sampler2D uTall;
+uniform float uTallOn;
+vec4 tallAt(vec2 p) { vec4 t = texture2D(uTall, p / 4800.0 + 0.5); return t * t * 600.0; }
+// how much of the sky a place between buildings sees; n: the way it faces
+float between(vec3 p, vec3 n) {
+  if (uTallOn < 0.5 || max(abs(p.x), abs(p.z)) > 2380.0) return 1.0;
+  vec4 t = tallAt(p.xz + n.xz * 9.0);
+  float y = p.y - t.b;
+  return (1.0 / (1.0 + max(0.0, t.r - y) / 20.0)) * (1.0 / (1.0 + max(0.0, t.g - y) / 42.0));
+}
+float gSun = 1.5, gFill = 1.0; // how strong the sun is, and the light of the sky in the shade
 float gGrey = 0.0; // how much of the light in the shade comes from walls and streets instead of the blue sky
 vec3 headlights(vec3 p, vec3 n) {
   if (uLampAt.w <= 0.0) return vec3(0.0);
@@ -262,12 +302,12 @@ vec3 light(vec3 n, float shade) {
   float direct = max(facing, 0.0) * shade * high * (1.0 - 0.88 * thick) * mix(1.0, gOpen, 0.35);
   // light that went in elsewhere and comes out here, bluer the farther it went
   vec3 sunk = gDeep * vec3(0.24, 0.4, 0.62) * smoothstep(-0.7, 0.5, facing) * (1.0 - 0.6 * max(facing, 0.0)) * (0.35 + 0.65 * shade) * high * (1.0 - 0.8 * thick);
-  vec3 warm = mix(vec3(1.0), vec3(1.0, 0.68, 0.42), uDensity * exp(-max(uSun.y, 0.0) * 8.0) * (1.0 - thick));
+  vec3 warm = mix(vec3(1.0), vec3(1.0, 0.68, 0.42), uDensity * exp(-max(uSun.y, 0.0) * 3.0) * (1.0 - thick));
   vec3 amb = mix(uHorizon, uZenith, 0.35 * up) * uVeil * day * (0.3 + 0.42 * up + 0.35 * thick);
   amb = mix(amb, dot(amb, vec3(0.3, 0.59, 0.11)) * vec3(1.17, 1.1, 1.02), gGrey);
   // light thrown back by the ground around you, and enough starlight to find your way
   vec3 bounce = uSunColor * 0.045 * high * (1.0 - 0.5 * n.y);
-  return uSunColor * warm * (direct * 1.5 + sunk) + gOpen * (amb + bounce + uGlow * (0.15 + max(dot(n, uGlowDir), 0.0)) + vec3(0.03, 0.034, 0.044) + (uSunset * 0.1 + uZenith * 0.05) * sq(1.0 - uDim)) + vec3(0.4, 0.45, 0.6) * uFlash * up;
+  return uSunColor * warm * (direct * gSun + sunk) + gOpen * (amb * gFill + bounce + uGlow * (0.15 + max(dot(n, uGlowDir), 0.0)) + vec3(0.03, 0.034, 0.044) + (uSunset * 0.1 + uZenith * 0.05) * sq(1.0 - uDim)) + vec3(0.4, 0.45, 0.6) * uFlash * up;
 }
 uniform float uBend, uGround; // how fast the ground drops away, and how high it is here
 vec3 haze(vec3 c, vec3 p, float dist) {
@@ -741,10 +781,16 @@ void main() {
       vec4 seen = texture2D(uReflection, at);
       sky = mix(sky, seen.rgb, seen.a * edge.x * edge.y * uReflects);
     }
+    // the bottom shows from a boat, not from a ship high above; and only a little way out it is unknown
+    depth = mix(depth, 30.0, max(smoothstep(8.0, 45.0, uEye.y - uSea), smoothstep(14.0, 66.0, dist)));
     vec3 body = mix(uShallow, uDeep, (0.35 + 0.65 * smoothstep(0.0, 0.5, v.y)) * smoothstep(-0.5, 5.0, depth)) * (light(vec3(0.0, 1.0, 0.0), 1.0));
     vec3 c = mix(body, sky, min(f, 0.85));
     vec3 hv = normalize(uSun + v);
-    c += uSunColor * (pow(max(dot(n, hv), 0.0), 380.0) * 2.2 + pow(max(dot(n, hv), 0.0), 40.0) * 0.12) * smoothstep(-0.01, 0.04, uSun.y) * (1.0 - 0.95 * step(0.99, uClouds));
+    // from high up the sun lies on the sea as thousands of glints, not as one white spot
+    float nh = max(dot(n, hv), 0.0), wide = smoothstep(60.0, 1500.0, dist);
+    float glints = texture(uNoise, vec3(vP.xz / (5.0 + dist * 0.016) + uTime * 0.05, uTime * 0.13)).g * texture(uNoise, vec3(vP.zx / (2.6 + dist * 0.009) - uTime * 0.04, 0.4 - uTime * 0.11)).r;
+    glints = mix(1.0, 3.4 * smoothstep(0.2, 0.5, glints), 0.25 + 0.75 * wide);
+    c += uSunColor * (pow(nh, mix(380.0, 60.0, wide)) * mix(2.2, 0.34, wide) * glints + pow(nh, 22.0) * 0.13) * smoothstep(-0.01, 0.04, uSun.y) * (1.0 - 0.95 * step(0.99, uClouds));
     // foam where waves run up the shore, and on their crests
     float lace = texture(uNoise, vec3(vP.xz / 3.1 + uTime * 0.02, uTime * 0.03)).g * 0.6 + texture(uNoise, vec3(vP.xz / 0.9, 0.3 + uTime * 0.05)).g * 0.4;
     float run = 0.5 + 0.5 * sin(depth * 4.2 + uTime * 1.1 + 5.0 * texture(uNoise, vec3(vP.xz / 19.0, 0.5)).r);

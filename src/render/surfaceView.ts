@@ -116,6 +116,7 @@ export interface Landing {
 export const cityTerrain = (water: boolean): Terrain => ({ hills: 0, mountains: 0, rough: 0, craters: 0, dunes: 0, terraces: 0, cracks: 0, sea: water ? 0 : null, rocks: 0 });
 /** How much farther shadows reach among buildings. */
 const CITY_SPAN = 2.6;
+const FAR_HALF = 1700; // m: the coarse picture of all shadows of a city
 
 const smooth = (a: number, b: number, x: number): number => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
@@ -197,6 +198,10 @@ export class SurfaceView {
   private readonly casters = new Scene();
   private readonly sky = new Scene();
   private readonly shadow: WebGLRenderTarget;
+  /** the whole city's, coarse; drawn again only when the sun or you have moved on */
+  private readonly shadowFar: WebGLRenderTarget;
+  private readonly farCamera = new OrthographicCamera(-FAR_HALF, FAR_HALF, FAR_HALF, -FAR_HALF, 1, 6000);
+  private farKey = '';
   private readonly depthMaterial: ShaderMaterial;
   /** what the water mirrors */
   private readonly mirror = new WebGLRenderTarget(8, 8);
@@ -287,6 +292,7 @@ export class SurfaceView {
     private readonly onBack: () => void,
   ) {
     this.shadow = new WebGLRenderTarget(2048, 2048, { minFilter: NearestFilter, magFilter: NearestFilter, depthTexture: new DepthTexture(2048, 2048, UnsignedIntType) });
+    this.shadowFar = new WebGLRenderTarget(2048, 2048, { minFilter: NearestFilter, magFilter: NearestFilter, depthTexture: new DepthTexture(2048, 2048, UnsignedIntType) });
     this.u = {
       uEye: { value: new Vector3() },
       uBend: { value: 0 },
@@ -311,6 +317,12 @@ export class SurfaceView {
       uFine: { value: 1 },
       uShadowMatrix: { value: new Matrix4() },
       uSpan: { value: 1 },
+      uShadowFar: { value: this.shadowFar.depthTexture },
+      uFarMatrix: { value: new Matrix4() },
+      uFarOn: { value: 0 },
+      uDrift: { value: new Vector3() },
+      uTall: { value: null },
+      uTallOn: { value: 0 },
       uSky: { value: null },
       uToScene: { value: new Matrix3() },
       uLow: { value: new Color() },
@@ -418,6 +430,10 @@ export class SurfaceView {
       (u.uDeep.value as Color).setRGB(0.045, 0.165, 0.26);
       (u.uShallow.value as Color).setRGB(0.13, 0.36, 0.4);
     }
+    u.uTall.value = city?.uniforms.uTall.value ?? null;
+    u.uTallOn.value = city ? 1 : 0;
+    u.uFarOn.value = 0;
+    this.farKey = '';
     const span = (u.uSpan.value = city ? CITY_SPAN : 1);
     Object.assign(this.sunCamera, { left: -SHADOW_HALF * span, right: SHADOW_HALF * span, top: SHADOW_HALF * span, bottom: -SHADOW_HALF * span, far: 700 * span });
     const globe = earth ? { EARTH: '' } : {};
@@ -577,7 +593,7 @@ export class SurfaceView {
         // low over the country, with the place on the horizon
         const to = bearing(this.earth.patch.at, l.toward);
         this.yaw = -to;
-        this.hour = this.bestHour(l.toStar, (sun) => -Math.abs(sun.y - 0.6) + 0.3 * (sun.x * -Math.sin(to) + sun.z * Math.cos(to))).hour;
+        this.hour = this.bestHour(l.toStar, (sun) => -Math.abs(sun.y - 0.36) + 0.3 * (sun.x * -Math.sin(to) + sun.z * Math.cos(to))).hour;
         this.turnSky();
         this.flight.arrive(0, 0, this.yaw, Math.max(0, this.floor(0, 0)) + 1900, -0.03);
         this.flight.x = this.flight.z = 0;
@@ -603,7 +619,7 @@ export class SurfaceView {
     const d = Math.max(1, Math.hypot(x - this.pos.x, z - this.pos.z));
     const to = new Vector3(x - this.pos.x, 0, z - this.pos.z).divideScalar(d);
     // the sun behind you and to one side, so that what you look at is lit
-    this.hour = this.bestHour(this.landing!.toStar, (sun) => -Math.abs(sun.y - 0.55) - 0.6 * (sun.x * to.x + sun.z * to.z) - (sun.y > 0.1 && city.sunny(this.pos.x, this.pos.z, sun) ? 0 : 2)).hour;
+    this.hour = this.bestHour(this.landing!.toStar, (sun) => -Math.abs(sun.y - 0.36) - 0.6 * (sun.x * to.x + sun.z * to.z) - (sun.y > 0.1 && city.sunny(this.pos.x, this.pos.z, sun) ? 0 : 2)).hour;
     this.turnSky();
     this.yaw = Math.atan2(-to.x, -to.z);
     this.pitch = Math.min(0.42, Math.atan2(Math.max(10, city.blocks.top(x, z) - this.pos.y) * 0.42, d));
@@ -1232,6 +1248,7 @@ export class SurfaceView {
     } else u.uFog.value *= Math.exp(-Math.max(0, y) / (0.9 * H));
     if (this.earth) u.uFog.value *= Math.exp(-Math.max(0, y) / 7000);
     if (this.eclipse >= 0) u.uClouds.value *= 0.3;
+    (u.uDrift.value as Vector3).set(u.uSway.value * 9, u.uSway.value * 4, this.earth && this.eclipse < 0 ? 0.42 * smooth(0.1, 0.4, air!.clouds) * (1 - smooth(0.7, 0.95, u.uClouds.value)) : 0);
     u.uVeil.value = u.uDensity.value;
     u.uDensity.value *= 1 - 0.97 * smooth(0.22 * H, 0.95 * H, y);
   }
@@ -1735,9 +1752,38 @@ export class SurfaceView {
     this.shadowKey = '';
   }
 
+  /** Shadows of everything in a city, out to where haze takes over. */
+  private castFar(sun: Vector3): void {
+    const { city, renderer: r, farCamera: c } = this;
+    if (!city || Math.hypot(this.pos.x, this.pos.z) > 9000) return;
+    const [x, z] = [this.pos.x, this.pos.z].map((v) => Math.max(-800, Math.min(800, Math.round(v / 400) * 400)));
+    const key = `${x},${z},${sun.toArray().map((v) => Math.round(v * 120)).join()}`;
+    if (key === this.farKey) return;
+    this.farKey = key;
+    c.position.set(x, 0, z).addScaledVector(sun, 3000);
+    c.up.set(0, 1, 0);
+    c.lookAt(x, 0, z);
+    c.updateMatrixWorld();
+    c.updateProjectionMatrix();
+    (this.u.uFarMatrix.value as Matrix4).multiplyMatrices(c.projectionMatrix, c.matrixWorldInverse);
+    this.u.uFarOn.value = FAR_HALF;
+    this.tiles!.lookAround(x, z, FAR_HALF * 1.3);
+    const all = this.scene.children.filter((o) => o.visible && o !== city.group && o !== this.tiles!.group);
+    for (const o of all) o.visible = false;
+    this.scene.overrideMaterial = this.depthMaterial;
+    const into = r.getRenderTarget();
+    r.setRenderTarget(this.shadowFar);
+    r.clear();
+    r.render(this.scene, c);
+    r.setRenderTarget(into);
+    this.scene.overrideMaterial = null;
+    for (const o of all) o.visible = true;
+  }
+
   private castShadows(): void {
     const sun = this.u.uSun.value as Vector3;
     if (sun.y < -0.03) return;
+    this.castFar(sun);
     const span = this.u.uSpan.value as number;
     const step = 6 * span;
     const [x, z] = [Math.round(this.pos.x / step) * step, Math.round(this.pos.z / step) * step];

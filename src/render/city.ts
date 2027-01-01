@@ -1,4 +1,4 @@
-import { CanvasTexture, ClampToEdgeWrapping, Color, Group, LinearFilter, LinearMipmapLinearFilter, Mesh, MirroredRepeatWrapping, NoColorSpace, type IUniform, type ShaderMaterial, type Texture, Vector3, Vector4 } from 'three';
+import { CanvasTexture, ClampToEdgeWrapping, Color, DataTexture, Group, LinearFilter, LinearMipmapLinearFilter, Mesh, MirroredRepeatWrapping, NoColorSpace, type IUniform, type ShaderMaterial, type Texture, Vector3, Vector4 } from 'three';
 import type { Terrain } from '../data/ground';
 import { earthPlace, type Grid, type PlaceData, type Ring, type Solid } from '../data/places';
 import { mulberry32 } from '../gen/rng';
@@ -7,6 +7,7 @@ import { Bricks, middle, raise } from './cityMesh';
 import { CITY_F, CITY_V, PLAN_F } from './cityShaders';
 import { styleOf } from './cityStyle';
 import { landmarks, touchUp } from './landmarks';
+import { TALL, grounded, tallPicture } from './tall';
 import type { PlantKind } from './plantShapes';
 import { GROUND_V } from './surfaceShaders';
 import { HeightField } from './terrain';
@@ -66,14 +67,22 @@ export class PlaceField extends HeightField {
     const r = Math.hypot(x, z);
     if (this.around && r > 9000) {
       const h = Math.max(this.wet ? -4 : -1e6, this.around(x, z));
-      return r > 13000 ? h : h + (this.close(x, z) - h) * (1 - smooth(9000, 13000, r));
+      if (r > 13000) return h;
+      const m = h + (this.close(x, z) - h) * (1 - smooth(9000, 13000, r));
+      // where one map has land and the other sea: one clear coast between them, not kilometres of ground level with the water
+      return !this.wet || Math.abs(this.d.level) >= 3 ? m : m > 0 ? Math.max(1.8, m) : Math.min(-2.5, m);
     }
     return this.close(x, z);
   }
   private close(x: number, z: number): number {
     const h = sample(this.d.far, x, z);
     if (!this.wet) return h;
-    return Math.abs(this.d.level) < 3 && h < 1 ? -4 + 5.6 * smooth(0.3, 1, h) : Math.max(1.6, h);
+    if (Math.abs(this.d.level) >= 3 || h > 4) return Math.max(1.6, h);
+    // a few metres of noise in the heights would cut low land into stripes: what counts is how high it is all around
+    let sum = 2 * h;
+    for (const [a, b] of [[240, 90], [-90, 240], [-240, -90], [90, -240]]) sum += Math.min(8, sample(this.d.far, x + a, z + b));
+    const low = sum / 6;
+    return low < 1.1 ? -4 + 5.6 * smooth(0.5, 1.1, low) : Math.max(1.6, h);
   }
 
   override height(x: number, z: number): number {
@@ -269,7 +278,7 @@ export class City {
 
   static async make(id: string, data: PlaceData, photo: ImageBitmap, t: Terrain): Promise<City> {
     const c = new City(id, data);
-    data.solids = touchUp(id, data.solids, data.look);
+    data.solids = grounded(touchUp(id, data.solids, data.look));
     // fountains and garden pools lie above the river: they are painted, not dug out
     const high = (rings: Ring[]): boolean => {
       const r = rings[0];
@@ -304,6 +313,12 @@ export class City {
       c.textures.push(x);
       c.uniforms[name] = { value: x };
     }
+    await pause();
+    const tall = new DataTexture(tallPicture(data.solids, (x, z) => c.field.height(x, z)), TALL, TALL);
+    tall.minFilter = tall.magFilter = LinearFilter;
+    tall.needsUpdate = true;
+    c.textures.push(tall);
+    c.uniforms.uTall = { value: tall };
     c.closeup = new Closeup(data, styleOf(id), (x, z) => c.field.height(x, z), (x, z, y) => c.blocks.top(x, z) < y, (x, z) => c.blocks.top(x, z) === -Infinity && !c.treeAt(x, z, 1.6), () => data.stand);
     await pause();
     await c.build(photo);
@@ -348,7 +363,7 @@ export class City {
       // seen from space roofs look duller than they are
       const grey = (seen[k] + seen[k + 1] + seen[k + 2]) / 3;
       const lift = Math.min(1.7, 135 / Math.max(50, grey));
-      return [0, 1, 2].map((n) => Math.min(235, (grey + (seen[k + n] - grey) * 1.15) * (0.4 + 0.6 * lift)));
+      return [0, 1, 2].map((n) => Math.min(235, Math.max(0, grey + (seen[k + n] - grey) * 0.7) * (0.4 + 0.6 * lift)));
     };
     const cells = new Map<string, Bricks>();
     let until = performance.now() + 12;

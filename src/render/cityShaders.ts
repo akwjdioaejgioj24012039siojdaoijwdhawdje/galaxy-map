@@ -7,7 +7,7 @@ import { SUBURB } from './townHouses';
 
 /** Light that streets and walls throw at each other: shade in a city is grey and mild, not blue. */
 const BOUNCE = /* glsl */ `
-vec3 bounced(float shade) { return uSunColor * vec3(1.0, 0.94, 0.85) * 0.27 * smoothstep(-0.03, 0.3, uSun.y) * (1.0 - 0.5 * step(0.99, uClouds)) * (1.0 - 0.75 * shade); }
+vec3 bounced(float shade) { return uSunColor * vec3(1.0, 0.94, 0.85) * 0.2 * smoothstep(-0.03, 0.3, uSun.y) * (1.0 - 0.5 * step(0.99, uClouds)) * (1.0 - 0.75 * shade); }
 `;
 
 const MAPS = /* glsl */ `
@@ -40,7 +40,7 @@ void main() {
   vec3 p = vP;
   aboveWater(p);
   float dist = length(p - uEye);
-  gGrey = 0.6;
+  gGrey = 0.42; gSun = 1.85; gFill = 1.35;
   vec3 col = plan(p.xz);
   #ifdef EARTH
   float out_ = smoothstep(9000.0, 13000.0, length(p.xz));
@@ -107,7 +107,7 @@ void main() {
   }
   col *= 1.0 - 0.4 * uWet * (1.0 - green);
   float shade = sunlight(p + n * 0.05, dist);
-  gOpen = clamp(1.0 - clamp(vHollow, -0.1, 0.4), 0.2, 1.1) * underShip(p);
+  gOpen = clamp(1.0 - clamp(vHollow, -0.1, 0.4), 0.2, 1.1) * underShip(p) * between(p, vec3(0.0));
   vec3 c = col * (light(n, shade) + bounced(shade) * gOpen + headlights(p, n));
   // ponds that lie too high to be dug out
   float pool = smoothstep(0.1, 0.16, col.b - col.r);
@@ -271,14 +271,29 @@ vec2 courses(vec2 p, vec2 size, float joint, vec2 px) {
 }
 // what a window mirrors: the sky, and below the horizon the sunlit town across the street
 vec3 mirrored(vec3 r) {
-  vec3 town = vec3(0.4, 0.37, 0.33) * (uSunColor * 0.75 + vec3(0.25)) * smoothstep(-0.12, 0.3, uSun.y);
-  return mix(town, skyMirror(vec3(r.x, max(r.y, 0.02), r.z)), smoothstep(-0.12, 0.1, r.y));
+  vec3 town = vec3(0.4, 0.4, 0.41) * (uSunColor * 0.6 + vec3(0.25)) * smoothstep(-0.12, 0.3, uSun.y);
+  float clear_ = smoothstep(-0.12, 0.1, r.y);
+  if (uTallOn > 0.5 && uFine > 0.5) {
+    // towers that stand in the way of the sky: three steps along the line of sight
+    float away = 26.0;
+    for (int i = 0; i < 3; i++) {
+      vec3 q = vP + r * away;
+      vec4 t = tallAt(q.xz);
+      float over = t.b + t.a - q.y;
+      float in_ = smoothstep(-1.0, 5.0, over) * step(1.0, t.a) * step(max(abs(q.x), abs(q.z)), 2380.0);
+      float band = 0.72 + 0.4 * smoothstep(0.35, 0.65, fract(q.y / 3.9)) * step(away, 90.0);
+      town = mix(town, town * band * mix(1.35, 0.6, clamp(over / 90.0, 0.0, 1.0)), in_ * clear_);
+      clear_ *= 1.0 - in_;
+      away *= 2.7;
+    }
+  }
+  return mix(town, skyMirror(vec3(r.x, max(r.y, 0.02), r.z)), clear_);
 }
 void main() {
   aboveWater(vP);
   float dist = length(vP - uEye);
   vec3 v = (uEye - vP) / dist;
-  gGrey = 0.75;
+  gGrey = 0.5; gSun = 1.85; gFill = 1.4;
   vec3 n = normalize(vN), flat_n = n;
   float code = floor(vKind + 0.5);
   float kind = mod(code, 8.0), mat_ = floor(code / 16.0);
@@ -292,7 +307,9 @@ void main() {
   float size = max(px.x, px.y); // metres in a pixel
   float close = 1.0 - smoothstep(0.02, 0.06, size);
   // little sky reaches the foot of a wall
-  gOpen = roof || kind == 5.0 ? 1.0 : mix(0.55, 1.0, smoothstep(0.0, 22.0, vWall.y));
+  gOpen = roof || kind == 5.0 ? 1.0 : mix(0.7, 1.0, smoothstep(0.0, 22.0, vWall.y));
+  float sees = between(vP, roof ? vec3(0.0) : n);
+  gOpen *= sees;
   float sun = 1.0;          // 0: in the shade of its own opening
   float shine = 0.0, gloss = 0.4, mirror = 0.0;
   vec3 glow = vec3(0.0), near_ = vec3(0.0);
@@ -616,7 +633,7 @@ void main() {
           vec3 r = reflect(-v, flat_n);
           r = normalize(r + (vec3(rnd(id + 5.0), rnd(id + 9.0), 0.5) - 0.5) * 0.05 + 0.012 * (texture(uNoise, vP / 2.6).r - 0.5));
           vec3 sky = mirrored(r);
-          sky = mix(sky, vec3(dot(sky, vec3(0.3, 0.59, 0.11))), 0.45);
+          sky = mix(sky, vec3(dot(sky, vec3(0.3, 0.59, 0.11))), 0.25);
           vec3 tint = tower ? mix(vec3(1.0), vPaint * 1.5, 0.6) : vec3(0.88, 0.95, 0.93);
           vec3 g = inner * tint * (1.0 - fres) + sky * mix(tower && deep < 0.2 ? 0.55 : 0.12, 1.0, fres) * mix(0.65, 1.0, gOpen);
           g += uSunColor * min(glint(flat_n, v, 0.07), 14.0) * 0.12 * shade0 * day;
@@ -658,8 +675,8 @@ void main() {
     r = normalize(r + (vec3(rnd(floor(vWall / 3.0)), rnd(floor(vWall / 3.0) + 9.0), 0.5) - 0.5) * 0.035);
     // below the horizon it mirrors streets and other buildings
     vec3 sky = mirrored(r);
-    sky = mix(sky, vec3(dot(sky, vec3(0.3, 0.59, 0.11))), 0.42);
-    c = mix(c, sky, mirror * mix(0.42, 1.0, fres));
+    sky = mix(sky, vec3(dot(sky, vec3(0.3, 0.59, 0.11))), 0.22);
+    c = mix(c, sky, mirror * mix(0.6, 1.0, fres));
   }
   if (shine > 0.0) c += uSunColor * min(glint(n, v, gloss), 14.0) * 0.12 * shine * shade * day;
   c += glow;

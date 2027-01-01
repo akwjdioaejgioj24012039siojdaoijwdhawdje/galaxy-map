@@ -97,7 +97,7 @@ answered `.bin` requests with HTTP 415 when checked.
 - **Only what you can see.** On the ground, land, trees, rocks and grass outside the view are skipped, and so is what lies wholly behind hills (`src/render/sight.ts`).
 - **Few draw calls.** All ground tiles lie in two batches, plants and rocks are instanced, and the hundreds of parts of a spacecraft are welded together by material.
 - **Less detail farther away.** Ground tiles get coarser, far rocks have fewer triangles, and far trees are flat pictures of themselves made when you land (`src/render/impostors.ts`).
-- **Baked light.** How much sky each hollow in the ground sees is worked out once, when a tile is made.
+- **Baked light.** How much sky each hollow in the ground sees is worked out once, when a tile is made. In cities, how much sky each street and wall sees and the long shadows of all buildings are kept in two pictures, drawn again only when the sun or you have moved on.
 - **Reused and packed.** A tile that is no longer needed gives its memory to a new one. Corners are stored as 16-bit numbers and normals and colours as 8-bit ones.
 - **One sheet for all metal.** Seams, rivets and vents of the ship and the spacecraft come from one picture, drawn by code at the start (`src/render/trimSheet.ts`).
 
