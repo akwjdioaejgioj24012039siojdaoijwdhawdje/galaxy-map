@@ -201,7 +201,9 @@ body:is([data-view='object'], [data-view='surface']) :is(#top, #info, #labels, #
 /* a still of the view being left, melting into the new one */
 .still { position: fixed; inset: 0; pointer-events: none; }
 .sys-ui, .planet-panel { animation: appear 0.45s ease both; }
-.sys-labels { animation: appear 0.9s ease both; }
+.sys-labels > :not(.star) { animation: appear 0.9s ease both; }
+/* far out only the star keeps its name */
+.sys-labels > :not(.star, .far) { opacity: var(--near, 1); }
 @keyframes appear { from { opacity: 0; } }
 
 #tools { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; padding: 8px 10px; }
@@ -266,7 +268,7 @@ body[data-view='surface'] .planet-panel:not(.surface-panel) { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .marker.selected.landed i { animation: none; }
-  .sys-ui, .planet-panel, .sys-labels { animation: none; }
+  .sys-ui, .planet-panel, .sys-labels > * { animation: none; }
   #side { transition: none; }
 }
 

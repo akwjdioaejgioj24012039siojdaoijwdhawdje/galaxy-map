@@ -76,7 +76,7 @@ void main() {
   float b = uMagLimit - m;
   // a star that you're about to reach grows from a point into a small sun
   float near = 1.0 - smoothstep(0.012, 0.35, d);
-  gl_PointSize = (clamp(1.2 + b * 1.5, 1.0, 12.0) + 30.0 * near * near) * uPixelRatio;
+  gl_PointSize = (clamp(1.2 + b * 1.5, 1.0, 12.0) + 12.0 * near * near) * uPixelRatio;
   vAlpha = clamp(0.35 + b * 0.22, uMinAlpha, 1.0) * uFade;
   vColor = look.rgb;
   gl_Position = d < uHide ? vec4(2.0, 2.0, 2.0, 1.0) : projectionMatrix * mvPosition;

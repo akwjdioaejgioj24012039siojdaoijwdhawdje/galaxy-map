@@ -23,7 +23,7 @@ import {
   type WebGLRenderer,
 } from 'three';
 import { classifyPlanet, PLANET_CLASS_LABELS, planetSeed, radiusFromMass, solarTypeLabel, type PlanetClass } from '../core/planetClass';
-import { between, FAR_OUT, sideways, toGalaxy, toSystem, turnShare } from '../core/journey';
+import { between, clarity, dotRadius, FAR_OUT, sideways, toGalaxy, toSystem, turnShare } from '../core/journey';
 import { estimateTeff, spectralClassFromTeff } from '../core/starPhysics';
 import { MOONS, moonOrbits, moonTilt, moonsOf, type MoonOrbit } from '../data/moons';
 import { bpRpFromQ } from '../data/decode';
@@ -90,6 +90,8 @@ export interface SysPlanet extends SystemPlanet {
 
 export interface SystemModel {
   title: string;
+  /** what its star is called on the map of the galaxy */
+  mark: string;
   /** e.g. "From the HYG star catalogue" */
   source: string;
   /** the star (and its planets) are generated */
@@ -180,7 +182,7 @@ export function systemModelFor(ref: StarRef, ctx: StarContext): SystemModel {
     massSun = s.massSun;
     planets = toSysPlanets(generatePlanets(s), s.massSun);
     planetsText = planets.length ? `${planets.length} planet${planets.length === 1 ? '' : 's'} (generated)` : 'No planets (generated)';
-    return { title: info.title, source: info.source, generated: true, solar: false, star: { name: info.title, teff, teffEst, spect, massSun, radiusSun }, planets, planetsText };
+    return { title: info.title, mark: info.title, source: info.source, generated: true, solar: false, star: { name: info.title, teff, teffEst, spect, massSun, radiusSun }, planets, planetsText };
   }
 
   let bpRp: number | null = null;
@@ -213,7 +215,7 @@ export function systemModelFor(ref: StarRef, ctx: StarContext): SystemModel {
   // the catalogue's system name ("Solar System", "51 Peg") reads better than a bare HYG id
   const title = record ? record.name : info.title;
   if (solar && planets.some((p) => p.name === 'Pluto')) planetsText = `${planets.length - 1} planets and dwarf planet Pluto`;
-  return { title, source: info.source, generated: false, solar, star: { name: title, teff, teffEst, spect, massSun, radiusSun }, planets, planetsText };
+  return { title, mark: info.title, source: info.source, generated: false, solar, star: { name: title, teff, teffEst, spect, massSun, radiusSun }, planets, planetsText };
 }
 
 /** Position on an ellipse of display semi-major axis `A` and eccentricity `e` with the star at a focus,
@@ -244,6 +246,8 @@ export const tuck = (r: number, room: number): number => {
   const half = 0.22 * room;
   return r <= half ? r : half + half * (1 - Math.exp(-(r - half) / half));
 };
+/** the least radius of a star in pixels */
+const STAR_PX = 2.6;
 /** Nothing is drawn smaller than this, as a radius in pixels: bigger worlds show as bigger dots. */
 const leastPx = (p: SysPlanet): number => (p.small ? (p.small.kind === 'dwarf' ? 2 : 1.5) : Math.min(8, Math.max(2.4, 4 + 3 * Math.log10(drawSizeE(p)))));
 
@@ -1393,8 +1397,9 @@ export class SystemView {
       c.update(0);
     }
     const far = c && !this.cruise.on ? between(c.distance, this.overview * 1.6, FAR_OUT) : 0;
-    this.seen = Math.min(1, (1 - far) * 1.6);
+    this.seen = c && !this.cruise.on ? clarity(c.distance, this.overview) : 1;
     this.star?.update(this.time);
+    this.sizeStar();
     if (this.cruise.on) this.cruiseOn(dt);
     this.placePlanets(dt);
     if (this.cruise.on || this.cruise.smash.any) {
@@ -1463,9 +1468,19 @@ export class SystemView {
       m.opacity = (s.orbit.userData.opacity as number) * (strong ? 1 : this.seen);
       s.orbit.visible = m.opacity > 0.004;
     }
-    this.labels.style.opacity = this.seen < 1 ? String(this.seen) : '';
+    // names go first: once the planets draw together they would lie on top of each other
+    this.labels.style.setProperty('--near', String(Math.max(0, this.seen * 2 - 1)));
   }
 
+  /** However far away, the star stays at least a point of light: that is what it is in the galaxy. */
+  private sizeStar(): void {
+    const px = this.host.renderer.getPixelRatio() / this.pxScale();
+    const r = Math.max(this.starR, STAR_PX * px * this.camera.position.length());
+    if (!this.star || Math.abs(r / this.starDrawn - 1) < 0.01) return;
+    this.starDrawn = r;
+    this.star.set(teffColor(this.model!.star.teff), r, r * 4.5);
+  }
+  private starDrawn = 0;
   private starR = 0.4;
   /** the planet that zooming in is heading for, or -1 */
   private aimed = -1;
@@ -1799,7 +1814,7 @@ export class SystemView {
     this.lightCol = lightColor(model.star.teff);
     const starR = starDisplayRadius(model.star.radiusSun);
     this.star = new StarGlow(teffColor(model.star.teff), starR, starR * 4.5);
-    this.starR = starR;
+    this.starR = this.starDrawn = starR;
     this.root.add(this.star.group);
     const sizes = planetDisplayRadii(model.planets);
     let outer = 3;
@@ -1836,7 +1851,7 @@ export class SystemView {
       this.belts = new Belts(jupiter.phase, (2 * Math.PI) / jupiter.drawP, this.host.renderer.getPixelRatio());
       this.root.add(this.belts.points);
     }
-    const starLabel = nameEl('div', 'sys-label star', model.solar ? 'Sun' : model.title);
+    const starLabel = nameEl('div', 'sys-label star', model.mark);
     starLabel.dataset.star = '1';
     this.labels.append(starLabel);
     // time: the innermost planet goes round in ~10 s at the default speed
@@ -1874,7 +1889,7 @@ export class SystemView {
     const g = new BufferGeometry().setAttribute('position', new Float32BufferAttribute(pts, 3));
     const orbit = new Line(g, new LineBasicMaterial({ color: ORBIT_COLOR, transparent: true, opacity: orbitOpacity(p), depthWrite: false }));
     orbit.visible = orbitOpacity(p) > 0;
-    const tail = hasTail(b) ? new CometTail(b.name === 'Hale–Bopp' ? 3.4 : 2.2, 0.16, 0.1, 420) : null;
+    const tail = hasTail(b) ? new CometTail(b.name === 'Hale–Bopp' ? 3.4 : 2.2, 0.16, 0.1, 420, 0.004) : null;
     if (tail) this.root.add(tail.points);
     this.root.add(obj.group, orbit);
     const label = el('div', 'sys-label small', b.name);
@@ -1909,7 +1924,8 @@ export class SystemView {
 
   private readonly dotAt = new Matrix4();
   private placePlanets(dt: number): void {
-    this.belts?.update(this.simDays, this.seen);
+    // the grains never get smaller than a pixel, so they dim as they draw together
+    this.belts?.update(this.simDays, this.seen * Math.min(1, this.overview / this.camera.position.length()) ** 1.5);
     let moon = 0;
     const home = this.slots.find((s) => s.p.name === 'Earth');
     const earth = home?.obj.group.position;
@@ -1939,7 +1955,10 @@ export class SystemView {
       }
       this.tmp.copy(at).negate();
       const away = this.camera.position.distanceTo(at);
-      s.obj.group.scale.setScalar(Math.max(s.size, leastPx(s.p) * perPx * away));
+      s.obj.group.scale.setScalar(dotRadius(s.size, leastPx(s.p) * perPx, away, this.overview, this.seen));
+      // a mere dot is lit from your side too: its night side would be a hole in the stars
+      const dot = between(s.obj.group.scale.x / s.size, 1.2, 4);
+      if (dot > 0) this.tmp.normalize().lerp(this.way.copy(this.camera.position).sub(at).normalize(), 0.62 * dot);
       s.obj.setLight(this.tmp, this.lightCol);
       s.obj.update(dt, this.time, this.cruise.on ? 0.04 : 0.4);
       if (s.obj instanceof CraftObject && s.obj.group.visible) {
@@ -1953,7 +1972,7 @@ export class SystemView {
         const a = o.phase - this.time * o.rate;
         const dot = this.tmp.set(Math.cos(a) * o.orbit, 0, Math.sin(a) * o.orbit).applyQuaternion(plane).multiplyScalar(s.size * tuck(o.orbit * s.size, s.room) / (o.orbit * s.size)).add(s.obj.group.position);
         // at least a pixel or so wide, however far away
-        const size = near2 ? 0 : Math.max(o.size * s.size, this.camera.position.distanceTo(dot) * perPx * 1.4);
+        const size = near2 ? 0 : Math.max(o.size * s.size, dotRadius(0, perPx * 1.4, this.camera.position.distanceTo(dot), this.overview, this.seen));
         if (near2) this.nearMoons.place(k, dot, Math.max(o.size * s.size, this.camera.position.distanceTo(dot) * perPx * 1.5), o.size * s.size, plane, dt, this.time);
         this.moonDots!.setMatrixAt(moon++, this.dotAt.makeScale(size, size, size).setPosition(dot));
       }
@@ -1992,10 +2011,24 @@ export class SystemView {
       const x = (v.x * 0.5 + 0.5) * w;
       const y = (-v.y * 0.5 + 0.5) * h;
       const real = (s.size * pxPerUnit) / dist;
-      s.screen = { x, y, r: Math.max(real, leastPx(s.p)), real, front };
+      s.screen = { x, y, r: (s.obj.group.scale.x * pxPerUnit) / dist, real, front };
+    }
+    let sun: { x: number; y: number; r: number } | null = null;
+    const starLabel = this.labels.querySelector<HTMLElement>('[data-star]');
+    if (starLabel) {
+      const v = this.tmp.set(0, 0, 0).project(cam);
+      const r = (this.starDrawn * pxPerUnit) / cam.position.length();
+      const [sx, sy] = [(v.x * 0.5 + 0.5) * w, (-v.y * 0.5 + 0.5) * h];
+      // where the mark of a picked star has its name, out in the galaxy
+      const [x, y] = [sx + Math.max(26, r * 1.5 + 10), sy - 10];
+      sun = { x: sx, y: sy, r: Math.max(8, r * 1.3) };
+      starLabel.style.display = v.z < 1 ? '' : 'none';
+      starLabel.style.transform = `translate(${x}px, ${y}px)`;
+      if (v.z < 1) placed.push([x, y, x + starLabel.textContent!.length * 8, y + 20]);
     }
     // a name never lies on a planet or on another name: it goes to the other side of its own body, or away
-    const discs = this.slots.filter((s) => s.screen.front && s.screen.r > 14).map((s) => s.screen);
+    const discs = this.slots.filter((s) => s.screen.front && (!s.p.small || s.screen.r > 14)).map((s): { x: number; y: number; r: number } => s.screen);
+    if (sun) discs.push(sun);
     const spot = (q: { x: number; y: number; r: number }, text: string): Box | null => {
       const wide = text.length * 7.2;
       for (const x of [q.x + q.r + 6, q.x - q.r - 6 - wide]) {
@@ -2020,6 +2053,7 @@ export class SystemView {
         s.label.style.transform = `translate(${left ? x - r - 6 : at[0]}px, ${y - 8}px)${left ? ' translateX(-100%)' : ''}`;
         s.label.classList.toggle('hover', i === this.hovered);
         s.label.classList.toggle('selected', i === this.selected);
+        s.label.classList.toggle('far', i === this.selected && !!s.p.small?.craft?.away);
       }
     }
     this.watchMoons();
@@ -2037,13 +2071,6 @@ export class SystemView {
         if (b) placed.push(b);
         return b && (b[0] < q.x ? 'left' : 'right');
       });
-    }
-    const starLabel = this.labels.querySelector<HTMLElement>('[data-star]');
-    if (starLabel) {
-      const v = this.tmp.set(0, 0, 0).project(cam);
-      const show = v.z < 1;
-      starLabel.style.display = show ? '' : 'none';
-      starLabel.style.transform = `translate(${(v.x * 0.5 + 0.5) * w + 14}px, ${(-v.y * 0.5 + 0.5) * h + 12}px)`;
     }
     this.placeRing(this.hoverRing, this.hovered === this.selected ? undefined : this.slots[this.hovered], 5);
     this.placeRing(this.selectRing, this.slots[this.selected], 7);

@@ -30,3 +30,11 @@ export function turnShare(d: number, next: number, end: number): number {
   const left = Math.log(d / end);
   return left > 1e-3 ? Math.min(1, Math.max(0, Math.log(d / next) / left)) : 1;
 }
+
+/** How clearly a system's planets, paths and names show from `d` away: all of it until the whole system is in view, then
+ *  less the smaller it gets, and nothing once it is a mere point of light. `overview`: where it fills the view. */
+export const clarity = (d: number, overview: number): number => 1 - between(d, overview * 1.5, Math.min(FAR_OUT * 0.8, overview * 5));
+
+/** Radius to draw a world with at distance `away`: its own, but never under `least` (the size of a pixel dot one unit
+ *  away). Past the whole system in view, the dot shrinks along with the system, or the planets would end up as a heap. */
+export const dotRadius = (size: number, least: number, away: number, overview: number, clear: number): number => Math.max(size, least * Math.min(away, overview * 1.5) * clear);

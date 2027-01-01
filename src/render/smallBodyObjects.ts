@@ -141,7 +141,7 @@ const TAIL_V = /* glsl */ `
 ${HEAD_V}
 attribute vec4 aRand;
 uniform vec3 uAway, uBack;
-uniform float uLength, uWidth, uTime, uScale, uPower;
+uniform float uLength, uWidth, uTime, uScale, uPower, uSoft;
 varying float vA;
 varying float vGas;
 void main() {
@@ -154,8 +154,10 @@ void main() {
   vec3 p = uAway * uLength * s * mix(0.8, 1.25, vGas) + uBack * uLength * 0.38 * s * s * (1.0 - vGas) + side * spread * sqrt(aRand.y);
   vec4 mv = viewMatrix * vec4(modelMatrix[3].xyz + p, 1.0);
   float size = uWidth * mix(0.7 + 1.5 * t, 0.4 + 0.5 * t, vGas);
-  gl_PointSize = clamp(size * uScale / max(-mv.z, 1e-4), 1.0, 300.0);
-  vA = uPower * (1.0 - t) * (1.0 - t) * smoothstep(0.0, 0.03, t);
+  float px = size * uScale / max(-mv.z, 1e-4);
+  gl_PointSize = clamp(px, 1.0, 300.0);
+  // spread over more of the view it is a faint veil, not a second Sun
+  vA = uPower / (1.0 + uSoft * px * px) * (1.0 - t) * (1.0 - t) * smoothstep(0.0, 0.03, t);
   gl_Position = projectionMatrix * mv;
   #include <logdepthbuf_vertex>
 }
@@ -179,7 +181,7 @@ export class CometTail {
   readonly points: Points;
   private readonly material: ShaderMaterial;
 
-  constructor(private readonly length: number, private readonly width: number, private readonly power: number, count = 700) {
+  constructor(private readonly length: number, private readonly width: number, private readonly power: number, count = 700, veil = 0) {
     const r = mulberry32(77);
     const a = Float32Array.from({ length: count * 4 }, r);
     const g = new BufferGeometry();
@@ -190,7 +192,7 @@ export class CometTail {
       fragmentShader: TAIL_F,
       uniforms: {
         uAway: { value: new Vector3(1, 0, 0) }, uBack: { value: new Vector3() }, uLength: { value: length }, uWidth: { value: width },
-        uTime: { value: 0 }, uScale: { value: 800 }, uPower: { value: power },
+        uTime: { value: 0 }, uScale: { value: 800 }, uPower: { value: power }, uSoft: { value: veil },
       },
       transparent: true,
       depthWrite: false,

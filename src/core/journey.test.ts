@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { between, ENTER_PC, FAR_OUT, sideways, toGalaxy, toSystem, turnShare } from './journey';
+import { between, clarity, dotRadius, ENTER_PC, FAR_OUT, sideways, toGalaxy, toSystem, turnShare } from './journey';
 
 describe('from the galaxy to a system and back', () => {
   it('meets at the same place both ways', () => {
@@ -35,4 +35,24 @@ it('a turn is finished on arrival, however it is cut up', () => {
   }
   for (; d > 2; d = Math.max(2, d * 0.8)) left *= 1 - turnShare(d, Math.max(2, d * 0.8), 2);
   expect(left).toBeCloseTo(0);
+});
+
+describe('planets on the way out', () => {
+  it('never outgrow the system around them', () => {
+    for (const overview of [6.25, 39.4, 113]) {
+      let last = Infinity;
+      for (let d = overview * 1.5; d < FAR_OUT; d *= 1.05) {
+        // as wide as on screen: a part of the system's own width
+        const part = dotRadius(1e-5, 0.02, d, overview, clarity(d, overview)) / overview;
+        expect(part).toBeLessThanOrEqual(last);
+        last = part;
+      }
+      expect(dotRadius(1e-5, 0.02, FAR_OUT, overview, clarity(FAR_OUT, overview))).toBe(1e-5);
+    }
+  });
+  it('are all there while the system fills the view', () => {
+    expect(clarity(39, 39)).toBe(1);
+    expect(dotRadius(1e-5, 0.02, 30, 39, 1)).toBeCloseTo(0.6);
+    expect(dotRadius(2, 0.02, 30, 39, 1)).toBe(2);
+  });
 });
