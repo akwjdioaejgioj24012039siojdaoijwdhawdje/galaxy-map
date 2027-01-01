@@ -1,4 +1,5 @@
-// node prepare.mjs <dist> <address>: adds the picture and text that chat apps show when someone shares the website.
+// node prepare.mjs <dist> <address>: adds the picture and text that chat apps show when someone shares the website,
+// and what a phone needs to keep it on its home screen. There is no stored copy: each start loads the newest version.
 import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -16,6 +17,10 @@ const tags = [
   ['property', 'og:image:width', '1200'],
   ['property', 'og:image:height', '630'],
   ['name', 'twitter:card', 'summary_large_image'],
+  ['name', 'theme-color', '#000000'],
+  ['name', 'mobile-web-app-capable', 'yes'],
+  ['name', 'apple-mobile-web-app-status-bar-style', 'black-translucent'],
 ].map(([kind, name, content]) => `    <meta ${kind}="${name}" content="${content}" />\n`);
-writeFileSync(page, html.replace('</head>', () => `${tags.join('')}  </head>`));
-copyFileSync(new URL('preview.jpg', import.meta.url), join(dist, 'preview.jpg'));
+tags.push('    <link rel="manifest" href="app.webmanifest" />\n', '    <link rel="apple-touch-icon" href="icon-192.png" />\n');
+writeFileSync(page, html.replace('<link rel="icon" href="data:," />', '<link rel="icon" href="icon-192.png" />').replace('</head>', () => `${tags.join('')}  </head>`));
+for (const f of ['preview.jpg', 'app.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-full.png']) copyFileSync(new URL(f, import.meta.url), join(dist, f));

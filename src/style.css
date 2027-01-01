@@ -214,7 +214,10 @@ body:is([data-view='object'], [data-view='surface']) :is(#top, #info, #labels, #
 #tools button { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 4px 6px; border: 0; border-radius: 7px; background: none; color: var(--quiet); font-size: 13px; white-space: nowrap; }
 #tools svg { width: 16px; height: 16px; }
 #worlds { grid-column: 1 / -1; }
-#tools button:hover, #tools button[aria-pressed='true'] { background: var(--raised); color: var(--text); }
+#full:not([hidden]) + #worlds { grid-column: span 2 / -1; }
+#install button { padding: 6px 10px; border: 0; border-radius: 7px; background: var(--raised); color: var(--text); font: inherit; }
+#tools button[aria-pressed='true'] { background: var(--raised); color: var(--text); }
+@media (hover: hover) { #tools button:hover { background: var(--raised); color: var(--text); } }
 #tools button[aria-pressed='true'] svg { color: #8fb5ff; }
 #tools [aria-expanded='true'] { background: var(--raised); color: var(--text); }
 #share-link { left: 10px; top: 128px; z-index: 5; width: 248px; padding: 6px 10px; border: 1px solid var(--quiet); border-radius: 8px; background: #1b1c1f; color: var(--text); font: inherit; font-size: 13px; }

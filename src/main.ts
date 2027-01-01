@@ -1,4 +1,5 @@
 import '@fontsource-variable/atkinson-hyperlegible-next';
+import { fullScreen } from './ui/fullScreen';
 import { relabel } from './ui/plain';
 import './style.css';
 import { Vector3 } from 'three';
@@ -539,6 +540,8 @@ function lightWorlds(): void {
   if (on) hint(`Each blue ring is a real star where planets have been found: ${layer.count.toLocaleString('en-US')} of them. Tap one to go there.`, 6000);
 }
 worldsButton.addEventListener('click', lightWorlds);
+
+fullScreen(document.getElementById('full') as HTMLButtonElement, document.getElementById('install') as HTMLElement);
 
 // --- share links: the address always names what you're looking at --------------------------------
 const shareButton = document.getElementById('share') as HTMLButtonElement;
