@@ -441,3 +441,28 @@ body[data-photo] .cruise { display: none; }
 body[data-cruise] .cruise .stick { bottom: 26px; }
 body[data-cruise] #hint { top: 74px; left: 50%; white-space: normal; width: max-content; max-width: min(560px, calc(100vw - 24px)); box-sizing: border-box; text-align: center; }
 @media (max-width: 720px) { .cruise-target { top: 58px; } body[data-cruise] #hint { top: 120px; } .cruise-top { flex-direction: row; } }
+
+/* a space battle: the same slips as on the Death Star */
+.battle-glass { position: absolute; inset: 0; width: 100%; height: 100%; }
+.battle .cruise-target { transition: opacity 0.4s; }
+.battle .cruise-target p { margin: 1px 0 0; color: var(--quiet); font-size: 13px; }
+.battle .cruise-target i { background: #ff8a68; }
+.battle-health { position: absolute; right: 12px; top: 12px; display: grid; gap: 5px; padding: 8px 12px; border-radius: 10px; background: var(--slip); font-size: 12.5px; }
+.battle-health > div { display: grid; grid-template-columns: 44px 120px; align-items: center; gap: 8px; }
+.battle-health em { font-style: normal; color: var(--quiet); }
+.battle-health div span { height: 5px; border-radius: 3px; background: var(--raised); overflow: hidden; }
+.battle-health i { display: block; height: 100%; transform-origin: left; background: #8cd7ff; }
+.battle-health .hull i { background: #e9e6df; }
+.battle[data-low] .battle-health .hull i { background: #ff6a4c; }
+.battle-health .rockets { color: var(--quiet); }
+.battle .cruise-fire { border-color: rgba(255, 190, 170, 0.5); color: #ffe3d8; }
+.battle .rocket { right: 128px; bottom: 26px; line-height: 1.15; }
+.battle .boost { right: 40px; bottom: 130px; }
+.battle-end { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(340px, calc(100vw - 32px)); box-sizing: border-box; padding: 18px 20px 20px; border-radius: 14px; background: var(--slip); pointer-events: auto; animation: appear 0.4s ease both; }
+.battle-end h2 { margin: 0 0 6px; font-size: 20px; }
+.battle-end p { margin: 0 0 14px; color: var(--quiet); font-size: 14.5px; line-height: 1.45; }
+.battle :is([hidden]) { display: none; }
+body[data-battle] #hint { max-width: max(250px, calc(100vw - 430px)); }
+@media (max-width: 720px) and (orientation: landscape) { .battle .cruise-target { top: 14px; } .battle .cruise-top { flex-direction: column; } body[data-battle] #hint { top: 74px; } }
+@media (max-width: 720px) and (orientation: portrait) { .battle-health { top: 118px; right: auto; left: 50%; transform: translateX(-50%); } body[data-battle] #hint { top: 200px; max-width: calc(100vw - 24px); } .battle .cruise-target { top: 58px; } }
+body[data-battle] .sys-label { display: none !important; }

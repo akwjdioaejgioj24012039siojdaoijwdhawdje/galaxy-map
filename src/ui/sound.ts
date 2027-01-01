@@ -17,6 +17,9 @@ export interface Scene {
   tone?: { hz: number; gain: number } | null;
 }
 
+/** What can be heard in a space battle. */
+export type FightNoise = 'shot' | 'foe' | 'hit' | 'shield' | 'rocket' | 'burst' | 'boom' | 'alarm';
+
 /** Chords as semitones above A1 (55 Hz): open, slow and never in a hurry. */
 const MOODS: Record<Scene['view'], number[][]> = {
   galaxy: [[0, 7, 14, 19, 23], [-4, 8, 15, 19, 24], [3, 10, 14, 19, 22], [-2, 10, 14, 17, 24]],
@@ -411,6 +414,67 @@ export class Synth {
     s.stop(t + 2.7);
   }
 
+  /** One noise of a space battle: `loud` 0..1, `side` -1 left .. 1 right. All of them are swept notes and filtered noise. */
+  fight(what: FightNoise, loud: number, side: number): void {
+    const { ctx } = this;
+    const at = ctx.currentTime;
+    const pan = ctx.createStereoPanner();
+    pan.pan.value = Math.max(-0.85, Math.min(0.85, side * 0.85));
+    pan.connect(this.out);
+    const sweep = (type: OscillatorType, from: number, to: number, long: number, gain: number, wait = 0): void => {
+      const o = ctx.createOscillator();
+      o.type = type;
+      const shift = 0.95 + 0.1 * this.rand();
+      o.frequency.setValueAtTime(from * shift, at + wait);
+      o.frequency.exponentialRampToValueAtTime(to * shift, at + wait + long);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, at + wait);
+      g.gain.exponentialRampToValueAtTime(Math.max(0.0002, gain * loud), at + wait + 0.006);
+      g.gain.exponentialRampToValueAtTime(0.0001, at + wait + long);
+      o.connect(g).connect(pan);
+      o.start(at + wait);
+      o.stop(at + wait + long + 0.02);
+    };
+    const hiss = (type: BiquadFilterType, from: number, to: number, long: number, gain: number, rate = 1): void => {
+      const s = ctx.createBufferSource();
+      s.buffer = this.noise;
+      s.loop = true;
+      s.playbackRate.value = rate * (0.85 + 0.3 * this.rand());
+      const f = ctx.createBiquadFilter();
+      f.type = type;
+      f.frequency.setValueAtTime(from, at);
+      f.frequency.exponentialRampToValueAtTime(to, at + long);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, at);
+      g.gain.exponentialRampToValueAtTime(Math.max(0.0002, gain * loud), at + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.0001, at + long);
+      s.connect(f).connect(g).connect(pan);
+      if (what === 'boom' || what === 'burst') g.connect(this.wet);
+      s.start(at, this.rand() * 3);
+      s.stop(at + long + 0.02);
+    };
+    if (what === 'shot') {
+      sweep('sawtooth', 1500, 190, 0.13, 0.12);
+      sweep('sine', 420, 80, 0.1, 0.2);
+    } else if (what === 'foe') sweep('square', 760, 120, 0.18, 0.09);
+    else if (what === 'hit') {
+      hiss('bandpass', 2600, 500, 0.16, 0.5);
+      sweep('triangle', 190, 60, 0.18, 0.4);
+    } else if (what === 'shield') {
+      sweep('sine', 300, 900, 0.22, 0.16);
+      hiss('bandpass', 900, 3200, 0.2, 0.2);
+    } else if (what === 'rocket') hiss('bandpass', 300, 2200, 0.9, 0.5);
+    else if (what === 'burst') {
+      hiss('lowpass', 2400, 90, 1.5, 0.95, 0.7);
+      sweep('sine', 130, 28, 0.9, 0.6);
+    } else if (what === 'boom') {
+      hiss('lowpass', 1800, 45, 5, 1.3, 0.45);
+      sweep('sine', 95, 20, 3.5, 0.9);
+      this.thunder(0.5);
+    } else for (const k of [0, 1]) sweep('triangle', 392, 390, 0.16, 0.16, k * 0.22);
+    setTimeout(() => pan.disconnect(), 7000);
+  }
+
   /** Something was selected. */
   tick(): void {
     this.bell(hz(36 + [0, 3, 7, 10][Math.floor(this.rand() * 4)]), this.ctx.currentTime, 0.12);
@@ -485,6 +549,10 @@ export class Sound {
 
   rumble(power: number, near: number): void {
     if (this.playing) this.synth?.rumble(power, near);
+  }
+
+  fight(what: FightNoise, loud: number, side: number): void {
+    if (this.playing) this.synth?.fight(what, loud, side);
   }
 
   thunder(wait: number): void {

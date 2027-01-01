@@ -53,7 +53,7 @@ import { Motes, motesFor } from './motes';
 import { Plants } from './plants';
 import type { Post } from './post';
 import { ShipModel } from './ship';
-import { shipOf, SHIPS, type ShipDesign } from './ships';
+import { keepShip, savedShip, SHIPS, type ShipDesign } from './ships';
 import { BEAM_AIR_F, BEAM_AIR_V } from './shipShaders';
 import { Trails } from './trails';
 import { solarMap } from './solarMaps';
@@ -176,15 +176,6 @@ interface Rock extends Member {
 }
 
 const SHIP_PICTURES = import.meta.glob<string>('../assets/ships/*.webp', { eager: true, query: '?inline', import: 'default' });
-const SHIP_KEY = 'galaxy-map.ship';
-const savedShip = (): ShipDesign => {
-  try {
-    return shipOf(localStorage.getItem(SHIP_KEY));
-  } catch {
-    return SHIPS[0];
-  }
-};
-
 const PULL_KEY = 'mouse-inverted';
 const stored = (key: string): boolean => {
   try {
@@ -2221,9 +2212,7 @@ export class SurfaceView {
         this.flight!.ship = d;
         this.shadowKey = '';
         tell(d);
-        try {
-          localStorage.setItem(SHIP_KEY, d.id);
-        } catch { /* storage is not allowed here */ }
+        keepShip(d);
         input.blur();
       });
       const text = el('span');

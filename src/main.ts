@@ -142,6 +142,7 @@ app.onLocal = (local) => {
   local.onPick = (craft) => craftMarks.select(craft);
   local.onHint = local.surface.onHint = hint;
   local.onBeam = (on) => sound.beam(on);
+  local.onNoise = (what, loud, side) => sound.fight(what, loud, side);
   local.onRumble = (power, near) => sound.rumble(power, near);
   local.onBoom = () => sound.boom();
   local.voyage.onFound = (place, first, count) => hint(first ? `You found ${place.name}. ${count} of 14.` : place.name, 5000);
@@ -502,6 +503,7 @@ window.addEventListener('keydown', (e) => {
   const key = e.key.toLowerCase();
   if (!'hmltg'.includes(key) || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.target instanceof HTMLInputElement && e.target.type !== 'range') return;
+  if ('cruise' in document.body.dataset && key !== 'm') return; // nothing to open while you fly
   if (key === 'h') toggleMenus();
   else if (key === 'g') tours.toggle();
   else if (key === 'l') logPanel.toggle();

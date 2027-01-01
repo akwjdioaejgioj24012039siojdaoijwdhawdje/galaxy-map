@@ -41,7 +41,7 @@ const LOG_F = '#include <common>\n#include <logdepthbuf_pars_fragment>\n';
 // --- sparks and rocks ------------------------------------------------------------------------------
 
 const BITS = 2600;
-const BITS_V = /* glsl */ `
+export const BITS_V = /* glsl */ `
 ${LOG_V}
 attribute vec3 aVel;
 attribute vec4 aLife; // born, how long it lasts, size, heat
@@ -60,7 +60,7 @@ void main() {
   if (age < 0.0 || age > 1.0) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
 }
 `;
-const BITS_F = /* glsl */ `
+export const BITS_F = /* glsl */ `
 ${LOG_F}
 varying float vAge, vHeat, vSeed;
 void main() {

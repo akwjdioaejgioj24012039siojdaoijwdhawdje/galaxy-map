@@ -268,7 +268,7 @@ export class PlanetView {
   constructor(
     private readonly renderer: WebGLRenderer,
     private readonly camera: PerspectiveCamera,
-    private readonly handlers: { onBack(): void; onLand(): void; onFlyDown(): void; onPlace(id: string): void; onVisit(name: string): void; onHelm(): void; onWarm(o: Scene): Promise<void>; sky(): Texture; onStandBack(distance: number, from?: Vector3): void; onRoute(name: string): void },
+    private readonly handlers: { onBack(): void; onLand(): void; onFlyDown(): void; onPlace(id: string): void; onVisit(name: string): void; onHelm(): void; onFight(): void; onWarm(o: Scene): Promise<void>; sky(): Texture; onStandBack(distance: number, from?: Vector3): void; onRoute(name: string): void },
   ) {
     this.panel = document.createElement('aside');
     this.panel.className = 'planet-panel';
@@ -760,6 +760,7 @@ export class PlanetView {
       if (this.satellitesOn) extra('Find a satellite', () => void this.showSatellites());
     }
     if (this.name === 'Earth' && this.info?.panel.title === 'Earth' && !info.generated) extra('Fly the Death Star', () => this.handlers.onHelm());
+    if (this.small === undefined || this.small === null) extra('Space battle here', () => this.handlers.onFight());
     if (craft?.invented) {
       const b = el('button', 'primary', 'Fly it');
       b.addEventListener('click', () => this.handlers.onHelm());

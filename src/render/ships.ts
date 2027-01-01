@@ -36,7 +36,7 @@ const VISOR: RGB = [0.018, 0.026, 0.036];
 const rings = (x: number, y: number, list: readonly (readonly [number, number])[]): Slice[] => list.map(([z, r]) => slice(z, x, y, r, r));
 
 /** The end of an engine: petals outside, light inside. */
-function nozzle(h: Hull, [x, y, z, r]: Engine, long = 1.3): void {
+export function nozzle(h: Hull, [x, y, z, r]: Engine, long = 1.3): void {
   h.loft('z', petals(14, 0.1), rings(x, y, [[z - long, r * 1.42], [z - long * 0.55, r * 1.4], [z - long * 0.12, r * 1.16], [z, r * 1.06]]), STEEL, METAL, { open: true });
   h.loft('z', ROUND, rings(x, y, [[z - 0.06, r * 1.0], [z + 0.01, r * 1.01], [z + 0.01, r * 0.95]]), [0.2, 0.19, 0.18], METAL, { open: true });
   h.loft('z', ROUND, rings(x, y, [[z - 0.9, 0], [z - 0.9, r * 0.78], [z - 0.35, r * 0.82], [z, r * 0.97]]), BLACK, NOZZLE, { open: true, inside: true });
@@ -54,11 +54,11 @@ function wing(h: Hull, axis: 'x' | 'y', s: Slice[], colours: readonly RGB[]): vo
   s.slice(1).forEach((b, i) => h.loft(axis, BLADE, [s[i], b], colours[i], PAINT, { open: i < s.length - 2 && i > 0 }));
 }
 /** Small boxes in rows: pipes, lids and machines that were put on later. */
-function greebles(h: Hull, list: readonly (readonly [x: number, y: number, z: number, w: number, h: number, d: number])[], colour: RGB = DARK, kind = PAINT): void {
+export function greebles(h: Hull, list: readonly (readonly [x: number, y: number, z: number, w: number, h: number, d: number])[], colour: RGB = DARK, kind = PAINT): void {
   for (const [x, y, z, w, t, d] of list) h.loft('z', BOX, [slice(z - d, x, y, w, t), slice(z + d, x, y, w, t)], colour, kind, { plain: true });
 }
 const lamp = (h: Hull, x: number, y: number, z: number, r = 0.06): void => h.loft('z', THIN, rings(x, y, [[z - r, r * 0.4], [z, r], [z + r, r * 0.8]]), x < 0 ? [1, 0.1, 0.06] : [0.12, 1, 0.3], LAMP);
-const glow = (h: Hull, x: number, y: number, z: number, w: number, t: number, d: number, c: RGB): void => h.loft('z', BOX, [slice(z - d, x, y, w, t), slice(z + d, x, y, w, t)], c, GLOW, { plain: true });
+export const glow = (h: Hull, x: number, y: number, z: number, w: number, t: number, d: number, c: RGB): void => h.loft('z', BOX, [slice(z - d, x, y, w, t), slice(z + d, x, y, w, t)], c, GLOW, { plain: true });
 
 // --- Kestrel -------------------------------------------------------------------------------------------------------------------------------------
 const K = { x: 1.78, y: 0.16, z: 4.3, r: 0.37 };
@@ -349,6 +349,21 @@ export const SHIPS: readonly ShipDesign[] = [
   },
 ];
 export const shipOf = (id: string | null): ShipDesign => SHIPS.find((s) => s.id === id) ?? SHIPS[0];
+
+/** The ship that was picked last, on the ground or in a battle. */
+const KEY = 'galaxy-map.ship';
+export const savedShip = (): ShipDesign => {
+  try {
+    return shipOf(localStorage.getItem(KEY));
+  } catch {
+    return SHIPS[0];
+  }
+};
+export const keepShip = (d: ShipDesign): void => {
+  try {
+    localStorage.setItem(KEY, d.id);
+  } catch { /* storage is not allowed here */ }
+};
 
 export function legs(d: ShipDesign): BufferGeometry {
   const h = new Hull();

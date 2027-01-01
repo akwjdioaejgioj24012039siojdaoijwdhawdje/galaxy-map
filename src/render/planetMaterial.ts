@@ -1200,6 +1200,13 @@ export class PlanetObject {
       (u.uHot.value as number[])[i] = h?.hot ?? 0;
     }
   }
+  /** About the colour of the light it sends back. */
+  get tint(): Vector3 {
+    const l = this.look;
+    const c = new Vector3(...l.palette[1]).lerp(new Vector3(...l.palette[2]), 0.5);
+    if (l.seaLevel > -1 && !l.lavaSea) c.lerp(new Vector3(...l.shallow), 0.6);
+    return c.lerp(new Vector3(...l.cloudColor), 0.4 * l.clouds).multiplyScalar(0.8);
+  }
   /** Draw it finer, for someone who comes close. */
   refine(): void {
     if (this.fine) return;

@@ -39,6 +39,7 @@ import type { StarRef } from '../ui/search';
 import { Controls } from './controls';
 import { disposeTree, lightColor, StarGlow, teffColor } from './localSky';
 import { PlanetObject } from './planetMaterial';
+import { BattleView, type Noise } from './battle';
 import { Cruise } from './cruise';
 import type { Target } from './smash';
 import { CRAFT_M, SPACECRAFT } from '../data/spacecraft';
@@ -483,6 +484,7 @@ export class SystemView {
       onPlace: (id) => void this.flyTo(id),
       onVisit: (name) => void this.goToBody(name),
       onHelm: () => void this.flyStation(),
+      onFight: () => void this.startBattle(),
       onWarm: (o) => this.warm(o),
       sky: () => host.skyFrom(this.site),
       onRoute: (name) => this.onRoute?.(name),
@@ -512,6 +514,12 @@ export class SystemView {
       this.onBoom?.();
       this.onHint?.(`${t.name} is gone. “Bring planets back” makes everything whole again.`);
     };
+    this.battle = new BattleView({
+      canvas: host.canvas,
+      leave: () => this.endBattle(),
+      hint: (t) => this.onHint?.(t),
+      noise: (what, loud, side) => this.onNoise?.(what, loud, side),
+    });
     this.objectView = new ObjectView(host.renderer, this.camera, () => this.back());
     this.closeUp = this.objectView;
     this.deathView = new DeathView(host.renderer, this.camera, {
@@ -542,7 +550,7 @@ export class SystemView {
 
   /** Take the helm, close to where you are looking. */
   async flyStation(): Promise<void> {
-    if (this.busy || this.cruise.on || !this.slots.length) return;
+    if (this.busy || this.flying || !this.slots.length) return;
     if (this.mode === 'planet') await this.leavePlanet();
     if (this.mode !== 'system' || !this.controls) return;
     const big = this.slots.filter((s) => !s.p.small);
@@ -580,6 +588,71 @@ export class SystemView {
     if (!c) return;
     c.enabled = true;
     c.setView(cruise.pos.clone().addScaledVector(cruise.forward, cruise.size * 4), cruise.size * 9, cruise.forward);
+    void c.flyTo(new Vector3(), this.overview, 1400, new Vector3(0.15, -0.5, -1)).then(() => {
+      if (!this.busy) this.setSpeedFromSlider();
+    });
+  }
+
+  // --- space battles ---------------------------------------------------------------------------------
+
+  readonly battle: BattleView;
+  onNoise: ((what: Noise, loud: number, side: number) => void) | null = null;
+  /** You are flying something, so the view isn't moved by the controls. */
+  private get flying(): boolean {
+    return this.cruise.on || this.battle.on;
+  }
+
+  /** A fight beside the planet you are looking at, or the finest one there is. */
+  async startBattle(): Promise<void> {
+    if (this.busy || this.flying || !this.slots.length) return;
+    this.busy = true;
+    try {
+      await this.compile(this.battle.ready());
+    } finally {
+      this.busy = false;
+    }
+    const mine = this.slots[this.selected];
+    if (this.mode === 'planet') await this.leavePlanet();
+    if (this.mode !== 'system' || !this.controls || this.busy) return;
+    const big = this.slots.filter((s) => !s.p.small && !this.cruise.smash.gone(s.p.name));
+    const s = (mine && big.includes(mine) ? mine : null) ?? big.find((q) => q.p.name === 'Earth') ?? big[Math.floor(big.length / 2)];
+    if (!s) return;
+    const c = this.controls;
+    c.cancelFlight();
+    c.enabled = false;
+    this.letGo();
+    this.select(-1);
+    this.speed = 0;
+    if (s.obj instanceof PlanetObject) s.obj.refine();
+    const globe = s.obj.group.position.clone();
+    const away = globe.clone().normalize();
+    const up = new Vector3(0, 1, 0);
+    // the sun shines over your shoulder, and on the side of the planet that you see
+    const at = globe.clone().addScaledVector(away.negate().applyAxisAngle(up, -0.35).setY(0.3).normalize(), s.size * 1.95);
+    // you look past the planet, so that it fills one side of the sky
+    const way = globe.clone().sub(at).normalize().applyAxisAngle(up, -Math.min(0.86, 0.52 + 0.43 * Math.atan(Math.tan((LENS_FOV * Math.PI) / 360) * this.camera.aspect))).setY(-0.02).normalize();
+    const look = new Quaternion().setFromRotationMatrix(new Matrix4().lookAt(new Vector3(), way, up));
+    const light = new Vector3(this.lightCol.r, this.lightCol.g, this.lightCol.b);
+    const tint = s.obj instanceof PlanetObject ? s.obj.tint : new Vector3(0.3, 0.3, 0.3);
+    this.fade.hold(() => this.draw(0));
+    this.battle.start({ at, look, globe, size: s.size, sun: at.clone().negate().normalize(), light, glow: light.clone().multiply(tint), metre: 0.001 * KM });
+    this.near = s.size;
+    this.shift.w = 0; // no sidebar any more: to the middle at once
+    this.draw(0);
+    this.fade.release();
+  }
+  /** size of the planet you fight beside */
+  private near = 1;
+
+  private endBattle(): void {
+    const { controls: c } = this;
+    if (!this.battle.on) return;
+    const from = this.camera.position.clone();
+    const way = new Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion);
+    this.battle.stop();
+    if (!c) return;
+    c.enabled = true;
+    c.setView(from.clone().addScaledVector(way, this.near * 3), this.near * 3, way);
     void c.flyTo(new Vector3(), this.overview, 1400, new Vector3(0.15, -0.5, -1)).then(() => {
       if (!this.busy) this.setSpeedFromSlider();
     });
@@ -1040,6 +1113,7 @@ export class SystemView {
   back(): void {
     if (this.busy || !this.isOpen) return;
     if (this.cruise.on) this.endCruise();
+    else if (this.battle.on) this.endBattle();
     else if (this.mode === 'surface') void this.takeOff();
     else if (this.mode === 'planet') void this.leavePlanet();
     else void this.close();
@@ -1083,7 +1157,7 @@ export class SystemView {
 
   /** Fly up to planet `i`, turning to the view it will be seen from, and melt into the planet view. */
   async openPlanet(i: number, moon = ''): Promise<void> {
-    if (this.busy || this.cruise.on || this.mode === 'galaxy' || this.mode === 'object' || this.mode === 'surface' || !this.slots[i] || !this.controls) return;
+    if (this.busy || this.flying || this.mode === 'galaxy' || this.mode === 'object' || this.mode === 'surface' || !this.slots[i] || !this.controls) return;
     this.waiting = false;
     if (this.cruise.smash.gone(this.slots[i].p.name)) {
       this.look();
@@ -1313,7 +1387,7 @@ export class SystemView {
   private place(w: number, h: number, dt: number): void {
     const mode = this.heading ?? this.mode;
     const phone = w <= PHONE_WIDTH;
-    const clear = this.cruise.on || document.body.dataset.menus === 'off' || document.body.hasAttribute('data-tour');
+    const clear = this.flying || document.body.dataset.menus === 'off' || document.body.hasAttribute('data-tour');
     // the sidebar covers the left side: centre things in what is left
     const x = !clear && !phone && mode !== 'galaxy' ? -SIDEBAR / 2 : 0;
     const y = document.body.hasAttribute('data-tour') ? h * TOUR_LIFT : !clear && phone ? h * 0.2 : 0;
@@ -1364,9 +1438,10 @@ export class SystemView {
       return;
     }
     if (this.cruise.on) this.onRumble?.(this.cruise.power, this.cruise.nearness);
+    else if (this.battle.on) this.onRumble?.(this.battle.power, 0);
     else this.onRumble?.(0, this.mode === 'planet' && this.controls ? 1 - between(this.controls.distance, 1.2, 5) : 0);
     const c = this.controls;
-    if (this.cruise.on) Object.assign(this.cruise.pad, { x: c!.pad.x, y: c!.pad.y, lookX: c!.pad.lookX, lookY: c!.pad.lookY, fire: c!.pad.zoom > 0.3, boost: c!.pad.zoom < -0.3 });
+    if (this.flying) Object.assign(this.cruise.on ? this.cruise.pad : this.battle.pad, { x: c!.pad.x, y: c!.pad.y, lookX: c!.pad.lookX, lookY: c!.pad.lookY, fire: c!.pad.zoom > 0.3, boost: c!.pad.zoom < -0.3 });
     else c?.update(dt);
     if (this.mode === 'object') {
       if (c) {
@@ -1392,15 +1467,16 @@ export class SystemView {
       this.onSky(HAZE, () => this.planetView.frame(dt, this.time));
       return;
     }
-    if (c && !this.cruise.on) {
+    if (c && !this.flying) {
       this.simDays += dt * this.speed * this.follow(dt, c);
       c.update(0);
     }
-    const far = c && !this.cruise.on ? between(c.distance, this.overview * 1.6, FAR_OUT) : 0;
-    this.seen = c && !this.cruise.on ? clarity(c.distance, this.overview) : 1;
+    const far = c && !this.flying ? between(c.distance, this.overview * 1.6, FAR_OUT) : 0;
+    this.seen = c && !this.flying ? clarity(c.distance, this.overview) : 1;
     this.star?.update(this.time);
     this.sizeStar();
     if (this.cruise.on) this.cruiseOn(dt);
+    if (this.battle.on) this.battle.move(dt, this.camera, this.host.share());
     this.placePlanets(dt);
     if (this.cruise.on || this.cruise.smash.any) {
       if (!this.cruise.on) this.look();
@@ -1426,7 +1502,7 @@ export class SystemView {
   private render(): void {
     const { camera, root } = this;
     const eye = this.eye.copy(camera.position);
-    camera.near = Math.min(0.005, Math.max(1e-10, (this.cruise.on ? 0.01 : this.controls!.distance) * 0.02));
+    camera.near = Math.min(0.005, Math.max(1e-10, (this.flying ? 0.01 : this.controls!.distance) * 0.02));
     camera.updateProjectionMatrix();
     root.position.copy(eye).negate();
     camera.position.set(0, 0, 0);
@@ -1440,6 +1516,10 @@ export class SystemView {
       camera.updateMatrixWorld();
     }
     if (this.cruise.on) this.cruise.render(this.host.renderer, camera);
+    if (this.battle.on) {
+      this.battle.fit(this.pxScale());
+      this.battle.render(this.host.renderer, camera);
+    }
   }
   private readonly eye = new Vector3();
 
@@ -1939,7 +2019,7 @@ export class SystemView {
         const invented = !!s.p.small?.craft?.invented;
         if (invented) stationPlace(this.arrival(home!).viewDir, at).multiplyScalar(EARTH_R).add(earth);
         else at.copy(earth).addScaledVector(this.tmp.copy(earth).normalize(), tuck(EARTH_R + near * KM, home!.room));
-        s.obj.group.visible = !low && !(invented && (this.cruise.on || this.waiting || home!.screen.real < 12));
+        s.obj.group.visible = !low && !(invented && (this.flying || this.waiting || home!.screen.real < 12));
       } else if (s.p.small) {
         const au = smallBodyAt(s.p.small, this.simDays);
         squeeze(au, at);
@@ -1960,7 +2040,7 @@ export class SystemView {
       const dot = between(s.obj.group.scale.x / s.size, 1.2, 4);
       if (dot > 0) this.tmp.normalize().lerp(this.way.copy(this.camera.position).sub(at).normalize(), 0.62 * dot);
       s.obj.setLight(this.tmp, this.lightCol);
-      s.obj.update(dt, this.time, this.cruise.on ? 0.04 : 0.4);
+      s.obj.update(dt, this.time, this.flying ? 0.04 : 0.4);
       if (s.obj instanceof CraftObject && s.obj.group.visible) {
         const px = s.size / (perPx * away);
         if (px > 5) s.obj.face(this.arrival(s).viewDir);
@@ -2044,7 +2124,7 @@ export class SystemView {
       // from far out only the planets, comets and visitors are named
       const low = !s.obj.group.visible; // hidden by the Earth's own dot
       const minor = low || (s.p.small && !near && !s.p.small.craft?.away && s.p.small.kind !== 'visitor' && s.p.small.kind !== 'comet');
-      const show = front && !this.cruise.smash.gone(s.p.name) && (rank(i) < 0 || (!!box && !minor));
+      const show = front && !this.battle.on && !this.cruise.smash.gone(s.p.name) && (rank(i) < 0 || (!!box && !minor));
       s.label.style.display = show ? '' : 'none';
       if (show) {
         const at = box ?? [x + r + 6, y - 8, x + r + 6 + s.p.name.length * 7.2, y + 8];
@@ -2150,7 +2230,12 @@ export class SystemView {
         void this.flyStation();
       });
       const box = el('div', 'actions system-only');
-      box.append(fly);
+      const fight = el('button', '', 'Space battle');
+      fight.addEventListener('click', () => {
+        fight.blur();
+        void this.startBattle();
+      });
+      box.append(fly, fight);
       nodes.push(box);
     }
     nodes.push(el('h3', '', model.planetsText.replace(' (generated)', '')));
@@ -2294,6 +2379,7 @@ export class SystemView {
   /** Put away everything but the system itself, which can be entered again. */
   private leave(): void {
     this.cruise.stop();
+    this.battle.stop();
     this.waiting = false;
     this.look();
     this.cruise.smash.mend(this.targets);
@@ -2343,7 +2429,7 @@ export class SystemView {
   };
 
   private readonly onPointerMove = (e: PointerEvent): void => {
-    if (this.cruise.on || e.buttons !== 0 || this.mode === 'object' || this.mode === 'surface') return;
+    if (this.flying || e.buttons !== 0 || this.mode === 'object' || this.mode === 'surface') return;
     if (this.mode === 'planet') {
       this.host.canvas.style.cursor = this.pickMoon(e) !== null ? 'pointer' : '';
       return;
@@ -2366,7 +2452,7 @@ export class SystemView {
 
   private readonly onPointerUp = (e: PointerEvent): void => {
     if (this.mode === 'galaxy' || this.mode === 'object' || this.mode === 'surface' || e.button !== 0) return;
-    if (this.cruise.on) return;
+    if (this.flying) return;
     if (!(Math.hypot(e.clientX - this.downX, e.clientY - this.downY) <= 4)) return;
     if (this.mode === 'planet') {
       const rect = this.host.canvas.getBoundingClientRect();
