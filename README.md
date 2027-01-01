@@ -1,5 +1,7 @@
 # Galaxy Map
 
+Play it at [akwjdioaejgioj24012039siojdaoijwdhawdje.github.io/galaxy-map](https://akwjdioaejgioj24012039siojdaoijwdhawdje.github.io/galaxy-map/). The website updates itself when `main` changes.
+
 A 3D map of the Milky Way, and of the galaxies around it, that runs in the browser. Real stars stream in as you fly, real exoplanets orbit their stars, and planets we have no pictures of get a surface generated to fit what is known about them.
 
 ## What is real and what is generated
