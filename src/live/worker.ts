@@ -1,7 +1,7 @@
 import { calmSea, despike } from './spikes';
 import { Archive } from './pmtiles';
 import { lookOf, type Look } from './lands';
-import { GROUND_FACTS, homes, mask, seaMask, paint, sheetOf, type Sheet, type Window } from './paint';
+import { GROUND_FACTS, COVERS, homes, lamps, mask, seaMask, paint, sheetOf, type Sheet, type Window } from './paint';
 import { loadCity } from './city';
 import CITY from './city.wasm?url';
 import { HOUSE_FACTS, townOf, type Kit } from './houses';
@@ -108,9 +108,14 @@ async function ground(a: Extract<Ask, { kind: 'ground' }>): Promise<Reply> {
   const g = board('ground', a.px);
   paint(g, a.px, a.window, list, lookOf(a.land));
   const pixels = new Uint8Array(g.getImageData(0, 0, a.px, a.px).data.buffer);
+  const l = board('lamps', a.px);
+  lamps(l, a.px, a.window, list);
+  const shine = l.getImageData(0, 0, a.px, a.px).data;
   // colours times how much of them there is: so they blend without dark seams
   for (let i = 0; i < pixels.length; i += 4) {
     const k = pixels[i + 3];
+    const lamp = Math.max((shine[i] / 255) * (0.16 + 0.84 * (shine[i + 1] / 255)), shine[i + 2] / 255);
+    pixels[i + 3] = Math.round(COVERS * k + (k > 215 ? (1 - COVERS) * 255 * lamp : 0));
     if (k === 255) continue;
     pixels[i] = (pixels[i] * k) / 255;
     pixels[i + 1] = (pixels[i + 1] * k) / 255;

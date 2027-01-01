@@ -17,6 +17,7 @@ uniform vec3 uCloudColor;
 uniform float uFlash; // lightning, 0..1
 uniform float uDim;   // daylight left during an eclipse, 1: no eclipse
 float sq(float x) { return x * x; }
+uniform float uUrban; // light of towns round here on air and ground at night, 0..1
 float dayLight() { return smoothstep(-0.2, 0.12, uSun.y) * uDim; }
 // from high up the sky overhead is black, but a bright band of air still lies along the horizon
 float airIn(vec3 dir) { return mix(uDensity, uVeil, exp(-max(dir.y, 0.0) * 13.0)); }
@@ -34,6 +35,7 @@ vec3 airColor(vec3 dir) {
   c += uSunColor * (0.32 * pow(max(mu, 0.0), 90.0) + 0.14 * pow(max(mu, 0.0), 7.0)) * veil * smoothstep(-0.25, 0.1, uSun.y);
   // outside the Moon's shadow it is still day: a sunset all the way round
   c += (uSunset * vec3(1.0, 0.8, 0.7) * 0.62 * exp(-up * 6.0) + uZenith * 0.09) * sq(1.0 - uDim);
+  c += vec3(0.085, 0.068, 0.056) * uUrban * (1.0 - day) * (0.12 + 0.88 * exp(-up * 7.0));
   return c * airIn(dir) + vec3(0.5, 0.56, 0.72) * uFlash * (0.35 + 0.65 * up);
 }
 vec3 shoulder(vec3 c) { // keep bright things from clipping to flat white
@@ -316,7 +318,7 @@ vec3 light(vec3 n, float shade) {
   amb = mix(amb, dot(amb, vec3(0.3, 0.59, 0.11)) * vec3(1.17, 1.1, 1.02), gGrey);
   // light thrown back by the ground around you, and enough starlight to find your way
   vec3 bounce = uSunColor * 0.045 * high * (1.0 - 0.5 * n.y);
-  return uSunColor * warm * (direct * gSun + sunk) + gOpen * (amb * gFill + bounce + uGlow * (0.15 + max(dot(n, uGlowDir), 0.0)) + vec3(0.03, 0.034, 0.044) + (uSunset * 0.1 + uZenith * 0.05) * sq(1.0 - uDim)) + vec3(0.4, 0.45, 0.6) * uFlash * up;
+  return uSunColor * warm * (direct * gSun + sunk) + gOpen * (amb * gFill + bounce + uGlow * (0.15 + max(dot(n, uGlowDir), 0.0)) + vec3(0.03, 0.034, 0.044) + vec3(0.11, 0.1, 0.1) * uUrban * (1.0 - day) + (uSunset * 0.1 + uZenith * 0.05) * sq(1.0 - uDim)) + vec3(0.4, 0.45, 0.6) * uFlash * up;
 }
 uniform float uBend, uGround; // how fast the ground drops away, and how high it is here
 vec3 haze(vec3 c, vec3 p, float dist) {
@@ -401,6 +403,7 @@ float eLife;
 ${HEIGHT_GLSL}
 uniform float uTime;
 uniform float uWet;  // rain on the ground
+uniform float uWhite; // snow on the ground
 uniform float uBlow; // dust or snow blowing over it
 uniform vec3 uHaze;  // its colour
 uniform float uDunes;
@@ -534,8 +537,8 @@ void main() {
   }
   #ifdef EARTH
   vec4 town = vec4(0.0);
-  float known;
-  vec4 real = liveGround(p.xz, known);
+  float known, lamp;
+  vec4 real = liveGround(p.xz, known, lamp);
   vec2 built = townAt(p.xz);
   built.x *= 1.0 - known;
   {
@@ -568,7 +571,14 @@ void main() {
     col = col * (1.0 - real.a * hold) + real.rgb * 0.92 * hold * mix(0.9 + 0.2 * rough, 0.97 + 0.06 * a2, paved);
   }
   #endif
+  #ifdef EARTH
+  float plough = known * smoothstep(0.1, 0.5, lamp) * 0.55; // streets are cleared
+  #else
+  float plough = 0.0;
+  #endif
+  float white = uWhite * (1.0 - smoothstep(0.25, 0.5, steep)) * (1.0 - plough) * (0.72 + 0.28 * smoothstep(0.25, 0.5, mid + 0.2 * (a2 - 0.5)));
   float snow = smoothstep(uSnow * 0.9, uSnow * 1.12, p.y + 130.0 * (wide - 0.5) + 30.0 * (mid - 0.5)) * (1.0 - smoothstep(0.3, 0.5, steep));
+  snow = max(snow, white);
   col = mix(col, vec3(0.93, 0.95, 0.98), snow);
   #ifdef EARTH
   col *= 1.0 - 0.24 * smoothstep(0.55, 0.85, dot(col, vec3(0.33))); // so that hills of snow keep their shape
@@ -624,7 +634,9 @@ void main() {
     vec3 w = normalize(vec3(texture(uNoise, vec3(p.xz / 2.1, uTime * 0.03)).r - 0.5, 9.0 + 0.1 * dist, texture(uNoise, vec3(p.zx / 2.7, uTime * 0.04)).r - 0.5));
     c = mix(c, mix(vec3(0.05, 0.1, 0.11) * light(w, shade), skyMirror(reflect(-v, w)), 0.1 + 0.85 * pow(1.0 - max(dot(v, w), 0.0), 4.0)), pool * (1.0 - snow));
   }
-  c += vec3(1.0, 0.7, 0.36) * town.a * built.x * (1.0 - smoothstep(-0.12, 0.06, uSun.y)) * 0.9;
+  float late = 1.0 - smoothstep(-0.12, 0.06, uSun.y);
+  c += vec3(1.0, 0.7, 0.36) * town.a * built.x * late * 0.9;
+  if (lamp > 0.0 && late > 0.0) c += lampLight(p.xz, col, size) * lamp * late;
   #endif
   if (uLava > 0.0) {
     float r = texture(uNoise, vec3(p.xz / 44.0, 0.17)).g;
@@ -1030,6 +1042,7 @@ varying vec3 vLeaf;
 #endif
 #endif
 varying vec3 vP;
+uniform float uWhite;
 void main() {
   aboveWater(vP);
   float dist = length(vP - uEye);
@@ -1082,6 +1095,9 @@ void main() {
   #ifdef LEAVES
   col = mix(col, vColor.rgb * (0.8 + 0.3 * fine) * vec3(0.98, 1.0, 0.95) * mix(1.0, 1.7, smoothstep(6.0, 60.0, dist)), leafy); // single leaves up close are not as pale as a whole crown
   #endif
+  #endif
+  #ifdef HOMELY
+  col = mix(col, vec3(0.9, 0.92, 0.95), uWhite * 0.8 * smoothstep(0.25, 0.8, n.y) * smoothstep(0.3, 0.55, fine + 0.1));
   #endif
   // light that comes through the leaves
   float through = pow(max(dot(-v, uSun), 0.0), 3.0) * 0.6 + 0.15 * max(-dot(n, uSun), 0.0);

@@ -879,6 +879,14 @@ void main() {
   // light that sank into ice comes out past the edge of day
   light += uLightColor * icy * vec3(0.10, 0.2, 0.34) * smoothstep(-0.28, 0.12, ndl0) * (1.0 - smoothstep(0.12, 0.6, ndl0));
   vec3 lit = col * (light + 0.012);
+  if (uUseMap > 1.5) {
+    // the lights of cities, as satellites saw them; clouds drift by above
+    float town = texture2D(uCloudsWater, vMapUv).b;
+    float grainy = uDetail > 0.5 ? closeUp(o.yzx, 190.0, px).w : 0.0;
+    float late = 1.0 - smoothstep(-0.14, 0.04, ndl0);
+    lit += col * vec3(0.022, 0.03, 0.05) * late; // by the light of the Moon
+    emis += vec3(1.0, 0.72, 0.4) * town * (0.25 + town) * (4.5 + 3.5 * grainy) * late;
+  }
   // water glint
   if (wet > 0.0) {
     vec3 H = normalize(L + V);

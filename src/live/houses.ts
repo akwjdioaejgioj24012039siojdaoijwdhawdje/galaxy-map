@@ -63,7 +63,7 @@ export function colourOf(v: unknown): readonly number[] | null {
   const loud = Math.max(...c) - Math.min(...c);
   // brick and tiles may glow; hardly any house is violet or bright green
   const warm = c[0] >= c[1] - 4 && c[1] >= c[2] - 30;
-  const calm = Math.min(0.52, (warm ? 74 : (c[0] > c[1] && c[2] > c[1] ? 14 : 34)) / Math.max(1, loud));
+  const calm = Math.min(0.52, (warm ? 74 : (c[0] > c[1] && c[2] > c[1] ? 14 : Math.min(34, 0.2 * mid))) / Math.max(1, loud));
   return c.map((k) => Math.min(226, Math.max(44, mid + (k - mid) * calm)));
 }
 

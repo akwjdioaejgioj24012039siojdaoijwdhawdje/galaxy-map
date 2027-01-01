@@ -297,6 +297,53 @@ export function paint(g: Board, px: number, w: Window, sheets: readonly Sheet[],
   });
 }
 
+/** Where it is light at night. Red: towns; green: streets and squares, brighter than the yards; blue: roads out in the country, and roofs, which are dark. */
+export function lamps(g: Board, px: number, w: Window, sheets: readonly Sheet[]): void {
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.globalCompositeOperation = 'source-over';
+  g.fillStyle = '#000';
+  g.fillRect(0, 0, px, px);
+  g.globalCompositeOperation = 'lighten';
+  g.lineJoin = g.lineCap = 'round';
+  const dot = w.metres / px;
+  for (const s of sheets)
+    clipped(g, s, w, px, (unit) => {
+      const fill = (colour: string, ...kinds: string[]): void => {
+        g.fillStyle = colour;
+        for (const k of kinds) {
+          const p = s.fills.get(k);
+          if (p) g.fill(p, 'nonzero');
+        }
+      };
+      fill('#f00', 'town');
+      fill('#f80', 'centre', 'works', 'square', 'parking', 'apron');
+      if (s.houses && dot < 4) {
+        g.strokeStyle = '#f00';
+        g.lineWidth = 60 * unit;
+        g.stroke(s.houses);
+      }
+      // no lamps on the water, but on the bridges over it
+      g.globalCompositeOperation = 'source-over';
+      fill('#000', 'water');
+      g.strokeStyle = '#000';
+      for (const l of s.strokes.values()) if (l.kind === 'water') {
+        g.lineWidth = Math.max(l.width, dot) * unit;
+        g.stroke(l.path);
+      }
+      g.globalCompositeOperation = 'lighten';
+      for (const l of s.strokes.values()) if (l.kind === 'road' || l.kind === 'run') {
+        const wide = Math.max(l.width + 3, 1.3 * dot);
+        const v = Math.round(255 * Math.min(1, (l.width + 3) / wide) * (l.width > 7 ? 1 : 0.72));
+        g.strokeStyle = `rgb(0,${v},${l.width > 15 || l.kind === 'run' ? Math.round(v * 0.5) : 0})`;
+        g.lineWidth = wide * unit;
+        g.stroke(l.path);
+      }
+    });
+  g.globalCompositeOperation = 'source-over';
+}
+/** How much of `alpha` tells how much of the land a picture covers; what is above that is light from lamps. The same in earthShaders.ts. */
+export const COVERS = 0.875;
+
 /** White where people live and nothing stands yet, black elsewhere. */
 export function homes(g: Board, px: number, w: Window, sheets: readonly Sheet[]): void {
   g.setTransform(1, 0, 0, 1, 0, 0);

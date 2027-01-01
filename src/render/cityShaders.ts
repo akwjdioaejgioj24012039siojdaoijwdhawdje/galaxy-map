@@ -33,7 +33,7 @@ ${LIT}
 ${BOUNCE}
 ${MAPS}
 ${EARTH_GLSL}
-uniform float uWet, uTime;
+uniform float uWet, uWhite, uTime;
 varying vec3 vP;
 varying vec3 vN;
 varying float vHollow;
@@ -68,10 +68,11 @@ void main() {
     col = mix(col, land, out_);
   }
   // the suburbs: streets and yards under the houses of townHouses.ts, which stand in the same rows. From high up the picture from space is better
-  float known;
-  vec4 real = liveGround(p.xz, known);
+  float known, lamp;
+  vec4 real = liveGround(p.xz, known, lamp);
   float from = smoothstep(1400.0, 1480.0, length(p.xz));
   known *= from;
+  lamp *= from;
   real *= from * (1.0 - smoothstep(0.35, 0.6, 1.0 - vN.y) * 0.5);
   lamps *= 1.0 - known;
   float suburb = smoothstep(2150.0, 2390.0, max(abs(p.x), abs(p.z))) * (1.0 - out_) * (1.0 - known);
@@ -119,11 +120,13 @@ void main() {
     n = normalize(n + made * seen * vec3(own - 0.5, 0.0, fract(own * 7.0) - 0.5) * 0.035 * (1.0 - road));
   }
   col *= 1.0 - 0.4 * uWet * (1.0 - green);
+  vec3 bare = col;
+  float pool = smoothstep(0.1, 0.16, col.b - col.r);
+  col = mix(col, vec3(0.9, 0.92, 0.96), uWhite * (1.0 - pool) * (1.0 - 0.55 * (1.0 - smoothstep(0.35, 0.5, bright)) * (1.0 - green)));
   float shade = sunlight(p + n * 0.05, dist);
   gOpen = clamp(1.0 - clamp(vHollow, -0.1, 0.4), 0.2, 1.1) * underShip(p) * between(p, vec3(0.0));
   vec3 c = col * (light(n, shade) + bounced(shade) * gOpen + headlights(p, n));
   // ponds that lie too high to be dug out
-  float pool = smoothstep(0.1, 0.16, col.b - col.r);
   if (pool > 0.0) {
     vec3 v = normalize(uEye - p);
     vec3 w = normalize(vec3(texture(uNoise, vec3(p.xz / 2.1, uTime * 0.03)).r - 0.5, 9.0 + 0.1 * dist, texture(uNoise, vec3(p.zx / 2.7, uTime * 0.04)).r - 0.5));
@@ -132,15 +135,16 @@ void main() {
   // street lamps after dark
   float night = 1.0 - smoothstep(-0.12, 0.08, uSun.y);
   float paved = (1.0 - green) * (1.0 - smoothstep(1200.0, 2600.0, max(abs(p.x), abs(p.z))));
-  c += col * vec3(1.0, 0.72, 0.4) * night * paved * 0.75 * (0.6 + 0.8 * a);
+  c += col * vec3(1.0, 0.72, 0.4) * night * paved * 1.9 * (0.5 + 1.0 * a);
   #ifdef EARTH
   // the lights of the city go on where only the picture from space shows it
-  float wide_ = smoothstep(1200.0, 2600.0, max(abs(p.x), abs(p.z))) * (1.0 - out_) * (1.0 - smoothstep(-0.02, 0.03, col.g - max(col.r, col.b))) * smoothstep(0.16, 0.3, bright) * (1.0 - smoothstep(0.0, 0.06, col.b - col.r));
+  float wide_ = smoothstep(1200.0, 2600.0, max(abs(p.x), abs(p.z))) * (1.0 - out_) * (1.0 - known) * (1.0 - smoothstep(-0.02, 0.03, bare.g - max(bare.r, bare.b))) * smoothstep(0.16, 0.3, bright) * (1.0 - smoothstep(0.0, 0.06, bare.b - bare.r));
   if (wide_ * night > 0.0) {
     float spark = mix(pow(plot(ivec2(floor(p.xz / 24.0)), 12), 8.0) * 2.0 * (1.0 - smoothstep(0.1, 0.5, length(fract(p.xz / 24.0) - 0.5))), 0.07, smoothstep(7.0, 22.0, size));
     lamps += wide_ * (0.06 + spark + 0.12 * a) * (0.5 + texture(uNoise, vec3(p.xz / 1900.0, 0.3)).r);
   }
   c += vec3(1.0, 0.7, 0.36) * lamps * night * 0.9;
+  if (lamp > 0.0 && night > 0.0) c += lampLight(p.xz, col, size) * lamp * night;
   #endif
   if (uWet > 0.0) c = mix(c, skyMirror(reflect(normalize(p - uEye), vec3(0.0, 1.0, 0.0))), 0.3 * uWet * (1.0 - green) * smoothstep(0.45, 0.65, a));
   gl_FragColor = vec4(shoulder(haze(c, p, dist)), 1.0);
@@ -251,7 +255,7 @@ ${HEAD_F}
 ${SHADOW_F}
 ${LIT}
 ${BOUNCE}
-uniform float uWet;
+uniform float uWet, uWhite;
 uniform vec4 uWindow;   // houses: half the width of a window (least, and how much more) and its lower and upper edge, all as part of its cell
 uniform vec4 uShutters; // colour, and which share of houses has them
 uniform vec3 uFrame;    // window frames
@@ -734,7 +738,7 @@ void main() {
           g += uSunColor * min(glint(flat_n, v, 0.07), 14.0) * 0.12 * shade0 * day;
           c0 = mix(c0, g, pane * open);
         }
-        c0 += col * vec3(1.0, 0.72, 0.42) * (1.0 - day) * 0.3 * exp(-max(vWall.y, 0.0) / 16.0) * (1.0 - open);
+        c0 += col * vec3(1.0, 0.72, 0.42) * (1.0 - day) * 0.62 * exp(-max(vWall.y, 0.0) / 13.0) * (1.0 - open);
         if (house) balconies(c0, col0, light(n0, shade0) + bounced(shade0) * open0, at, px, size, dist);
         near_ = c0 * (1.0 - 0.25 * uWet * (1.0 - open));
         if (blur <= 0.0) {
@@ -764,6 +768,13 @@ void main() {
       } else if (kind == 4.0) glow += vec3(1.0, 0.62, 0.28) * much * 0.9 * (1.0 - day);
     }
   }
+  // snow lies on whatever is flat enough
+  if (uWhite > 0.0) {
+    float lies = uWhite * smoothstep(0.45, 0.72, n.y) * (0.8 + 0.2 * texture(uNoise, vec3(vP.xz / 9.0, 0.3)).r);
+    col = mix(col, vec3(0.9, 0.92, 0.96), lies);
+    mirror *= 1.0 - lies;
+    shine *= 1.0 - lies;
+  }
   col *= 1.0 - 0.25 * uWet;
   float shade = sunlight(vP + normalize(vN) * 0.15, dist) * cut;
   vec3 c = col * (light(n, shade) + bounced(shade) * gOpen + headlights(vP, n));
@@ -779,7 +790,7 @@ void main() {
   if (shine > 0.0) c += uSunColor * min(glint(n, v, gloss), 14.0) * 0.12 * shine * shade * day;
   c += glow;
   // the glow of the streets on the lower floors
-  c += col * vec3(1.0, 0.72, 0.42) * (1.0 - day) * 0.3 * exp(-max(vWall.y, 0.0) / 16.0) * (roof || kind == 5.0 ? 0.0 : 1.0);
+  c += col * vec3(1.0, 0.72, 0.42) * (1.0 - day) * 0.62 * exp(-max(vWall.y, 0.0) / 13.0) * (roof || kind == 5.0 ? 0.0 : 1.0);
   if (kind == 0.0 && !roof && nearer < 1.0) balconies(c, vPaint, light(flat_n, shade) + bounced(shade) * gOpen, vWall, px, size, dist);
   c = mix(c, near_, nearer);
   gl_FragColor = vec4(shoulder(haze(c, vP, dist)), 1.0);

@@ -474,3 +474,5 @@ body[data-battle] #hint { max-width: max(250px, calc(100vw - 430px)); }
 @media (max-width: 720px) and (orientation: landscape) { .battle .cruise-target { top: 14px; } .battle .cruise-top { flex-direction: column; } body[data-battle] #hint { top: 74px; } }
 @media (max-width: 720px) and (orientation: portrait) { .battle-health { top: 118px; right: auto; left: 50%; transform: translateX(-50%); } body[data-battle] #hint { top: 200px; max-width: calc(100vw - 24px); } .battle .cruise-target { top: 58px; } }
 body[data-battle] .sys-label { display: none !important; }
+
+.actions button[aria-pressed='true'] { box-shadow: inset 0 0 0 1.5px #8fb5ff; }

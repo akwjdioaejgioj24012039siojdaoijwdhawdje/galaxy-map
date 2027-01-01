@@ -1,5 +1,6 @@
 import type { PlanetClass } from '../core/planetClass';
 import type { Air, RGB } from './ground';
+import type { Now } from '../live/now';
 
 export type WeatherKind = 'rain' | 'snow' | 'dust' | 'ash';
 
@@ -24,6 +25,41 @@ export interface Climate {
 const RAIN: Climate = { kind: 'rain', storm: 'Thunderstorm', sky: [0.5, 0.56, 0.62], view: 1900, wind: 9, fall: 9, lightning: true, known: null };
 const DUST: Climate = { kind: 'dust', storm: 'Dust storm', sky: [0.66, 0.44, 0.25], view: 260, wind: 22, fall: 0.3, lightning: false, known: null };
 
+const SNOW: Climate = { kind: 'snow', storm: 'Snowstorm', sky: [0.62, 0.66, 0.71], view: 620, wind: 8, fall: 1.5, lightning: false, known: null };
+const SAND: Climate = { ...DUST, storm: 'Sandstorm', sky: [0.72, 0.55, 0.36], view: 420, wind: 18 };
+
+/** What bad weather brings at a place on the Earth: snow where it is cold, sand in the desert. `low`: height above the sea, m. */
+export function earthClimate(lat: number, low: number, desert: boolean, month: number): Climate {
+  const s = Math.sin((Math.abs(lat) * Math.PI) / 180);
+  const season = -Math.cos(((month - 0.5) / 12) * 2 * Math.PI) * (lat < 0 ? -1 : 1);
+  const warm = 28 - 38 * s * s + 10 * s * season - 0.0062 * Math.max(0, low);
+  return warm < -3.5 ? SNOW : desert ? SAND : RAIN;
+}
+
+/** The real weather, as it is drawn. */
+export interface Actual {
+  kind: WeatherKind;
+  /** 0..1: how hard it falls */
+  fall: number;
+  lightning: boolean;
+  clouds: number;
+  /** 0..1: how grey the day is */
+  grey: number;
+  /** how far you can see through fog, m; 0: no fog */
+  fog: number;
+  /** m/s */
+  wind: number;
+  /** snow on the ground, 0..1 */
+  white: number;
+}
+export function actual(n: Now): Actual {
+  const c = n.code;
+  const snow = (c >= 71 && c <= 77) || c === 85 || c === 86;
+  const fall = c >= 95 ? 1 : c >= 80 ? [0.4, 0.6, 0.85][c % 5 % 3] : snow ? (c === 77 ? 0.3 : 0.3 + 0.17 * (c - 71)) : c >= 61 ? 0.35 + 0.12 * Math.min(4, c - 61) : c >= 51 ? 0.24 : 0;
+  return { kind: snow ? 'snow' : 'rain', fall, lightning: c >= 95, clouds: n.clouds, grey: smooth(0.75, 1, n.clouds) * 0.5, fog: c === 45 || c === 48 ? 350 : 0, wind: n.wind, white: smooth(0.005, 0.08, n.snow) };
+}
+export const climateFor = (kind: WeatherKind): Climate => (kind === 'snow' ? SNOW : kind === 'dust' ? SAND : RAIN);
+
 const SOLAR: Record<string, Climate> = {
   Earth: { ...RAIN, known: 'Rain like at home.' },
   Mars: { ...DUST, sky: [0.63, 0.43, 0.28], view: 330, known: 'Dust storms on Mars are real, and every few years one wraps the whole planet. The air is so thin that even the fastest wind would feel like a breeze.' },
@@ -44,7 +80,8 @@ export function climateOf(cls: PlanetClass, air: Pick<Air, 'density' | 'horizon'
   return null;
 }
 
-export type WeatherMode = 'changing' | 'calm' | 'storm';
+/** real: as it is there right now */
+export type WeatherMode = 'changing' | 'calm' | 'storm' | 'real';
 
 const smooth = (a: number, b: number, x: number): number => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));

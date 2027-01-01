@@ -112,7 +112,14 @@ def build(src: str, usgs: str, out: str = OUT) -> None:
         im.save(os.path.join(out, name + '.jpg'), quality=88)
     clouds = Image.open(os.path.join(src, 'earthcloudmapspec.jpg')).convert('L')
     water = Image.open(os.path.join(src, 'earthspec2k.jpg')).convert('L')
-    Image.merge('RGB', (clouds, water, Image.new('L', clouds.size))).save(os.path.join(out, 'earth_clouds_water.jpg'), quality=85)
+    # blue: the lights of cities, from the night map (earth_nightmap of the same source, 4096 wide)
+    night = np.asarray(Image.open(os.path.join(src, 'earth_night_4096.jpg')).convert('RGB')).astype(float)
+    light = np.clip(np.clip(night[..., 0] - 0.55 * night[..., 2] - 14, 0, None) / 225 + np.clip(night[..., 0] - 60, 0, None) / 400, 0, 1)
+    light = np.clip(light.reshape(1024, 2, 2048, 2).mean((1, 3)) * 1.35, 0, 1) ** 0.6
+    light[light < 0.13] = 0
+    size = (2048, 1024)
+    lights = Image.fromarray((light * 255).astype('uint8'))
+    Image.merge('RGB', (clouds.resize(size), water.resize(size), lights)).save(os.path.join(out, 'earth_clouds_water.jpg'), quality=82, subsampling=0)
     for name, (_, tint, mean) in USGS.items():
         im = Image.open(os.path.join(usgs, name + '.png'))
         if name == 'vesta':

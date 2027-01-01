@@ -130,7 +130,7 @@ fn colour_of(v: Fact) -> Option<Rgb> {
     let mid = (c[0] + c[1] + c[2]) / 3.0;
     let loud = c[0].max(c[1]).max(c[2]) - c[0].min(c[1]).min(c[2]);
     let warm = c[0] >= c[1] - 4.0 && c[1] >= c[2] - 30.0;
-    let calm = f64::min(0.52, (if warm { 74.0 } else if c[0] > c[1] && c[2] > c[1] { 14.0 } else { 34.0 }) / loud.max(1.0));
+    let calm = f64::min(0.52, (if warm { 74.0 } else if c[0] > c[1] && c[2] > c[1] { 14.0 } else { f64::min(34.0, 0.2 * mid) }) / loud.max(1.0));
     Some(c.map(|k| (mid + (k - mid) * calm).max(44.0).min(226.0)))
 }
 

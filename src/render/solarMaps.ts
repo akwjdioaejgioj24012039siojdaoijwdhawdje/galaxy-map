@@ -3,7 +3,7 @@ import { LinearFilter, ImageLoader, LinearMipmapLinearFilter, NoColorSpace, Repe
 /** Real maps of Solar System planets and moons (Solar System Scope and USGS; see pipeline/solar_maps.py). */
 export interface SolarMap {
   surface: Texture;
-  /** red = cloud cover, green = open water (Earth only) */
+  /** red = cloud cover, green = open water, blue = lights of cities at night (Earth only) */
   cloudsWater?: Texture;
   /** one line of RGBA from the inner to the outer ring edge (Saturn only) */
   ring?: Texture;

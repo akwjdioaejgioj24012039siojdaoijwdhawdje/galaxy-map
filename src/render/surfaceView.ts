@@ -37,7 +37,8 @@ import {
   type WebGLRenderer,
 } from 'three';
 import { airOf, AIR_TEXT, gravityOf, massFromSize, terrainOf, type Air, type RGB, type Terrain } from '../data/ground';
-import { climateOf, type WeatherMode } from '../data/weather';
+import { actual, climateOf, earthClimate, type Climate, type WeatherMode } from '../data/weather';
+import { Newsroom, sunHour, wordFor } from '../live/now';
 import type { Moon } from '../data/moons';
 import { EARTH_PLACES, earthPlace } from '../data/places';
 import type { City } from './city';
@@ -90,6 +91,23 @@ const ROCK_REACH = 9; // cells
 const MAX_ROCKS = 5200;
 
 /** Everything about a body that its ground needs. */
+const news = new Newsroom();
+const NOW_KEY = 'galaxy-map.now';
+const wantsNow = (): boolean => {
+  try {
+    return localStorage.getItem(NOW_KEY) === 'on';
+  } catch {
+    return false;
+  }
+};
+const keepNow = (on: boolean): void => {
+  try {
+    localStorage.setItem(NOW_KEY, on ? 'on' : 'off');
+  } catch {
+    // private windows forget it
+  }
+};
+
 export interface Landing {
   model: SystemModel;
   planet: SysPlanet;
@@ -353,6 +371,8 @@ export class SurfaceView {
       uSway: { value: 0 },
       uStorm: { value: 0 },
       uWet: { value: 0 },
+      uWhite: { value: 0 },
+      uUrban: { value: 0 },
       uBlow: { value: 0 },
       uHaze: { value: new Color() },
       uFlash: { value: 0 },
@@ -499,9 +519,10 @@ export class SurfaceView {
       const green = earth ? (wild.map((v, i) => 0.2 * v + 0.8 * [0.125, 0.19, 0.075][i]) as unknown as RGB) : wild;
       this.plants = new Plants({ seed, field: this.field, sea: t.sea, snow: u.uSnow.value as number, life, green, homely: solarName === 'Earth', grow: earth && !city ? (x, z) => this.earth!.map.green(this.earth!.geo(x, z)) * (this.houses?.built(x, z) ? 0 : 1) : undefined, free: live && earth && !city ? (x, z) => !live!.cover(...this.spotAt(x, z))?.taken : undefined, trees: city?.trees ?? this.liveTowns?.trees, wild: !city && !!this.liveTowns, bush: live && earth && !city ? (x, z) => !live!.ready || !!live!.cover(...this.spotAt(x, z))?.wood : undefined, kinds: city?.treeKinds ?? (this.liveTowns ? lookOf(this.land).style.trees : undefined), plan: city?.uniforms.uPlan.value }, this.scene, this.renderer, u, mat);
     }
-    for (const k of ['uStorm', 'uWet', 'uBlow', 'uFlash']) u[k].value = 0;
+    for (const k of ['uStorm', 'uWet', 'uBlow', 'uFlash', 'uWhite']) u[k].value = 0;
+    if (!earth) u.uUrban.value = 0;
     u.uWind.value = 2 * air.density;
-    const climate = climateOf(p.cls, air, solarName);
+    const climate = earth ? this.climateAt(0, 0) : climateOf(p.cls, air, solarName);
     if (climate) {
       (u.uHaze.value as Color).setRGB(...climate.sky);
       this.weather = new Weather(climate, air, u, seed, this.scene, mat);
@@ -651,6 +672,9 @@ export class SurfaceView {
     this.plants?.update(this.pos.x, this.pos.z);
     this.scatter(true);
     this.renderPanel(l, facts, air, solarName, au);
+    this.rightNow = false;
+    if (this.earth && wantsNow()) this.goLive(true, true);
+    else this.tellNow();
     this.shadowKey = '';
   }
 
@@ -1141,6 +1165,90 @@ export class SurfaceView {
     return this.landing?.planet.name === 'Earth' && !this.landing.moon && this.landing.model.solar;
   }
 
+  // --- the Earth as it is right now ----
+
+  private rightNow = false;
+  private nowButton: HTMLButtonElement | null = null;
+  private nowLine: HTMLElement | null = null;
+  private told = 0;
+
+  /** The hour at which this place has the sun where it stands there now. */
+  private realHour(): number {
+    const l = this.landing!;
+    const [up, sun, pole] = [l.up.clone().normalize(), l.toStar.clone().normalize(), this.pole];
+    const first = Math.atan2(pole.dot(new Vector3().crossVectors(sun, up)), sun.dot(up) - sun.dot(pole) * up.dot(pole));
+    const full = Math.PI * 2;
+    return (((((sunHour(this.earth!.patch.at.lon, new Date()) - first) % full) + full * 1.5) % full) - Math.PI);
+  }
+
+  /** Real time of day and, with a connection, the real weather. */
+  goLive(on = !this.rightNow, atOnce = false): void {
+    if (!this.earth || !this.landing) return;
+    this.rightNow = on;
+    keepNow(on);
+    this.stopEclipse();
+    this.night = false;
+    if (this.weather) this.weather.mode = on && live ? 'real' : on ? 'calm' : 'changing';
+    const to = on ? this.realHour() : this.bestHour(this.landing.toStar, (sun) => -Math.abs(sun.y - 0.5)).hour;
+    if (atOnce) {
+      this.hour = to;
+      this.turning = null;
+      this.turnSky();
+    } else {
+      const full = Math.PI * 2;
+      const by = ((((to - this.hour) % full) + full * 1.5) % full) - Math.PI;
+      const { yaw, pitch } = this;
+      this.turning = { from: this.hour, to: this.hour + by, k: 0, yaw, pitch, moon: null, goal: { yaw, pitch } };
+    }
+    this.told = 0;
+    this.tellSky();
+    this.tellNow();
+  }
+  /** Something was set by hand: no longer live. */
+  private byHand(): void {
+    if (!this.rightNow) return;
+    this.rightNow = false;
+    keepNow(false);
+    if (this.weather?.mode === 'real') this.weather.mode = 'changing';
+    this.tellNow();
+  }
+
+  private tellNow(): void {
+    this.nowButton?.setAttribute('aria-pressed', String(this.rightNow));
+    if (!this.nowLine || !this.earth) return;
+    this.nowLine.hidden = !this.rightNow;
+    if (!this.rightNow) return;
+    const n = news.now;
+    const shift = n ? n.offset : (this.earth.patch.at.lon / 15) * 3600;
+    const clock = new Date(Date.now() + shift * 1000).toISOString().slice(11, 16);
+    const text = n ? `${clock} there, ${Math.round(n.warm)} °C, ${wordFor(n.code)}, wind ${Math.round(n.wind * 3.6)} km/h. Weather: Open-Meteo.` : `About ${clock} there by the sun.${!live ? '' : news.failed ? ' The weather can’t be loaded right now.' : ' Asking for the weather …'}`;
+    if (this.nowLine.textContent !== text) this.nowLine.textContent = text;
+    for (const r of this.panel.querySelectorAll<HTMLInputElement>('input[name=weather]')) r.checked = r.value === this.weather?.mode;
+  }
+
+  /** Keep up with the real day; once a frame. */
+  private follow_(dt: number): void {
+    const white = this.u.uWhite;
+    const w = this.weather;
+    white.value += ((w?.mode === 'real' ? (w.real?.white ?? 0) : w && w.climate.kind === 'snow' ? Math.min(1, 2 * w.strength) : 0) - white.value) * (1 - Math.exp(-dt * 0.5));
+    if (!this.rightNow || !this.earth) return;
+    if (live) {
+      const e = this.camera.position;
+      news.follow(this.earth.geo(e.x, e.z), performance.now() / 1000);
+      if (w) w.real = news.now && actual(news.now);
+    }
+    this.told -= dt;
+    if (this.told > 0) return;
+    this.told = 1;
+    this.tellNow();
+    if (this.turning) return;
+    const hour = this.realHour();
+    if (Math.abs(hour - this.hour) < 0.0012) return;
+    this.hour = hour;
+    this.turnSky();
+    if (this.slider) this.slider.value = String((this.hour * 180) / Math.PI);
+  }
+
   private turnTo(hour: number, towards: Vector3, pitch?: number): void {
     const full = Math.PI * 2;
     const by = ((((hour - this.hour) % full) + full * 1.5) % full) - Math.PI;
@@ -1185,6 +1293,7 @@ export class SurfaceView {
   /** Wait for the dark and look up; or go back to the day. */
   stargaze(on = !this.night): void {
     if (!this.landing || !this.canStargaze) return;
+    this.byHand();
     this.stopEclipse();
     this.night = on;
     if (this.aboard && on && this.flight?.state === 'parked') this.useShip();
@@ -1210,6 +1319,7 @@ export class SurfaceView {
   /** Stand in the Moon's shadow. */
   startEclipse(): void {
     if (!this.landing || !this.canEclipse) return;
+    this.byHand();
     this.night = false;
     if (this.weather) this.weather.mode = 'calm';
     const { hour, at } = this.bestHour(this.landing.toStar, (sun) => -Math.abs(sun.y - 0.36));
@@ -1256,6 +1366,7 @@ export class SurfaceView {
 
   /** Move the sky along; once a frame. */
   private skyTime(dt: number): void {
+    this.follow_(dt);
     const { u, turning: go } = this;
     if (go) {
       go.k = Math.min(1, go.k + dt / 3.2);
@@ -1350,6 +1461,14 @@ export class SurfaceView {
     this.shadowKey = '';
   }
 
+  /** What bad weather is like here at this time of the year. */
+  private climateAt(x: number, z: number): Climate {
+    const { map } = this.earth!;
+    const at = this.earth!.geo(x, z);
+    const c = map.colour(at);
+    return earthClimate(at.lat, this.field?.height(x, z) ?? 0, luma(c) > 0.36 && map.green(at) < 0.1 && c[0] > c[2] * 1.4, new Date().getMonth() + 1);
+  }
+
   /** Colours, snow line and towns for where you are now; they change on the way round the Earth. */
   private follow(x: number, z: number): void {
     // (townHouses.ts builds on the same streets as the ground shows)
@@ -1358,6 +1477,10 @@ export class SurfaceView {
     this.townsAt = { x, z };
     const at = earth.geo(x, z);
     const c = earth.map.colour(at);
+    if (this.weather && this.weather.mode !== 'real') {
+      const kind = this.climateAt(x, z);
+      if (kind.kind !== this.weather.climate.kind) this.weather.become(kind);
+    }
     const k = Math.max(0.3, Math.min(0.62, luma(c) * 1.4)) / Math.max(0.02, luma(c));
     if (!this.city) {
       ['uLow', 'uMid', 'uHigh', 'uPeak'].forEach((n, i) => (u[n].value as Color).copy(mul(c, k * [0.7, 0.98, 1.2, 1.38][i])));
@@ -1373,6 +1496,7 @@ export class SurfaceView {
       if (t) v.set(...earth.patch.local(t), t.radius, ((t.lat * 37.7 + t.lon * 91.3) % 1 + 1) % 1);
       else v.set(0, 0, 0, 0);
     });
+    u.uUrban.value = list.reduce((a, t) => Math.max(a, (Math.min(1, t.town.radius / 9000) * t.town.radius) / (t.town.radius + 2 * Math.max(0, t.far - t.town.radius))), 0.25);
     const quarters: Quarter[] = list.slice(0, 16).map(({ town }, i) => {
       const v = (u.uTowns.value as Vector4[])[i];
       return { x: v.x, z: v.y, radius: v.z, own: v.w, people: town.people, town };
@@ -1492,7 +1616,7 @@ export class SurfaceView {
     // and the moons stay where they stood
     this.bodies.forEach((b, i) => o.bodies[i] && b.dir.copy(o.bodies[i].dir));
     if (this.weather && o.weather) this.weather.resume(o.weather);
-    Object.assign(this, { throttle: o.throttle, gear: o.gear, fov: o.fov, fovGoal: o.fovGoal, backOff: o.backOff, pull: o.pull, night: o.night, aboard: true, drop: 0, glide: 0, course_: o.course_ });
+    Object.assign(this, { throttle: o.throttle, gear: o.gear, fov: o.fov, fovGoal: o.fovGoal, backOff: o.backOff, pull: o.pull, night: o.night, rightNow: o.rightNow, aboard: true, drop: 0, glide: 0, course_: o.course_ });
     this.listPlaces();
     for (const k of o.keys) this.keys.add(k);
     for (const [id, at] of o.touches) this.touches.set(id, at);
@@ -1503,6 +1627,7 @@ export class SurfaceView {
     this.turnSky();
     if (this.slider) this.slider.value = String(((((this.hour * 180) / Math.PI + 540) % 360) + 360) % 360 - 180);
     this.tellSky();
+    this.tellNow();
     this.showControls();
   }
 
@@ -1527,8 +1652,7 @@ export class SurfaceView {
       u.uFog.value = 1 / (air!.view * 1000 * 0.45);
     }
     if (deck) {
-      const wet = weather && weather.climate.kind !== 'dust' ? weather.strength : 0;
-      const cover = air!.clouds + (0.97 - Math.min(0.97, air!.clouds)) * wet;
+      const cover = weather ? weather.cover : air!.clouds;
       deck.mesh.position.set(this.camera.position.x, deck.height, this.camera.position.z);
       deck.cover.value = cover;
       deck.show.value = smooth(deck.height - 260, deck.height + 60, y);
@@ -2344,6 +2468,7 @@ export class SurfaceView {
     slider.max = '180';
     slider.value = String((this.hour * 180) / Math.PI);
     slider.addEventListener('input', () => {
+      this.byHand();
       this.turning = null;
       this.stopEclipse();
       this.hour = (Number(slider.value) * Math.PI) / 180;
@@ -2380,6 +2505,8 @@ export class SurfaceView {
     this.seatButton = act('Cockpit view', () => this.sit(!this.seat));
     this.seatButton.title = 'V';
     if (this.earth) act('Death Star', () => (this.headFor = -STATION_AT));
+    this.nowButton = this.earth ? act('Real time and weather', () => this.goLive()) : null;
+    this.nowLine = el('p', 'sky-line');
     this.nightButton = this.canStargaze ? act('Night sky', () => this.stargaze()) : null;
     this.eclipseButton = this.canEclipse ? act('Watch an eclipse', () => (this.eclipse >= 0 ? this.stopEclipse() : this.startEclipse())) : null;
     this.skyLine = el('p', 'sky-line');
@@ -2393,13 +2520,14 @@ export class SurfaceView {
       this.lead,
       actions,
       this.shipLine,
+      this.nowLine,
       this.skyLine,
       this.hangar(),
       ...(this.earth ? [this.places()] : place ? [] : factNodes(rows)),
       time,
       ...(matchMedia('(any-pointer: fine)').matches ? [this.mouseChoice()] : []),
       ...(sky ? [sky] : []),
-      place ? el('p', 'note', this.sources()) : this.earth && live ? el('p', 'note', 'Streets, buildings, water, woods, fields and the shape of the land are the real ones, loaded as you fly. Made up: windows, doors, most wall and roof colours, single trees, and the height of houses the map doesn’t know it for, guessed from the country and their neighbours. Houses further than about 5 km are made up too, and so is all of it while there is no connection. © OpenStreetMap contributors, Overture Maps Foundation. Heights: Terrain Tiles. Also Natural Earth and NASA Blue Marble.') : this.earth ? el('p', 'note', 'Coasts, mountains, colours and towns are where they really are, to about 10 km. The hills, fields, woods, streets and houses in between are made up. Fly low over one of the 14 real places and its own streets and buildings appear. Map data: Natural Earth, Terrain Tiles, NASA Blue Marble.') : el('p', 'note', `${this.weather?.climate.known ?? ''} ${this.plants ? (solarName ? 'The plants are made up, but look like Earth’s.' : 'The plants are invented: nobody knows if anything lives here.') : ''} ${real ? 'The colour of the ground comes from the real map; its shape is invented.' : 'The ground is invented to fit what is known.'} ${air.clouds >= 1 ? 'Cloud and haze hide the stars.' : this.landing!.guide?.sight ? 'Andromeda has its real shape and size in this sky; its single stars are invented.' : 'Nearby stars are where they really are, seen from here.'}${g < 0.045 ? ' Jumps are toned down: for real, you could leap off into space or hang for minutes.' : ''}`),
+      place ? el('p', 'note', this.sources()) : this.earth && live ? el('p', 'note', 'Streets, buildings, water, woods, fields and the shape of the land are the real ones, loaded as you fly. Made up: windows, doors, most wall and roof colours, single trees, and the height of houses the map doesn’t know it for, guessed from the country and their neighbours. Houses further than about 5 km are made up too, and so is all of it while there is no connection. “Real time and weather” puts the sun where it stands there now and asks Open-Meteo for the weather, telling it roughly where you are on the map; single clouds and drops are made up. © OpenStreetMap contributors, Overture Maps Foundation. Heights: Terrain Tiles. Also Natural Earth and NASA Blue Marble.') : this.earth ? el('p', 'note', 'Coasts, mountains, colours and towns are where they really are, to about 10 km. The hills, fields, woods, streets and houses in between are made up. Fly low over one of the 14 real places and its own streets and buildings appear. Map data: Natural Earth, Terrain Tiles, NASA Blue Marble.') : el('p', 'note', `${this.weather?.climate.known ?? ''} ${this.plants ? (solarName ? 'The plants are made up, but look like Earth’s.' : 'The plants are invented: nobody knows if anything lives here.') : ''} ${real ? 'The colour of the ground comes from the real map; its shape is invented.' : 'The ground is invented to fit what is known.'} ${air.clouds >= 1 ? 'Cloud and haze hide the stars.' : this.landing!.guide?.sight ? 'Andromeda has its real shape and size in this sky; its single stars are invented.' : 'Nearby stars are where they really are, seen from here.'}${g < 0.045 ? ' Jumps are toned down: for real, you could leap off into space or hang for minutes.' : ''}`),
     );
   }
 
@@ -2483,8 +2611,10 @@ export class SurfaceView {
       const input = document.createElement('input');
       input.type = 'radio';
       input.name = 'weather';
+      input.value = mode;
       input.checked = w.mode === mode;
       input.addEventListener('change', () => {
+        this.byHand();
         w.mode = mode;
         input.blur();
       });
