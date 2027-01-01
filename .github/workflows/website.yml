@@ -31,19 +31,9 @@ jobs:
     permissions:
       pages: write
       id-token: write
-      actions: read
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
-      # While the Pages source is a branch, GitHub also publishes the raw code. Let that end first, so the map wins.
-      - run: |
-          for i in $(seq 40); do
-            busy=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?event=dynamic&per_page=10" --jq '[.workflow_runs[] | select(.status != "completed")] | length')
-            [ "$busy" = 0 ] && break
-            sleep 5
-          done
-        env:
-          GH_TOKEN: ${{ github.token }}
       - id: deploy
         uses: actions/deploy-pages@v4
