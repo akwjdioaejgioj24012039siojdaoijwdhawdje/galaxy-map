@@ -93,13 +93,16 @@ uniform float uTime;
 uniform vec3 uBolt; // way to the lightning (x, z) and its shape
 uniform vec4 uMoonAt; // the Moon before the Sun, and how large; 0: no eclipse
 uniform vec3 uStarlight; // the sun's own colour, which no eclipse changes
+uniform vec4 uBigMoon; // the largest thing up there, and how large
 varying vec3 vDir;
 ${AIR}
 void main() {
   vec3 d = normalize(vDir);
   float day = dayLight();
   vec3 col = airColor(d);
-  float cover = airIn(d) * day * 0.92;
+  float cover = airIn(d) * day * 0.97;
+  // a bright moon still shows by day
+  cover *= 1.0 - 0.5 * (1.0 - smoothstep(uBigMoon.w * 0.98, uBigMoon.w * 1.03 + 0.001, acos(clamp(dot(d, uBigMoon.xyz), -1.0, 1.0)))) * step(0.001, uBigMoon.w);
   float ang = acos(clamp(dot(d, uSun), -1.0, 1.0));
   float size = max(uSunSize, 0.0011);
   float thick = step(0.99, uClouds);

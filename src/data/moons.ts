@@ -1,3 +1,5 @@
+import { moonWay, worldSize } from '../core/scale';
+
 /** The moons that can be visited, innermost first for each planet. Radius (mean) and orbit in km, mass in Earth's Moons, period in days (NASA fact sheets). */
 export interface Moon {
   name: string;
@@ -56,6 +58,9 @@ export function moonCountText(planet: string): string | null {
   return total === 'none' || total === String(n) ? total : `${total}, ${n} shown`;
 }
 
+/** Outer edge of Saturn's rings as drawn, in its radii. */
+export const SATURN_RINGS = 2.35;
+
 export interface MoonOrbit {
   moon: Moon;
   /** in planet radii */
@@ -69,14 +74,15 @@ export interface MoonOrbit {
 /** How far moon orbits lean: with the planet's equator, except for ours, which keeps close to the plane of the planets. */
 export const moonTilt = (planet: string, tilt: number): number => (planet === 'Earth' ? 0.09 : tilt);
 
-/** A planet's moons, measured by the planet: true in size and distance. Only how fast they go round is ours. */
+/** A planet's moons, measured by the planet as it is drawn: bigger and closer than they are, but in their true order. How fast they go round is ours too. */
 export function moonOrbits(planet: string, planetKm: number): MoonOrbit[] {
   const moons = moonsOf(planet);
-  return moons.map((moon, i) => ({
-    moon,
-    orbit: moon.orbitKm / planetKm,
-    size: moon.radiusKm / planetKm,
-    rate: ((2 * Math.PI) / 120) * (moons[0].periodD / moon.periodD) ** 0.5,
-    phase: i * 2.4,
-  }));
+  let edge = 0;
+  return moons.map((moon, i) => {
+    const size = worldSize(moon.radiusKm / planetKm);
+    // never so close that two of them could touch
+    const orbit = Math.max(edge + size * 1.15, moonWay(moon.orbitKm / planetKm, planet === 'Saturn' ? SATURN_RINGS : 1));
+    edge = orbit + size * 1.15;
+    return { moon, orbit, size, rate: ((2 * Math.PI) / 240) * (moons[0].periodD / moon.periodD) ** 0.5, phase: i * 2.4 };
+  });
 }

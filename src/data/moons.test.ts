@@ -20,11 +20,13 @@ describe('moons', () => {
     expect(moonCountText('Jupiter')).toBe('over 90, 4 shown');
     expect(moonCountText('TRAPPIST-1 b')).toBeNull();
   });
-  it('has moons at their true size and distance, apart from each other', () => {
+  it('has big moons close to their planets, in their true order and apart from each other', () => {
     const [moon] = moonOrbits('Earth', 6371);
-    expect(moon.orbit).toBeCloseTo(60.3, 1);
-    expect(moon.size).toBeCloseTo(0.273, 3);
+    expect(moon.orbit).toBeLessThan(5);
+    expect(moon.size).toBeGreaterThan(0.45);
+    expect(moon.size).toBeLessThan(0.7);
     const o = moonOrbits('Saturn', 58232);
+    expect(o[0].orbit - o[0].size).toBeGreaterThan(2.35); // clear of the rings
     expect(o).toHaveLength(7);
     for (let i = 1; i < o.length; i++) expect(o[i].orbit - o[i - 1].orbit).toBeGreaterThan(o[i].size + o[i - 1].size);
   });

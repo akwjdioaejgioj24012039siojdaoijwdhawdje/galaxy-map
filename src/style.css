@@ -269,6 +269,9 @@ body[data-view='surface'] .planet-panel:not(.surface-panel) { display: none; }
   #share-link { top: 98px; left: auto; right: 8px; }
   .stick { bottom: calc(30vh + 24px); }
   body[data-menus='off'] .stick { bottom: 26px; }
+  /* in the pilot's seat of an upright phone: only the buttons, so that the dash can be seen */
+  body[data-seated] .surface-panel > :not(.actions) { display: none; }
+  body[data-seated]:not([data-menus='off']) .stick { bottom: 92px; }
   .actions button, .planet-list button, .sys-planets button { min-height: 38px; }
   .sys-planets button { align-items: center; }
 }

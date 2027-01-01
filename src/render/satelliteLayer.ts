@@ -1,4 +1,5 @@
 import { AdditiveBlending, BufferAttribute, BufferGeometry, Float32BufferAttribute, Group, LineBasicMaterial, LineLoop, Points, ShaderMaterial, Vector3, type PerspectiveCamera } from 'three';
+import { CRAFT_WAY, craftWay } from '../core/scale';
 import { EARTH_KM, elementsAt, GROUPS, placeOn, semiMajorKm, type Satellites } from '../data/satellites';
 
 const VERT = /* glsl */ `
@@ -13,6 +14,7 @@ uniform float uShown[${GROUPS.length}];
 uniform vec3 uColours[${GROUPS.length}];
 uniform vec3 uSun;
 varying vec3 vC;
+${CRAFT_WAY}
 void main() {
   float m = aGo.x + aGo.y * uDays;
   float ec = aPath.z;
@@ -23,6 +25,7 @@ void main() {
   vec2 q = vec2(p.x * cw - p.y * sw, p.x * sw + p.y * cw);
   float c = q.y * cos(aPath.x);
   vec3 at = vec3(q.x * cn - c * sn, q.y * sin(aPath.x), -(q.x * sn + c * cn));
+  at *= craftWay(length(at)) / length(at);
   int g = int(aGo.w + 0.5);
   // dim in the shadow of the Earth
   float along = dot(at, uSun);
@@ -48,6 +51,8 @@ void main() {
   #include <logdepthbuf_fragment>
 }
 `;
+
+const drawn = (v: Vector3): Vector3 => v.setLength(craftWay(v.length()));
 
 /** Thousands of satellites, each on its own path. Units: Earth radii, y north, x toward the sky's zero. */
 export class SatelliteLayer {
@@ -123,7 +128,7 @@ export class SatelliteLayer {
   /** Where satellite `i` is now, in the axes of the layer. */
   at(i: number, out: Vector3): Vector3 {
     const e = elementsAt(this.data, i, this.days);
-    return out.set(...placeOn(e, e[4]));
+    return drawn(out.set(...placeOn(e, e[4])));
   }
 
   /** Height above the ground (km) and speed (km/s) now. */
@@ -143,7 +148,7 @@ export class SatelliteLayer {
 
   private drawOrbit(): void {
     const e = elementsAt(this.data, this.selected, this.days);
-    const pts = Array.from({ length: 256 }, (_, k) => placeOn(e, (k / 256) * Math.PI * 2)).flat();
+    const pts = Array.from({ length: 256 }, (_, k) => drawn(new Vector3(...placeOn(e, (k / 256) * Math.PI * 2))).toArray()).flat();
     this.orbit.geometry.dispose();
     this.orbit.geometry = new BufferGeometry().setAttribute('position', new Float32BufferAttribute(pts, 3));
   }

@@ -3,6 +3,7 @@ import { ahead, ANVIL_BALLS, Battle, lead, TRAITS, WAVES, type Craft, type Happe
 import { mulberry32 } from '../gen/rng';
 import { el } from '../ui/plain';
 import { BURST_F, BURST_V, CRAFT_F, CRAFT_V, ROCK_F, ROCK_V, THREAD_F, THREAD_V } from './battleShaders';
+import { Cockpit, keepSeat, savedSeat, type Blip } from './cockpit';
 import type { Steer } from './cruise';
 import { FOES, friend, type Look } from './foes';
 import { keepShip, savedShip, SHIPS, type ShipDesign } from './ships';
@@ -26,8 +27,11 @@ export interface Field { at: Vector3; look: Quaternion; globe: Vector3; size: nu
 const MOST = { craft: 26, thread: 900, burst: 40, bits: 2600 };
 const DUST = 260;
 const BOX = 420; // m, the cube around you that holds the dust
-const KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'KeyF', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'ShiftLeft', 'ShiftRight']);
+const KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'KeyF', 'KeyV', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'ShiftLeft', 'ShiftRight']);
 const WHO: Record<string, string> = { dart: 'Dart', talon: 'Talon', ace: 'Red Talon', anvil: 'The warship Anvil' };
+/** the pilot's eyes, and the light that space itself gives */
+const EYES = new Vector3(0, 1.1, -3);
+const SPACE = new Vector3(0.012, 0.014, 0.02);
 const clamp = (v: number, a = -1, b = 1): number => Math.max(a, Math.min(b, v));
 const glowing = { transparent: true, depthWrite: false, side: DoubleSide } as const;
 
@@ -106,6 +110,12 @@ export class BattleView {
   private readonly rocketBtn = el('button', 'cruise-fast rocket', 'Rocket');
   private readonly fastBtn = el('button', 'cruise-fast boost', 'Boost');
   private readonly shipBtn = el('button');
+  private readonly seatBtn = el('button');
+  /** you look out from the pilot's seat */
+  private seat = false;
+  private cockpit: Cockpit | null = null;
+  /** 1 just sitting down .. 0 in the seat */
+  private climb = 0;
   private readonly card = el('div', 'battle-end');
 
   constructor(private readonly host: BattleHost) {
@@ -149,7 +159,12 @@ export class BattleView {
       this.shipBtn.blur();
       this.change(SHIPS[(SHIPS.indexOf(this.ship) + 1) % SHIPS.length]);
     });
-    top.append(leave, this.shipBtn);
+    this.seatBtn.title = 'V';
+    this.seatBtn.addEventListener('click', () => {
+      this.seatBtn.blur();
+      this.sit(!this.seat);
+    });
+    top.append(leave, this.shipBtn, this.seatBtn);
     const bar = el('span');
     bar.append(this.foeBar);
     this.status.append(this.word, this.rest, bar);
@@ -203,9 +218,23 @@ export class BattleView {
     });
   }
 
+  /** Into the pilot's seat, or out behind the ship. */
+  private sit(on: boolean): void {
+    this.seat = on;
+    this.climb = on ? 1 : 0;
+    keepSeat(on);
+    this.seatBtn.textContent = on ? 'Outside view' : 'Cockpit view';
+    if (on) void (this.cockpit ??= new Cockpit()).prepare(this.ship);
+  }
+  /** Is the cockpit in the picture now? */
+  private get inside(): boolean {
+    return this.seat && !!this.cockpit?.ready && !!this.fight && this.fight.over !== 'lost';
+  }
+
   private change(d: ShipDesign): void {
     this.ship = d;
     keepShip(d);
+    if (this.seat) void this.cockpit?.prepare(d);
     this.fight?.change(d);
     this.shipBtn.textContent = `Ship: ${d.name}`;
     this.shipBtn.title = `${d.about} Press to change.`;
@@ -323,6 +352,8 @@ export class BattleView {
     if (!this.told) this.fight.pause = 7; // time to read how it works
     this.strew(this.fight);
     this.change(this.ship);
+    this.sit(savedSeat());
+    this.cockpit?.mend();
     this.dying.length = 0;
     for (const b of this.boom) b.age = 9;
     (this.bits.geometry.getAttribute('aLife') as BufferAttribute).array.fill(-99);
@@ -357,6 +388,10 @@ export class BattleView {
   private readonly onKey = (e: KeyboardEvent): void => {
     if (e.ctrlKey || e.metaKey || e.altKey || !KEYS.has(e.code)) return;
     this.idle = false;
+    if (e.code === 'KeyV') {
+      if (!e.repeat) this.sit(!this.seat);
+      return;
+    }
     if (!this.card.hidden && e.code === 'Space') return; // it presses the button that has the focus
     if (e.target instanceof HTMLButtonElement) e.target.blur();
     this.keys.add(e.code);
@@ -432,17 +467,19 @@ export class BattleView {
     for (let i = this.dying.length - 1; i >= 0; i--) this.sink(this.dying[i], dt, i);
     // --- the camera: behind you, a little late ---
     const you = f.you;
-    this.head.slerp(you.q, 1 - Math.exp(-dt * 6));
+    const inside = this.inside;
+    this.head.slerp(you.q, 1 - Math.exp(-dt * (inside ? 15 : 6)));
     // on a tall screen it stays further back, or the ship would fill it
     const back = Math.max(1, Math.min(2.1, 1.15 / camera.aspect)) * this.ship.back * (1 + 0.16 * clamp((you.speed - f.top) / f.top, -0.5, 1.3));
-    if (f.over !== 'lost') {
+    if (inside) this.eye.copy(EYES).applyQuaternion(you.q).add(you.pos);
+    else if (f.over !== 'lost') {
       const want = new Vector3(0, 4.3, 17.5 * back).applyQuaternion(this.head).add(you.pos);
       // it comes in from further away at the start
       this.eye.lerp(want, 1 - Math.exp(-dt * (f.now < 1.5 ? 4 : 30)));
       if (this.eye.distanceTo(want) > 60) this.eye.copy(want);
     } else this.eye.addScaledVector(ahead(this.head), 14 * dt);
     this.shake *= Math.exp(-dt * 4.5);
-    const s = this.shake;
+    const s = this.shake * (inside ? 0.6 : 1);
     const wob = new Quaternion().set(0.012 * s * Math.sin(this.now * 71), 0.012 * s * Math.sin(this.now * 83 + 1), 0.015 * s * Math.sin(this.now * 67 + 2), 1).normalize();
     const { field, lens } = this;
     lens.quaternion.copy(this.head).multiply(wob);
@@ -452,6 +489,31 @@ export class BattleView {
     camera.updateMatrixWorld();
     this.dress(dt, stick);
     this.write(dt, stick);
+    if (inside) this.pilot(dt, stick, share);
+  }
+
+  /** What the cockpit shows and how it is lit. */
+  private pilot(dt: number, stick: Stick, share: number): void {
+    const f = this.fight!;
+    const { you } = f;
+    this.climb = Math.max(0, this.climb - dt / 0.45);
+    const back = you.q.clone().invert();
+    const v = new Vector3();
+    const blips = f.crafts.filter((c) => c !== you).map((c): Blip => {
+      v.copy(c.pos).sub(you.pos).applyQuaternion(back);
+      return { x: v.x, y: v.y, z: -v.z, them: c.team === 'them', big: c.kind === 'anvil', locked: c === f.locked };
+    });
+    const t = f.locked;
+    const glow = (this.own.uGlobeColor.value as Vector3).clone();
+    this.cockpit!.update(dt, this.ship, {
+      ship: you.q, head: this.head, up: (this.own.uGlobe.value as Vector3).clone().negate(),
+      sun: this.own.uSun.value as Vector3, light: this.own.uSunColor.value as Vector3,
+      high: SPACE, low: SPACE, ground: glow.multiplyScalar(0.55), x: stick.x, y: stick.y, rain: 0, shake: this.shake, fine: share > 0.6, away: this.climb,
+    }, {
+      speed: you.speed, share: you.speed / f.top, throttle: clamp(0.5 + 0.5 * stick.gas, 0, 1), boost: stick.gas > 0.9, blips, shield: f.shield, hull: you.hull / TRAITS.you.hull, rockets: f.rockets,
+      target: t && { name: WHO[t.kind].replace('The warship ', ''), far: t.pos.distanceTo(you.pos), hull: t.hull / (TRAITS[t.kind].hull * (1 + 0.25 * this.level)) },
+      wave: f.wave < 0 ? 'Get ready' : `Wave ${f.wave + 1}`,
+    });
   }
 
   /** After the system itself. */
@@ -467,6 +529,7 @@ export class BattleView {
     lens.updateMatrixWorld();
     r.clearDepth();
     r.render(this.scene, lens);
+    if (this.inside) this.cockpit!.render(r, lens);
     this.sketch(lens);
   }
 
@@ -522,7 +585,8 @@ export class BattleView {
       }
       if (you) {
         this.shake = Math.min(3, this.shake + 1.1);
-        if (f.shield > 0) this.burst(f.you.pos, 8, 2, 0.45, 0.75, f.you);
+        if (this.inside) this.cockpit!.hit(f.shield > 0, f.you.hull / TRAITS.you.hull);
+        else if (f.shield > 0) this.burst(f.you.pos, 8, 2, 0.45, 0.75, f.you);
         this.host.noise(f.shield > 0 ? 'shield' : 'hit', 0.9, 0);
       } else if (!e.rocket) this.hear('hit', e.at, 260);
     } else if (e.type === 'gone') {
@@ -588,6 +652,7 @@ export class BattleView {
     const q = new Quaternion();
     const s = new Vector3();
     const show = (c: Craft, going: boolean): void => {
+      if (c === f.you && this.inside) return;
       const crowd = this.crowdOf(c);
       if (crowd.n >= MOST.craft) return;
       const k = crowd.look.scale;

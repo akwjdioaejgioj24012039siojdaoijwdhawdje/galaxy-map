@@ -86,6 +86,11 @@ export class NearMoons {
     }
   }
 
+  /** Where they are on screen, those that are more than a dot. */
+  get discs(): { x: number; y: number; r: number }[] {
+    return this.moons.filter((m) => m.screen.front && m.screen.r > 5).map((m) => m.screen);
+  }
+
   /** The moon at this place on screen, or ''. */
   at(x: number, y: number): string {
     const m = this.moons.find((q) => q.screen.front && Math.hypot(q.screen.x - x, q.screen.y - y) < Math.max(12, q.screen.r + 4));

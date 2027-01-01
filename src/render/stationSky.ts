@@ -6,7 +6,7 @@ import { Mesh, PlaneGeometry, Vector3, type ShaderMaterial } from 'three';
 /** towards it, from north, clockwise */
 export const STATION_AT = (-38 * Math.PI) / 180;
 const HIGH = (8 * Math.PI) / 180;
-const SIZE = Math.tan((4.6 * Math.PI) / 180); // its radius
+const SIZE = Math.tan((2.6 * Math.PI) / 180); // its radius
 
 export const STATION_V = /* glsl */ `
 varying vec2 vAt;

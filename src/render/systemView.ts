@@ -23,6 +23,7 @@ import {
   type WebGLRenderer,
 } from 'three';
 import { classifyPlanet, PLANET_CLASS_LABELS, planetSeed, radiusFromMass, solarTypeLabel, type PlanetClass } from '../core/planetClass';
+import { roomy, worldSize } from '../core/scale';
 import { between, clarity, dotRadius, FAR_OUT, STARLIGHT, starlight, sideways, toGalaxy, toSystem, turnShare } from '../core/journey';
 import { estimateTeff, spectralClassFromTeff } from '../core/starPhysics';
 import { MOONS, moonOrbits, moonTilt, moonsOf, type MoonOrbit } from '../data/moons';
@@ -237,11 +238,11 @@ export function drawSizeE(p: Pick<SysPlanet, 'radiusE' | 'massE' | 'cls'>): numb
   return p.cls === 'gas-giant' || p.cls === 'hot-jupiter' ? 11 : p.cls === 'ice-giant' || p.cls === 'sub-neptune' ? 3.5 : 1;
 }
 
-/** The Earth's radius in the units of this view. The Sun is 109 times as wide. */
-export const EARTH_R = 0.0039;
+/** The Earth's radius in the units of this view. */
+export const EARTH_R = 0.1;
 const KM = EARTH_R / 6371;
 /** Scene units for a star of this many Suns. Giants and dwarfs are held back, or they'd swallow their planets or be lost. */
-export const starDisplayRadius = (suns: number | null): number => 109.2 * EARTH_R * Math.min(2, Math.max(0.15, suns ?? 1));
+export const starDisplayRadius = (suns: number | null): number => 0.85 * Math.min(1.7, Math.max(0.3, (suns ?? 1) ** 0.6));
 /** The planets stand closer together than they really do, so what circles one of them far out is brought in, or it would reach the next planet. */
 export const tuck = (r: number, room: number): number => {
   const half = 0.22 * room;
@@ -252,8 +253,8 @@ const STAR_PX = 2.6;
 /** Nothing is drawn smaller than this, as a radius in pixels: bigger worlds show as bigger dots. */
 const leastPx = (p: SysPlanet): number => (p.small ? (p.small.kind === 'dwarf' ? 2 : 1.5) : Math.min(8, Math.max(2.4, 4 + 3 * Math.log10(drawSizeE(p)))));
 
-/** Display radii (scene units) of the planets: true to each other and to the star. */
-export const planetDisplayRadii = (planets: readonly SysPlanet[]): number[] => planets.map((p) => EARTH_R * drawSizeE(p));
+/** Display radii (scene units) of the planets. */
+export const planetDisplayRadii = (planets: readonly SysPlanet[]): number[] => planets.map((p) => EARTH_R * worldSize(drawSizeE(p)));
 
 /** Speed (days per second) for slider value v in 0..100 (0 = paused, 50 = `base`). */
 export function sliderSpeed(v: number, base: number): number {
@@ -269,9 +270,9 @@ export function speedText(daysPerSec: number): string {
 }
 
 /** orbit radius = 2 + 6·log10(1 + 10·a/AU) */
-export const SCALE_NOTE = 'Sizes are true to each other. The ways between the planets are shortened, and so are the orbits of the farthest moons. What is too far away to see shows as a small ball.';
+export const SCALE_NOTE = 'Bigger worlds are drawn bigger, but moons and small planets larger than they are, and everything closer together. The numbers in the lists are the real ones.';
 /** for other stars */
-export const STAR_NOTE = 'Planets are true in size to each other. Giant stars are drawn smaller than they are, tiny ones larger, and the ways between the planets are shortened.';
+export const STAR_NOTE = 'Bigger planets are drawn bigger, but small ones larger than they are, and everything closer together. The numbers in the lists are the real ones.';
 
 /** How strongly an orbit is drawn when it is not selected; the asteroids' would only make a tangle. */
 const orbitOpacity = (p: SysPlanet): number => (p.small ? (p.small.kind === 'visitor' ? 0.2 : p.small.kind === 'comet' ? 0.13 : p.small.craft?.away ? 0.16 : 0) : p.orbitKnown ? 0.3 : 0.14);
@@ -355,13 +356,13 @@ const MOON_DOT_V = `varying vec3 vN; varying vec3 vP;
 void main() {
   vec4 p = modelMatrix * instanceMatrix * vec4(position, 1.0);
   vN = mat3(modelMatrix) * mat3(instanceMatrix) * normal;
-  vP = p.xyz;
+  vP = p.xyz - modelMatrix[3].xyz; // from the star
   gl_Position = projectionMatrix * viewMatrix * p;
 }`;
 const MOON_DOT_F = `varying vec3 vN; varying vec3 vP;
 void main() {
   float lit = dot(normalize(vN), normalize(-vP));
-  gl_FragColor = vec4(vec3(0.584, 0.565, 0.521) * mix(0.16, 1.0, smoothstep(-0.05, 0.7, lit)), 1.0);
+  gl_FragColor = vec4(vec3(0.34, 0.325, 0.3) * mix(0.16, 1.0, smoothstep(-0.05, 0.7, lit)), 1.0);
   #include <colorspace_fragment>
 }`;
 /** a planet this big on screen (radius in pixels) gets its moons in full */
@@ -1241,7 +1242,6 @@ export class SystemView {
         const parent = seen.spots.find((q) => q.name === '')!;
         up.copy(moonSite(parent.at.clone().normalize(), toStar));
       }
-      const km = 6371 * (p.radiusE ?? 1);
       for (const q of seen.spots) {
         const m = MOONS.find((x) => x.name === q.name);
         const object = m
@@ -1249,10 +1249,14 @@ export class SystemView {
           : new PlanetObject(p.cls, p.seed, { solarName: p.name, segments: 96, detail: 1 });
         if (m?.shape) object.body.scale.set(...m.shape);
         const dir = q.at.clone().normalize();
-        // moons are drawn closer than they are: here they are at their true distance
-        if (m) dir.multiplyScalar(m.orbitKm / km).sub(up);
-        const angle = m ? Math.asin(Math.min(1, m.radiusKm / km / dir.length())) : Math.asin(Math.min(1, km / moon!.orbitKm));
+        const angle = m ? Math.asin(Math.min(0.9, q.size / dir.copy(q.at).sub(up).length())) : Math.asin(Math.min(0.9, q.size / q.at.length()));
         sky.push({ name: m ? (m.name === 'Moon' ? 'the Moon' : m.name) : p.name, dir, angle, object });
+      }
+      // and the planets next door, if they are big enough to make out
+      // (not those whose dark side faces you)
+      for (const q of seen.others.filter((o) => o.size / o.at.length() > 0.014 && o.toStar.dot(o.at) < 0.6 * o.at.length()).sort((a, b) => b.size / b.at.length() - a.size / a.at.length()).slice(0, 3)) {
+        const object = new PlanetObject(q.p.cls, q.p.seed, { solarName: this.model.solar ? q.p.name : undefined, segments: 64, detail: 0 });
+        sky.push({ name: q.p.name, dir: q.at.clone().normalize(), angle: Math.asin(q.size / q.at.length()), object });
       }
       this.host.loadSky(this.site);
       c.enabled = false;
@@ -1722,7 +1726,7 @@ export class SystemView {
       c.distance /= s.size;
       this.lag.copy(c.focus);
       if (s.obj instanceof PlanetObject || s.obj instanceof CraftObject) this.planetView.matchTurn(s.obj.spin);
-      if (this.nearMoons.planet === s.p.name) this.planetView.matchMoons(this.time);
+      if (this.nearMoons.planet === s.p.name) this.planetView.matchMoons(this.time, s.moons);
       this.select(this.aimed);
       this.told(this.aimed);
       this.moonAim = '';
@@ -1796,6 +1800,7 @@ export class SystemView {
     const v = this.planetView;
     this.fade.hold(() => this.draw(0));
     if (s.obj instanceof PlanetObject) s.obj.spin = v.turn;
+    v.handMoons(this.time, s.moons);
     c.focus.multiplyScalar(s.size).add(s.obj.group.position);
     c.distance *= s.size;
     this.aimed = this.selected;
@@ -1897,12 +1902,13 @@ export class SystemView {
     this.starR = this.starDrawn = starR;
     this.root.add(this.star.group);
     const sizes = planetDisplayRadii(model.planets);
+    const ways_ = roomy(model.planets.map((p) => orbitDisplayRadius(p.drawA)), sizes, starR, model.planets.map((p) => p.ecc ?? 0));
     let outer = 3;
     this.labels.hidden = true;
     const small = model.solar ? LITTLE_ONES.map(smallToSys) : [];
     this.slots = [...model.planets, ...small].map((p, i) => {
       if (p.small) return this.smallSlot(p, p.small, i);
-      const A = orbitDisplayRadius(p.drawA);
+      const A = ways_[i];
       outer = Math.max(outer, A * (1 + (p.ecc ?? 0)));
       const obj = new PlanetObject(p.cls, p.seed, { solarName: model.solar ? p.name : undefined, segments: 48, detail: 0 });
       obj.group.scale.setScalar(sizes[i]);
@@ -1955,7 +1961,7 @@ export class SystemView {
   }
 
   private smallSlot(p: SysPlanet, b: SmallBody, i: number): PlanetSlot {
-    const size = smallKm(b) * KM;
+    const size = b.craft ? smallKm(b) * KM : EARTH_R * worldSize(smallKm(b) / 6371);
     const obj = b.craft
       ? new CraftObject(b, false)
       : b.round
@@ -2053,7 +2059,7 @@ export class SystemView {
       const plane = s.p.name === 'Earth' ? MOON_PLANE : s.obj.group.quaternion;
       for (const [k, o] of s.moons.entries()) {
         const a = o.phase - this.time * o.rate;
-        const dot = this.tmp.set(Math.cos(a) * o.orbit, 0, Math.sin(a) * o.orbit).applyQuaternion(plane).multiplyScalar(s.size * tuck(o.orbit * s.size, s.room) / (o.orbit * s.size)).add(s.obj.group.position);
+        const dot = this.tmp.set(Math.cos(a) * o.orbit, 0, Math.sin(a) * o.orbit).applyQuaternion(plane).multiplyScalar(s.size).add(s.obj.group.position);
         // at least a pixel or so wide, however far away
         const size = near2 ? 0 : Math.max(o.size * s.size, dotRadius(0, perPx * 1.4, this.camera.position.distanceTo(dot), this.overview, this.seen));
         if (near2) this.nearMoons.place(k, dot, Math.max(o.size * s.size, this.camera.position.distanceTo(dot) * perPx * 1.5), o.size * s.size, plane, dt, this.time);
@@ -2072,7 +2078,7 @@ export class SystemView {
     for (const s of this.slots) {
       if (!s.moons.length || s.screen.real < MOONS_FROM_PX) continue;
       const wide = (s.moons[s.moons.length - 1].orbit * s.size) / this.camera.position.distanceTo(s.obj.group.position);
-      const fills = Math.min(1, wide) * s.screen.real;
+      const fills = Math.min(1, wide) * s.screen.real * (s === this.slots[this.aimed] ? 8 : 1); // the one you are heading for first
       if ((s.screen.front || wide > 0.7) && fills > most) [most, big] = [fills, s];
     }
     if (big) void this.nearMoons.show(big.p.name, big.moons, this.lightCol, (n) => this.loadMaps(n), (o) => this.warm(o));
@@ -2112,6 +2118,8 @@ export class SystemView {
     // a name never lies on a planet or on another name: it goes to the other side of its own body, or away
     const discs = this.slots.filter((s) => s.screen.front && (!s.p.small || s.screen.r > 14)).map((s): { x: number; y: number; r: number } => s.screen);
     if (sun) discs.push(sun);
+    const own = discs.length;
+    discs.push(...this.nearMoons.discs);
     const spot = (q: { x: number; y: number; r: number }, text: string, around = false): Box | null => {
       const wide = text.length * 7.2;
       // right, left and, for planets in a crowd, below, above and slanting to the right
@@ -2142,6 +2150,7 @@ export class SystemView {
         s.label.classList.toggle('far', i === this.selected && !!s.p.small?.craft?.away);
       }
     }
+    discs.length = own;
     this.watchMoons();
     const home = this.slots.find((s) => s.p.name === this.nearMoons.planet);
     if (home) {
@@ -2315,7 +2324,14 @@ export class SystemView {
   private planetArgs(i: number, moonName: string): Parameters<PlanetView['open']> {
     const s = this.slots[i];
     const { toStar, viewDir } = this.arrival(s);
-    return [this.model!, s.p, toStar, this.lightCol, viewDir, MOONS.find((m) => m.name === moonName)];
+    const at = s.obj.group.position;
+    const moon = MOONS.find((m) => m.name === moonName);
+    // the other planets stand where they stood in the system, measured by the one being visited
+    const unit = 1 / (s.size * (s.moons.find((o) => o.moon === moon)?.size ?? 1));
+    const others = lowOrbit(s.p.small?.craft) || s.p.small?.craft?.nearEarthKm ? [] : this.slots
+      .filter((q) => q !== s && !q.p.small && !this.cruise.smash.gone(q.p.name))
+      .map((q) => ({ p: q.p, at: q.obj.group.position.clone().sub(at).multiplyScalar(unit), size: q.size * unit, toStar: q.obj.group.position.clone().negate() }));
+    return [this.model!, s.p, toStar, this.lightCol, viewDir, moon, { others, sun: this.starR / Math.max(this.starR * 1.4, at.length()) }];
   }
 
   private setSpeedFromSlider(): void {

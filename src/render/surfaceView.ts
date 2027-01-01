@@ -53,6 +53,7 @@ import { Motes, motesFor } from './motes';
 import { Plants } from './plants';
 import type { Post } from './post';
 import { ShipModel } from './ship';
+import { Cockpit, keepSeat, savedSeat } from './cockpit';
 import { keepShip, savedShip, SHIPS, type ShipDesign } from './ships';
 import { BEAM_AIR_F, BEAM_AIR_V } from './shipShaders';
 import { Trails } from './trails';
@@ -248,6 +249,11 @@ export class SurfaceView {
   private readonly spray = new Color(0.9, 0.95, 1);
   private aboard = false;
   private gear = 1;
+  /** you look out from the pilot's seat */
+  private seat = savedSeat();
+  private cockpit: Cockpit | null = null;
+  private seatButton: HTMLButtonElement | null = null;
+  private nearAt = { t: 0, text: '' };
   private throttle = 0;
   private air: Air | null = null;
   private deck: { mesh: Mesh; height: number; cover: IUniform<number>; show: IUniform<number> } | null = null;
@@ -350,6 +356,7 @@ export class SurfaceView {
       uBolt: { value: new Vector3(1, 0, 0) },
       uDim: { value: 1 },
       uMoonAt: { value: new Vector4() },
+      uBigMoon: { value: new Vector4(0, 1, 0, 0) },
       uStarlight: { value: new Color() },
       uUmbra: { value: new Vector4() },
       uMirror: { value: -1e6 },
@@ -560,11 +567,11 @@ export class SurfaceView {
     }
     this.hour = 0;
     this.frameOf = this.frameAt(0);
-    for (const b of l.sky) {
+    for (const [i, b] of l.sky.entries()) {
       const dist = 600;
       b.object.group.scale.setScalar(dist * Math.tan(Math.max(b.angle, 0.0004)));
       this.sky.add(b.object.group);
-      this.bodies.push({ object: b.object, dir: b.dir.clone().normalize(), angle: b.angle, fixed: !!moon });
+      this.bodies.push({ object: b.object, dir: b.dir.clone().normalize(), angle: b.angle, fixed: !!moon && !i });
     }
     this.turnSky();
 
@@ -575,6 +582,8 @@ export class SurfaceView {
     const lead = moon && l.sky[0] ? this.toLocal(l.sky[0].dir) : (u.uSun.value as Vector3).clone();
     this.yaw = Math.atan2(-lead.x, -lead.z) + (moon ? -0.14 : -0.36);
     this.pitch = 0.02;
+    const big = this.leading();
+    if (big && big.angle > 0.04) this.yaw += 2.1; // a moon worth seeing: the sun behind you, so that it's nearly full
     this.fov = this.fovGoal = FOV;
     this.drop = 1;
     const sea = t.sea;
@@ -612,6 +621,8 @@ export class SurfaceView {
       this.pos.set(this.flight.x, field.height(this.flight.x, this.flight.z), this.flight.z);
     } else if (city) this.faceView(city);
     else this.parkNear(-0.5);
+    if (big) big.dir.copy(this.raised(this.hour, this.yaw, this.aboard ? -0.03 : this.pitch, big.angle));
+    this.turnSky();
     // enough ground to stand on before anything is shown
     while (!this.tiles.update(this.pos.x, this.pos.z, 1000, this.aboard ? this.flight.height : 0)) {/* builds a level at a time */}
     this.heights.update(this.pos.x, this.pos.z);
@@ -719,6 +730,7 @@ export class SurfaceView {
   }
 
   close(): void {
+    document.body.toggleAttribute('data-seated', false);
     if (this.listening) {
       this.listening = false;
       window.removeEventListener('keydown', this.onKey);
@@ -790,10 +802,20 @@ export class SurfaceView {
     this.skyTime(clock);
     if (this.headFor !== null) this.turnRound(dt);
     if (free) this.hover(dt);
-    else if (this.aboard) zoom = this.fly(dt);
+    else if (this.aboard) {
+      const [x, y, z] = [flight.x, flight.y, flight.z];
+      zoom = this.fly(dt);
+      // the view comes along with the ship while it moves from one place to another
+      if (this.glide > 0) this.fromEye.add(new Vector3(flight.x - x, flight.y - y, flight.z - z));
+    }
+    if (!free) this.settle();
     if (free) {
       eye.copy(this.freeEye);
       this.turn.setFromEuler(new Euler(this.pitch, this.yaw, 0, 'YXZ'));
+    } else if (this.aboard && this.seated) {
+      this.turn.setFromEuler(new Euler(flight.lookPitch, flight.lookYaw, flight.roll, 'YXZ'));
+      eye.set(0, 1.1, -2.6).applyQuaternion(new Quaternion().setFromEuler(new Euler(flight.pitch, flight.yaw, flight.roll, 'YXZ')));
+      eye.add(new Vector3(flight.x, flight.y, flight.z));
     } else if (this.aboard) {
       this.turn.setFromEuler(new Euler(flight.lookPitch, flight.lookYaw, Math.sin(flight.roll) * 0.3, 'YXZ'));
       const back = (21 + 9 * Math.min(1, flight.speed / 500)) * this.ship!.design.back;
@@ -856,7 +878,9 @@ export class SurfaceView {
     if (this.aboard && up < 150 && (this.share > 0.8 || ++this.turns % 3 === 0)) this.shadowKey = '';
     this.breathe(clock, eye.y);
     u.uWave.value = this.calmWave * (1 + 1.1 * (this.weather?.strength ?? 0));
+    const inside = this.aboard && this.seated && !free && this.glide < 0.45;
     const s = this.ship!;
+    s.group.visible = true;
     s.group.position.set(flight.x, flight.y, flight.z);
     s.group.rotation.set(flight.pitch, flight.yaw, flight.roll);
     this.gear += ((flight.state === 'flying' && flight.height > 14 ? 0 : 1) - this.gear) * (1 - Math.exp(-dt * 3));
@@ -898,6 +922,7 @@ export class SurfaceView {
     }
     this.widen(up);
     this.castShadows();
+    s.group.visible = !inside; // its shadow stays on the ground
     this.drawMirror(up);
     this.tiles.look(this.sight.look(this.camera, eye, u.uBend.value as number), hills);
     r.render(this.sky, this.skyCamera);
@@ -905,6 +930,67 @@ export class SurfaceView {
     r.clearDepth();
     r.render(this.scene, this.camera);
     r.autoClear = true;
+    if (inside) {
+      this.pilot(clock);
+      this.cockpit!.render(r, this.camera);
+    }
+  }
+
+  /** What the cockpit shows, and the light that falls into it. */
+  private pilot(dt: number): void {
+    const { u } = this;
+    const f = this.flight!;
+    const colour = (k: string): Vector3 => new Vector3(...(u[k].value as Color).toArray());
+    const sun = u.uSun.value as Vector3;
+    const [veil, density, dim, thick] = [u.uVeil.value as number, u.uDensity.value as number, u.uDim.value as number, (u.uClouds.value as number) > 0.99 ? 1 : 0];
+    const day = smooth(-0.2, 0.12, sun.y) * dim;
+    const red = Math.exp(-((sun.y / 0.17) ** 2)) * smooth(-0.3, -0.02, sun.y);
+    const high = colour('uZenith').multiplyScalar(day * (0.35 * veil + 0.65 * density)).addScalar(0.006);
+    const low = colour('uHorizon').lerp(colour('uSunset'), 0.4 * red).multiplyScalar(day * veil * 0.8).addScalar(0.007);
+    const up = smooth(-0.012, 0.05, sun.y) * (1 - 0.88 * thick) * dim;
+    const warm = density * Math.exp(-Math.max(sun.y, 0) * 3) * (1 - thick);
+    const light = colour('uSunColor').multiply(new Vector3(1, 1 - 0.32 * warm, 1 - 0.58 * warm)).multiplyScalar(up);
+    const ground = colour('uMid').lerp(colour('uGreen'), 0.8 * (u.uLife.value as number)).multiply(light.clone().multiplyScalar(0.25 + 0.4 * Math.max(0, sun.y)).add(low.clone().multiplyScalar(0.3)));
+    const on = (...c: string[]): number => (c.some((x) => this.keys.has(x)) ? 1 : 0);
+    const swing = Math.atan2(Math.sin(f.lookYaw - f.yaw), Math.cos(f.lookYaw - f.yaw));
+    const under = this.floor(f.x, f.z, f.y);
+    if (performance.now() - this.nearAt.t > 900) this.nearAt = { t: performance.now(), text: this.whereabouts().replace(/^, /, '') };
+    const near = this.nearAt.text;
+    this.cockpit!.update(dt, this.ship!.design, {
+      ship: this.ship!.group.quaternion, head: this.camera.quaternion, sun, light, high, low, ground,
+      x: Math.max(-1, Math.min(1, -2.5 * swing + on('KeyD', 'ArrowRight') - on('KeyA', 'ArrowLeft') + this.push.x)), y: Math.max(-1, Math.min(1, 3 * (f.lookPitch - f.pitch) + on('KeyJ', 'ArrowUp', 'Space') - on('KeyK', 'ArrowDown'))),
+      rain: this.rain, shake: 0, fine: this.share > 0.6, away: this.glide / 0.45,
+    }, {
+      speed: f.speed, share: f.speed / Math.max(1, f.topSpeed()), throttle: this.throttle, boost: !!on('ShiftLeft', 'ShiftRight'),
+      height: Math.max(0, f.y - under), heading: -f.lookYaw, rise: f.pitch, roll: f.roll, gear: this.gear > 0.5, ceiling: f.ceiling, place: near ? near[0].toUpperCase() + near.slice(1) : undefined,
+    });
+  }
+
+  /** You sit inside now: wanted, and the cockpit of this ship is built. */
+  private seated = false;
+  private settle(): void {
+    if (!this.aboard || !this.seat) {
+      if (this.seated && this.aboard) this.startGlide();
+      this.seated = false;
+      document.body.toggleAttribute('data-seated', false);
+      return;
+    }
+    const d = this.ship!.design;
+    const has = !!this.cockpit?.has(d);
+    if (!has && this.cockpit !== null) void this.cockpit.prepare(d);
+    if (!this.cockpit) void (this.cockpit = new Cockpit()).prepare(d);
+    if (has === this.seated || !has || this.glide > 0.3) return; // another ship: the old cockpit stays until the new one is built
+    this.startGlide();
+    this.seated = has;
+    document.body.toggleAttribute('data-seated', has);
+  }
+
+  /** Into the pilot's seat, or out behind the ship. */
+  private sit(on: boolean): void {
+    if (this.glide > 0.3 || this.frozen) return;
+    this.seat = on;
+    keepSeat(on);
+    this.showControls();
   }
 
   /** The ship's headlights come on when it gets dark; under it the ground is in shade. */
@@ -997,7 +1083,8 @@ export class SurfaceView {
     }
     const f = this.flight!;
     const fast = this.aboard ? smooth(0.3, 1, f.speed / Math.max(1, f.topSpeed())) : 0;
-    post.motion = { camera, turn: 0.4, rush: this.still ? 0 : 0.4 * fast, keep: this.aboard ? 0.55 : 0 };
+    if (this.aboard && this.seated && !this.still) post.motion = null; // it would smear the cockpit too
+    else post.motion = { camera, turn: 0.4, rush: this.still ? 0 : 0.4 * fast, keep: this.aboard ? 0.55 : 0 };
     // shade takes a little of the sky's colour, sunlit parts a little of a low sun's
     const hue = (c: Color, k: number): RGB => {
       const l = Math.max(0.05, luma(c.toArray() as RGB));
@@ -1017,7 +1104,7 @@ export class SurfaceView {
   private eclipseButton: HTMLButtonElement | null = null;
   private skyLine: HTMLElement | null = null;
   /** the hour is on its way from .. to, and the eyes turn along */
-  private turning: { from: number; to: number; k: number; yaw: number; pitch: number; goal: { yaw: number; pitch: number } } | null = null;
+  private turning: { from: number; to: number; k: number; yaw: number; pitch: number; moon: { body: { dir: Vector3 }; from: Vector3; to: Vector3 } | null; goal: { yaw: number; pitch: number } } | null = null;
   /** seconds into the eclipse; -1: none */
   private eclipse = -1;
 
@@ -1034,7 +1121,26 @@ export class SurfaceView {
     const by = ((((hour - this.hour) % full) + full * 1.5) % full) - Math.PI;
     const yaw = Math.atan2(-towards.x, -towards.z);
     const round = ((((yaw - this.yaw) % full) + full * 1.5) % full) - Math.PI;
-    this.turning = { from: this.hour, to: this.hour + by, k: 0, yaw: this.yaw, pitch: this.pitch, goal: { yaw: this.yaw + round, pitch: pitch ?? Math.min(0.75, Math.asin(Math.min(1, Math.max(0, towards.y))) - 0.12) } };
+    this.turning = { from: this.hour, to: this.hour + by, k: 0, yaw: this.yaw, pitch: this.pitch, moon: null, goal: { yaw: this.yaw + round, pitch: pitch ?? Math.min(0.75, Math.asin(Math.min(1, Math.max(0, towards.y))) - 0.12) } };
+  }
+
+  /** The largest moon, which may stand wherever it looks best: nothing in the map says where it is today. */
+  private leading(): (typeof this.bodies)[number] | null {
+    const m = this.bodies.reduce<(typeof this.bodies)[number] | null>((a, b) => (b.angle > (a?.angle ?? 0.02) ? b : a), null);
+    return m?.fixed ? null : m;
+  }
+  /** Where it has to be to stand in view at this hour for someone who looks along `yaw`: a good way up, on the side away from the sun. */
+  private raised(hour: number, yaw: number, pitch: number, size: number): Vector3 {
+    const f = this.frameAt(hour);
+    const sun = this.landing!.toStar.clone().transformDirection(f);
+    // all of it in the picture, whatever the shape of the screen, and under the buttons
+    const tall = Math.tan((this.camera.fov * Math.PI) / 360);
+    const up = Math.max(0.12, Math.min(0.4, Math.atan(0.64 * tall) - size));
+    const aside = Math.max(0, Math.min(0.42, Math.atan(0.8 * tall * this.camera.aspect) - size));
+    const head = new Quaternion().setFromEuler(new Euler(pitch, yaw, 0, 'YXZ'));
+    const at = [-1, 1].map((s) => new Vector3(s * Math.tan(aside), Math.tan(up), -1).normalize().applyQuaternion(head));
+    const best = at[0].dot(sun) < at[1].dot(sun) ? at[0] : at[1];
+    return best.transformDirection(f.clone().transpose());
   }
 
   /** The hour that suits `score` best (its arguments: the sun, and a direction in the sky). */
@@ -1070,6 +1176,9 @@ export class SurfaceView {
       ? this.bestHour(what, (sun, p) => Math.min(0, -0.36 - sun.y) * 4 - Math.abs(p.y - 0.5))
       : this.bestHour(this.landing.toStar, (sun) => -Math.abs(sun.y - 0.5));
     this.turnTo(hour, on && innerWidth > 760 ? at.clone().applyAxisAngle(new Vector3(0, 1, 0), -0.24) : at, on ? undefined : 0.05);
+    // the moon comes along, to where it can be seen then
+    const moon = this.leading();
+    if (moon && this.turning) this.turning.moon = { body: moon, from: moon.dir.clone(), to: this.raised(hour, this.turning.goal.yaw, this.turning.goal.pitch, moon.angle) };
     this.tellSky();
   }
 
@@ -1101,6 +1210,7 @@ export class SurfaceView {
     (u.uSunColor.value as Color).copy(this.landing!.light);
     u.uSunSize.value = SUN_FROM_EARTH;
     for (const b of this.bodies) b.object.group.visible = true;
+    this.turnSky();
     this.tellSky();
   }
 
@@ -1128,6 +1238,7 @@ export class SurfaceView {
       this.hour = go.from + (go.to - go.from) * s;
       this.yaw = go.yaw + (go.goal.yaw - go.yaw) * s;
       this.pitch = go.pitch + (go.goal.pitch - go.pitch) * s;
+      if (go.moon) go.moon.body.dir.copy(go.moon.from).applyQuaternion(new Quaternion().slerp(new Quaternion().setFromUnitVectors(go.moon.from, go.moon.to), s));
       if (go.k >= 1) this.turning = null;
       if (this.slider) this.slider.value = String(((((this.hour * 180) / Math.PI + 540) % 360) + 360) % 360 - 180);
       this.turnSky();
@@ -1157,6 +1268,7 @@ export class SurfaceView {
     (u.uUmbra.value as Vector4).set(-side.x / flat, -side.z / flat, edge, edge + 1e6);
     if (this.eclipse > 41) (u.uUmbra.value as Vector4).set(-side.x / flat, -side.z / flat, -1e6, back);
     for (const b of this.bodies) b.object.group.visible = false;
+    (u.uBigMoon.value as Vector4).w = 0;
     this.tellSky();
   }
 
@@ -1183,11 +1295,15 @@ export class SurfaceView {
     (this.u.uToScene.value as Matrix3).setFromMatrix4(this.frameOf.clone().transpose());
     const first = this.frameAt(0);
     let glow = 0;
+    const big = this.bodies.reduce<(typeof this.bodies)[number] | null>((a, b) => (b.angle > (a?.angle ?? 0) ? b : a), null);
+    const veil = this.u.uBigMoon.value as Vector4;
+    veil.w = 0;
     for (const b of this.bodies) {
       // a moon keeps one face to its planet, which therefore hangs still while the stars go round
       const f = b.fixed ? first : this.frameOf;
       const at = b.dir.clone().transformDirection(f);
       b.object.group.position.copy(at).multiplyScalar(600);
+      if (b === big && b.object.group.visible && !b.object.look.rings) veil.set(at.x, at.y, at.z, b.angle);
       const tilt = new Quaternion().setFromEuler(new Euler(0, 0, b.object.look.tilt));
       b.object.group.quaternion.setFromRotationMatrix(f).multiply(tilt);
       b.object.setLight(sun, l.light);
@@ -1504,6 +1620,7 @@ export class SurfaceView {
     if (y === undefined) this.townHeights.set(g, (y = Math.max(0, this.floor(x, z))));
     const v = new Vector3(x, y - d2 * bend, z).project(c);
     if (v.z > 1 || Math.abs(v.x) > 1.05 || Math.abs(v.y) > 1.05) return null;
+    if (this.aboard && this.seated && v.y < -0.24 / Math.tan((c.fov * Math.PI) / 360)) return null; // behind the dash
     return { x: (v.x * 0.5 + 0.5) * this.canvas.clientWidth, y: (0.5 - v.y * 0.5) * this.canvas.clientHeight };
   }
   private townHeights = new Map<Geo, number>();
@@ -1674,6 +1791,10 @@ export class SurfaceView {
       this.shipButton.textContent = state === 'parked' ? 'Fly the ship' : 'Land';
       this.shipButton.title = 'F';
       this.shipButton.disabled = state === 'landing';
+    }
+    if (this.seatButton) {
+      this.seatButton.hidden = !this.aboard;
+      this.seatButton.textContent = this.seat ? 'Outside view' : 'Cockpit view';
     }
     if (this.shipLine && !this.aboard) this.shipLine.textContent = '';
   }
@@ -2004,6 +2125,7 @@ export class SurfaceView {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.target instanceof HTMLInputElement && e.target.type !== 'range') return;
     if (e.code === 'KeyF' && !e.repeat) this.useShip();
+    if (e.code === 'KeyV' && !e.repeat && this.aboard) this.sit(!this.seat);
     if (/^(Key[WASDQEJK]|Arrow|Space|Shift)/.test(e.code)) {
       if (e.code !== 'ShiftLeft' && e.code !== 'ShiftRight') e.preventDefault();
       this.keys.add(e.code);
@@ -2152,6 +2274,8 @@ export class SurfaceView {
       actions.append(b);
       return b;
     };
+    this.seatButton = act('Cockpit view', () => this.sit(!this.seat));
+    this.seatButton.title = 'V';
     if (this.earth) act('Death Star', () => (this.headFor = -STATION_AT));
     this.nightButton = this.canStargaze ? act('Night sky', () => this.stargaze()) : null;
     this.eclipseButton = this.canEclipse ? act('Watch an eclipse', () => (this.eclipse >= 0 ? this.stopEclipse() : this.startEclipse())) : null;
