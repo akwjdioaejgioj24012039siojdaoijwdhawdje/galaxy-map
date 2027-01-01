@@ -1,3 +1,4 @@
+import { PROPER_NAMES } from '../data/properNames';
 import { fateOf, type Fate } from '../core/stellarFate';
 import { absMagFromQ, bpRpFromQ, type DecodedStars } from '../data/decode';
 import { HYG_FLAG_HAS_PLANETS, type HygNameEntry } from '../data/hyg';
@@ -127,7 +128,7 @@ export function matchSystemByPosition(pos: readonly number[], systems: readonly 
 export function starName(ref: StarRef, ctx: StarContext): string {
   switch (ref.kind) {
     case 'hyg':
-      return ctx.hygNames?.get(ref.index)?.name || `HYG ${ref.index}`;
+      return ctx.hygNames?.get(ref.index)?.name || PROPER_NAMES.get(ref.index) || `HYG ${ref.index}`;
     case 'system':
       return ctx.systems?.[ref.index]?.name ?? `System ${ref.index}`;
     case 'gaia':

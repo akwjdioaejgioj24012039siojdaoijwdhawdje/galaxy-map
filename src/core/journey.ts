@@ -38,3 +38,8 @@ export const clarity = (d: number, overview: number): number => 1 - between(d, o
 /** Radius to draw a world with at distance `away`: its own, but never under `least` (the size of a pixel dot one unit
  *  away). Past the whole system in view, the dot shrinks along with the system, or the planets would end up as a heap. */
 export const dotRadius = (size: number, least: number, away: number, overview: number, clear: number): number => Math.max(size, least * Math.min(away, overview * 1.5) * clear);
+
+/** How bright the stars behind a system are, next to what they are out in the galaxy: they step back as you come in, so
+ *  that planets and names stand out. */
+export const STARLIGHT = 0.32;
+export const starlight = (d: number, overview: number): number => STARLIGHT + (1 - STARLIGHT) * between(d, overview * 0.9, FAR_OUT);

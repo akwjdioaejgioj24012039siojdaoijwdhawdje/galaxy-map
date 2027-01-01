@@ -415,6 +415,19 @@ app.onSystemsLoaded = () => {
   if (selected) select(selected);
 };
 
+app.onNamesLoaded = () => {
+  // whatever was opened before they came was called by its number
+  const named = (s: string): string => s.replace(/^HYG (\d+)$/, (all, i: string) => app.hygNames!.get(Number(i))?.name || all);
+  app.local?.rename(named);
+  for (const e of document.querySelectorAll<HTMLElement>('[data-name^="HYG "]')) {
+    const name = named(e.dataset.name!);
+    if (e.dataset.name === name) continue;
+    e.dataset.name = name;
+    e.textContent = called(name);
+  }
+  if (selected?.kind === 'hyg') select(selected);
+};
+
 // --- picking --------------------------------------------------------------------------------
 const picker = new Picker(
   app.renderer.domElement,

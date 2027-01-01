@@ -171,11 +171,11 @@ body:has(#note:not([hidden])) #intro { display: none; }
 .object-mark.world i { left: -9px; top: -9px; width: 18px; height: 18px; border: 1.5px solid rgba(241, 239, 234, 0.9); background: radial-gradient(circle, #fff 1.8px, transparent 2.6px); box-shadow: 0 0 0 3px rgba(0, 0, 0, 0.35), 0 0 10px rgba(0, 0, 0, 0.5); }
 .object-mark.world span { left: 16px; }
 .object-mark:is(.globular, .cluster) i { background: radial-gradient(circle at 50% 50%, #fff 1.4px, transparent 1.8px), radial-gradient(circle at 22% 38%, #fff 1.1px, transparent 1.5px), radial-gradient(circle at 74% 26%, #fff 1.1px, transparent 1.5px), radial-gradient(circle at 68% 76%, #fff 1.1px, transparent 1.5px), radial-gradient(circle at 30% 78%, #fff 1.1px, transparent 1.5px); }
-.sys-label { font-size: 14px; color: rgba(241, 239, 234, 0.8); }
+.sys-label { font-size: 14px; color: rgba(241, 239, 234, 0.9); text-shadow: 0 0 2px #000, 0 0 4px #000, 0 0 9px #000, 0 0 14px rgba(0, 0, 0, 0.8); }
 .sys-label.hover { color: #fff; }
 .sys-label.selected { color: var(--pick); font-weight: 650; }
 .sys-label.star { font-weight: 650; }
-.sys-label.small:not(.hover, .selected) { font-size: 12.5px; color: rgba(241, 239, 234, 0.62); }
+.sys-label.small:not(.hover, .selected) { font-size: 12.5px; color: rgba(241, 239, 234, 0.72); }
 .marker i { position: absolute; left: -11px; top: -11px; width: 22px; height: 22px; border: 1.5px solid rgba(241, 239, 234, 0.75); border-radius: 50%; }
 .marker-name { position: absolute; left: 20px; top: -11px; font-size: 14px; }
 .marker.flip .marker-name { left: auto; right: 20px; }

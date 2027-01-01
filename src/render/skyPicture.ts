@@ -7,8 +7,16 @@ export class SkyPicture {
   private readonly camera = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
   private readonly material = new ShaderMaterial({
     vertexShader: 'void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }',
-    fragmentShader: 'uniform sampler2D tMap; void main() { gl_FragColor = vec4(texelFetch(tMap, ivec2(gl_FragCoord.xy), 0).rgb, 1.0); }',
-    uniforms: { tMap: { value: null } },
+    fragmentShader: /* glsl */ `
+uniform sampler2D tMap;
+uniform float uGain;
+void main() {
+  vec3 c = texelFetch(tMap, ivec2(gl_FragCoord.xy), 0).rgb;
+  // dimmed, the brightest stars keep some of their sparkle
+  gl_FragColor = vec4(c * mix(uGain, 1.0, 0.4 * smoothstep(0.8, 1.0, min(c.r, min(c.g, c.b)))), 1.0);
+}
+`,
+    uniforms: { tMap: { value: null }, uGain: { value: 1 } },
     blending: NoBlending,
     depthTest: false,
     depthWrite: false,
@@ -37,8 +45,9 @@ export class SkyPicture {
     return this.target!;
   }
 
-  /** Fill what is being drawn with it. */
-  draw(r: WebGLRenderer): void {
+  /** Fill what is being drawn with it, `gain` times as bright. */
+  draw(r: WebGLRenderer, gain = 1): void {
+    this.material.uniforms.uGain.value = gain;
     const clear = r.autoClear;
     r.autoClear = false;
     r.render(this.scene, this.camera);

@@ -23,7 +23,7 @@ import {
   type WebGLRenderer,
 } from 'three';
 import { classifyPlanet, PLANET_CLASS_LABELS, planetSeed, radiusFromMass, solarTypeLabel, type PlanetClass } from '../core/planetClass';
-import { between, clarity, dotRadius, FAR_OUT, sideways, toGalaxy, toSystem, turnShare } from '../core/journey';
+import { between, clarity, dotRadius, FAR_OUT, STARLIGHT, starlight, sideways, toGalaxy, toSystem, turnShare } from '../core/journey';
 import { estimateTeff, spectralClassFromTeff } from '../core/starPhysics';
 import { MOONS, moonOrbits, moonTilt, moonsOf, type MoonOrbit } from '../data/moons';
 import { bpRpFromQ } from '../data/decode';
@@ -297,7 +297,7 @@ export interface LocalViewHost {
   post: Post;
   /** the stars around a place (pc), as points of light on what is being drawn; `off`: how far from it the eye is (pc),
    *  `haze`: how bright the Milky Way's glow is, 0..1 */
-  paintSky(camera: PerspectiveCamera, at: Vector3, off: Vector3, haze: number): void;
+  paintSky(camera: PerspectiveCamera, at: Vector3, off: Vector3, haze: number, gain?: number): void;
   /** ask for the stars around a place (pc), then a picture of the sky from there */
   loadSky(at: Vector3): void;
   skyFrom(at: Vector3): CubeTexture;
@@ -1464,7 +1464,7 @@ export class SystemView {
         c.update(0);
         this.lookAhead(c);
       }
-      this.onSky(HAZE, () => this.planetView.frame(dt, this.time));
+      this.onSky(HAZE, () => this.planetView.frame(dt, this.time), ORIGIN, this.camera, STARLIGHT);
       return;
     }
     if (c && !this.flying) {
@@ -1484,7 +1484,7 @@ export class SystemView {
     }
     this.fadeOrbits();
     const off = c ? c.offset(this.tmp).multiplyScalar(toGalaxy(1) * far) : this.tmp.set(0, 0, 0);
-    this.onSky(HAZE + (1 - HAZE) * far, () => this.render(), off);
+    this.onSky(HAZE + (1 - HAZE) * far, () => this.render(), off, this.camera, this.flying ? 0.55 : c ? starlight(c.distance, this.overview) : 1);
     this.updateLabels(size.x, size.y);
   }
 
@@ -1526,10 +1526,10 @@ export class SystemView {
   private readonly skyEye = new PerspectiveCamera();
   private readonly skyTurn = new Quaternion();
   /** Draw the stars, then what is near on top of them. */
-  private onSky(haze: number, draw: () => void, off = ORIGIN, eye = this.camera): void {
+  private onSky(haze: number, draw: () => void, off = ORIGIN, eye = this.camera, gain = 1): void {
     const r = this.host.renderer;
     r.clear();
-    this.host.paintSky(eye, this.site, off, haze);
+    this.host.paintSky(eye, this.site, off, haze, gain);
     const auto = r.autoClear;
     r.autoClear = false;
     try {
@@ -2005,7 +2005,10 @@ export class SystemView {
   private readonly dotAt = new Matrix4();
   private placePlanets(dt: number): void {
     // the grains never get smaller than a pixel, so they dim as they draw together
-    this.belts?.update(this.simDays, this.seen * Math.min(1, this.overview / this.camera.position.length()) ** 1.5);
+    // seen from low down the whole belt lies in one narrow band, so each rock is fainter there
+    const away = this.camera.position.length();
+    const steep = between(Math.abs(this.camera.position.y) / away, 0.04, 0.45);
+    this.belts?.update(this.simDays, this.seen * Math.min(1, this.overview / away) ** 1.5 * (0.35 + 0.65 * steep));
     let moon = 0;
     const home = this.slots.find((s) => s.p.name === 'Earth');
     const earth = home?.obj.group.position;
@@ -2109,10 +2112,12 @@ export class SystemView {
     // a name never lies on a planet or on another name: it goes to the other side of its own body, or away
     const discs = this.slots.filter((s) => s.screen.front && (!s.p.small || s.screen.r > 14)).map((s): { x: number; y: number; r: number } => s.screen);
     if (sun) discs.push(sun);
-    const spot = (q: { x: number; y: number; r: number }, text: string): Box | null => {
+    const spot = (q: { x: number; y: number; r: number }, text: string, around = false): Box | null => {
       const wide = text.length * 7.2;
-      for (const x of [q.x + q.r + 6, q.x - q.r - 6 - wide]) {
-        const b: Box = [x, q.y - 8, x + wide, q.y + 8];
+      // right, left and, for planets in a crowd, below, above and slanting to the right
+      const places = [[q.x + q.r + 6, q.y - 8], [q.x - q.r - 6 - wide, q.y - 8], ...(around ? [[q.x - wide / 2, q.y + q.r + 3], [q.x - wide / 2, q.y - q.r - 19], [q.x + 3, q.y + q.r + 1], [q.x + 3, q.y - q.r - 17]] : [])];
+      for (const [x, y] of places) {
+        const b: Box = [x, y, x + wide, y + 16];
         if (!discs.some((d) => d !== q && onDisc(b, d)) && !placed.some((o) => meets(b, o))) return b;
       }
       return null;
@@ -2120,7 +2125,7 @@ export class SystemView {
     for (const i of order) {
       const s = this.slots[i];
       const { x, y, r, front } = s.screen;
-      const box = front ? spot(s.screen, s.p.name) : null;
+      const box = front ? spot(s.screen, s.p.name, !s.p.small) : null;
       // from far out only the planets, comets and visitors are named
       const low = !s.obj.group.visible; // hidden by the Earth's own dot
       const minor = low || (s.p.small && !near && !s.p.small.craft?.away && s.p.small.kind !== 'visitor' && s.p.small.kind !== 'comet');
@@ -2129,8 +2134,9 @@ export class SystemView {
       if (show) {
         const at = box ?? [x + r + 6, y - 8, x + r + 6 + s.p.name.length * 7.2, y + 8];
         placed.push(at);
-        const left = at[0] < x; // then it ends beside the body, however wide the letters are
-        s.label.style.transform = `translate(${left ? x - r - 6 : at[0]}px, ${y - 8}px)${left ? ' translateX(-100%)' : ''}`;
+        const middle = at[1] !== y - 8 && at[0] < x;
+        const left = !middle && at[0] < x; // then it ends beside the body, however wide the letters are
+        s.label.style.transform = `translate(${middle ? x : left ? x - r - 6 : at[0]}px, ${at[1]}px)${middle ? ' translateX(-50%)' : left ? ' translateX(-100%)' : ''}`;
         s.label.classList.toggle('hover', i === this.hovered);
         s.label.classList.toggle('selected', i === this.selected);
         s.label.classList.toggle('far', i === this.selected && !!s.p.small?.craft?.away);
@@ -2201,6 +2207,12 @@ export class SystemView {
       }
     });
     return best;
+  }
+
+  /** The names of the stars have come: call this one by its own. */
+  rename(named: (name: string) => string): void {
+    const m = this.model;
+    if (m) Object.assign(m, { title: named(m.title), mark: named(m.mark), star: { ...m.star, name: named(m.star.name) } });
   }
 
   /** A moon in the system view, or ''. */

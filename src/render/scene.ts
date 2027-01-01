@@ -7,6 +7,7 @@ import { Controls } from './controls';
 import { SkyPicture } from './skyPicture';
 import { createStarPoints, FALLBACK_ABS_MAG, HIDE, realStarFade, setMotion } from './starMaterial';
 import { LabelLayer, type LabelCandidate } from './labels';
+import { PROPER_NAMES } from '../data/properNames';
 import { HYG_FLAG_PROPER_NAME, loadHygMotion, loadHygNames, loadHygStars, type HygNameEntry } from '../data/hyg';
 import { loadSystems, type SystemRecord } from '../data/systems';
 import { SystemLayer } from './systemLayer';
@@ -36,6 +37,18 @@ import { SystemView, systemModelFor, TOUR_LIFT, type SystemOpts } from './system
 import type { StarCounts } from '../ui/hud';
 import { ObjectLayer } from './objectLayer';
 import { hasCloseUp, objectById, OBJECTS } from '../data/objects';
+
+/** Tries again when a slow or broken connection cuts a download short. */
+async function patiently<T>(load: () => Promise<T>): Promise<T> {
+  for (let wait = 2000; ; wait *= 3) {
+    try {
+      return await load();
+    } catch (err) {
+      if (wait > 60_000) throw err;
+      await new Promise((done) => setTimeout(done, wait));
+    }
+  }
+}
 
 export interface AppElements {
   canvas: HTMLCanvasElement;
@@ -164,31 +177,39 @@ export class App {
     this.hygCount = hyg.bpRpQ.length;
     this.el.status.textContent = '';
     this.updateStatus();
-    // names are large: fetch after the stars are drawing
-    this.namesPromise = loadHygNames();
+    const nameThem = (nameOf: (i: number) => string | undefined): void => {
+      const cands: LabelCandidate[] = [];
+      const { pos, flags, absMagQ } = hyg;
+      for (let i = 0; i < absMagQ.length; i++) {
+        if (!flags || !(flags[i] & HYG_FLAG_PROPER_NAME)) continue;
+        const name = nameOf(i);
+        if (!name) continue;
+        cands.push({
+          index: i,
+          name,
+          x: pos[i * 3],
+          y: pos[i * 3 + 1],
+          z: pos[i * 3 + 2],
+          absMag: absMagFromQ(absMagQ[i]) ?? FALLBACK_ABS_MAG,
+          always: i === 0, // the Sun: home is always labelled
+        });
+      }
+      this.labels.setCandidates(cands);
+    };
+    nameThem((i) => PROPER_NAMES.get(i));
+    // all names are a large table: fetch it after the stars are drawing
+    this.namesPromise = patiently(loadHygNames);
     this.namesPromise
       .then((names) => {
         this.hygNames = names;
-        const cands: LabelCandidate[] = [];
-        const { pos, flags, absMagQ } = hyg;
-        for (let i = 0; i < absMagQ.length; i++) {
-          if (!flags || !(flags[i] & HYG_FLAG_PROPER_NAME)) continue;
-          const n = names.get(i);
-          if (!n) continue;
-          cands.push({
-            index: i,
-            name: n.name,
-            x: pos[i * 3],
-            y: pos[i * 3 + 1],
-            z: pos[i * 3 + 2],
-            absMag: absMagFromQ(absMagQ[i]) ?? FALLBACK_ABS_MAG,
-            always: i === 0, // the Sun: home is always labelled
-          });
-        }
-        this.labels.setCandidates(cands);
+        nameThem((i) => names.get(i)?.name);
+        this.onNamesLoaded?.();
       })
       .catch((err) => console.error('star names failed to load', err));
   }
+
+  /** the names of all stars are here, minutes after the stars themselves on a slow connection */
+  onNamesLoaded: (() => void) | null = null;
 
   /** Star names, once they have loaded. */
   async loadNames(): Promise<void> {
@@ -694,7 +715,7 @@ export class App {
 
   /** The stars from inside a system, as points of light on what is being drawn. They only move when the view turns, so
    *  until then the picture of last time is used again. */
-  private readonly paintSky = (camera: PerspectiveCamera, at: Vector3, off: Vector3, haze: number): void => {
+  private readonly paintSky = (camera: PerspectiveCamera, at: Vector3, off: Vector3, haze: number, gain = 1): void => {
     const eye = this.eye;
     eye.position.copy(at).add(off);
     eye.quaternion.copy(camera.quaternion);
@@ -730,7 +751,7 @@ export class App {
         for (const o of shown) o!.visible = true;
       }
     }
-    pic.draw(r);
+    pic.draw(r, gain);
   };
   private readonly eye = new PerspectiveCamera(FOV, 1, 1e-7, FAR);
   private readonly sizeNow = new Vector2();

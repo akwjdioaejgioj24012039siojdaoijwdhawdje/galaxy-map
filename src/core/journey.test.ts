@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { between, clarity, dotRadius, ENTER_PC, FAR_OUT, sideways, toGalaxy, toSystem, turnShare } from './journey';
+import { between, clarity, dotRadius, ENTER_PC, FAR_OUT, sideways, STARLIGHT, starlight, toGalaxy, toSystem, turnShare } from './journey';
 
 describe('from the galaxy to a system and back', () => {
   it('meets at the same place both ways', () => {
@@ -54,5 +54,20 @@ describe('planets on the way out', () => {
     expect(clarity(39, 39)).toBe(1);
     expect(dotRadius(1e-5, 0.02, 30, 39, 1)).toBeCloseTo(0.6);
     expect(dotRadius(2, 0.02, 30, 39, 1)).toBe(2);
+  });
+});
+
+describe('starlight', () => {
+  it('dims the stars on the way in, without a jump where the system begins', () => {
+    expect(starlight(FAR_OUT, 40)).toBe(1);
+    expect(starlight(40, 40)).toBeLessThan(0.36);
+    let last = 1;
+    for (let d = FAR_OUT; d > 1; d *= 0.95) {
+      const now = starlight(d, 40);
+      expect(now).toBeLessThanOrEqual(last);
+      expect(last - now).toBeLessThan(0.08);
+      last = now;
+    }
+    expect(last).toBe(STARLIGHT);
   });
 });
