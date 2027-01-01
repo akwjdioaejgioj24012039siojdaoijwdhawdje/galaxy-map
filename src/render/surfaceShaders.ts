@@ -80,6 +80,8 @@ void main() {
   vec3 d = normalize(vDir);
   float seen = 1.0 - clamp(uDensity * 2.4, 0.0, 1.0) * smoothstep(-0.32, -0.02, uSun.y) * mix(0.72, 1.0, pow(uDim, 0.3));
   seen *= 1.0 - 0.92 * step(0.99, uClouds);
+  // high up by day the eye is used to the sunlit ground: few stars show
+  seen *= 1.0 - 0.72 * smoothstep(-0.12, 0.1, uSun.y) * step(0.05, uVeil);
   vec3 col = textureCube(uSky, uToScene * d).rgb * 0.9 * seen;
   gl_FragColor = vec4(col, 1.0);
 }

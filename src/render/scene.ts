@@ -763,7 +763,15 @@ export class App {
 
   /** A picture of the whole sky as seen from a place in the galaxy. */
   private readonly skyFrom = (at: Vector3): CubeTexture => {
-    this.skyTarget ??= new WebGLCubeRenderTarget(this.width > 720 ? 1536 : 1024);
+    // as fine as the screen shows it, or the stars turn into soft blobs
+    const dots = this.renderer.getDrawingBufferSize(this.sizeNow);
+    const most = Math.max(dots.x, dots.y);
+    const fine = most > 1900 ? 2048 : most > 1100 ? 1536 : 1024;
+    if (this.skyTarget?.width !== fine) {
+      const old = this.skyTarget;
+      this.skyTarget = new WebGLCubeRenderTarget(fine);
+      old?.dispose();
+    }
     const faces = new CubeCamera(1e-7, FAR, this.skyTarget);
     faces.coordinateSystem = this.renderer.coordinateSystem;
     faces.updateCoordinateSystem();
@@ -779,6 +787,14 @@ export class App {
     // the glow is drawn at the size of a face, or its points would come out too big and too bright
     this.glow?.setSize(size, size, 1);
     this.andromeda?.setSize(size, size, 1);
+    // a star is to cover as much of the sky here as it does in a picture the size of the screen
+    const tall = Math.tan((FOV * (this.width < this.height ? 1.25 : 1) * Math.PI) / 360);
+    const grain = Math.max(0.9, Math.min(this.renderer.getPixelRatio(), (size * tall) / this.height));
+    const points = (pr: number): void => {
+      for (const o of [this.gaia, this.generated, this.field, this.objects, this.galaxies]) o?.setPixelRatio(pr);
+      if (this.hygPoints) (this.hygPoints.material as ShaderMaterial).uniforms.uPixelRatio.value = pr;
+    };
+    points(grain);
     try {
       faces.children.forEach((f, i) => {
         cam.position.copy(at);
@@ -802,6 +818,7 @@ export class App {
       });
     } finally {
       r.setRenderTarget(null);
+      points(r.getPixelRatio());
       this.glow?.setSize(this.width, this.height, r.getPixelRatio());
       this.andromeda?.setSize(this.width, this.height, r.getPixelRatio());
       if (rings) rings.visible = !this.photo;

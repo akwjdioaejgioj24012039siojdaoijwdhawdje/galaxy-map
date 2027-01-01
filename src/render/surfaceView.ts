@@ -98,7 +98,7 @@ export interface Landing {
   /** the body as it hangs in the planet view (gives its axis and which side faces you) */
   body: Object3D;
   /** other bodies in the sky: direction (scene) and true angular radius */
-  sky: { name: string; dir: Vector3; angle: number; object: PlanetObject }[];
+  sky: { name: string; dir: Vector3; angle: number; object: PlanetObject; moon?: boolean; /** from there to its sun, for what is far from here */ toStar?: Vector3 }[];
   /** distance to the star now (AU), or null when unknown */
   au: number | null;
   /** the real stars around this place */
@@ -233,7 +233,7 @@ export class SurfaceView {
   private materials: ShaderMaterial[] = [];
   private frameOf = new Matrix4();
   private pole = new Vector3();
-  private bodies: { object: PlanetObject; dir: Vector3; angle: number; fixed: boolean }[] = [];
+  private bodies: { object: PlanetObject; dir: Vector3; angle: number; fixed: boolean; moon: boolean; toStar?: Vector3 }[] = [];
   private shadowKey = '';
   /** lightning struck; the thunder comes this many seconds later */
   onLightning: ((seconds: number) => void) | null = null;
@@ -571,7 +571,7 @@ export class SurfaceView {
       const dist = 600;
       b.object.group.scale.setScalar(dist * Math.tan(Math.max(b.angle, 0.0004)));
       this.sky.add(b.object.group);
-      this.bodies.push({ object: b.object, dir: b.dir.clone().normalize(), angle: b.angle, fixed: !!moon && !i });
+      this.bodies.push({ object: b.object, dir: b.dir.clone().normalize(), angle: b.angle, fixed: !!moon && !i, moon: !!b.moon, toStar: b.toStar });
     }
     this.turnSky();
 
@@ -1306,7 +1306,14 @@ export class SurfaceView {
       if (b === big && b.object.group.visible && !b.object.look.rings) veil.set(at.x, at.y, at.z, b.angle);
       const tilt = new Quaternion().setFromEuler(new Euler(0, 0, b.object.look.tilt));
       b.object.group.quaternion.setFromRotationMatrix(f).multiply(tilt);
-      b.object.setLight(sun, l.light);
+      if (b.moon && !l.moon) {
+        // moons turn the same face to their planet all the time: the middle of their maps
+        const face = at.clone().negate();
+        const north = this.pole.clone().transformDirection(f);
+        const side = face.clone().cross(north).normalize();
+        b.object.group.quaternion.setFromRotationMatrix(new Matrix4().makeBasis(face, side.clone().cross(face), side));
+      }
+      b.object.setLight(b.toStar ? this.toLocal(b.toStar) : sun, l.light);
       const lit = 0.5 - 0.5 * at.dot(sun);
       const g = Math.min(0.13, b.angle ** 2 * 3) * lit * Math.max(0, at.y + 0.1);
       if (g > glow) {
@@ -1395,6 +1402,8 @@ export class SurfaceView {
     // it stays the same time of day, however far you fly
     const turn = ((this.earth!.patch.at.lon - o.earth!.patch.at.lon) * Math.PI) / 180;
     this.hour = o.hour - turn;
+    // and the moons stay where they stood
+    this.bodies.forEach((b, i) => o.bodies[i] && b.dir.copy(o.bodies[i].dir));
     if (this.weather && o.weather) this.weather.resume(o.weather);
     Object.assign(this, { throttle: o.throttle, gear: o.gear, fov: o.fov, fovGoal: o.fovGoal, backOff: o.backOff, pull: o.pull, night: o.night, aboard: true, drop: 0, glide: 0, course_: o.course_ });
     this.listPlaces();

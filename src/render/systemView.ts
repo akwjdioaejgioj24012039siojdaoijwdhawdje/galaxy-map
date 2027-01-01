@@ -23,7 +23,7 @@ import {
   type WebGLRenderer,
 } from 'three';
 import { classifyPlanet, PLANET_CLASS_LABELS, planetSeed, radiusFromMass, solarTypeLabel, type PlanetClass } from '../core/planetClass';
-import { roomy, worldSize } from '../core/scale';
+import { roomy, worldSize, inSky } from '../core/scale';
 import { between, clarity, dotRadius, FAR_OUT, STARLIGHT, starlight, sideways, toGalaxy, toSystem, turnShare } from '../core/journey';
 import { estimateTeff, spectralClassFromTeff } from '../core/starPhysics';
 import { MOONS, moonOrbits, moonTilt, moonsOf, type MoonOrbit } from '../data/moons';
@@ -1250,13 +1250,13 @@ export class SystemView {
         if (m?.shape) object.body.scale.set(...m.shape);
         const dir = q.at.clone().normalize();
         const angle = m ? Math.asin(Math.min(0.9, q.size / dir.copy(q.at).sub(up).length())) : Math.asin(Math.min(0.9, q.size / q.at.length()));
-        sky.push({ name: m ? (m.name === 'Moon' ? 'the Moon' : m.name) : p.name, dir, angle, object });
+        sky.push({ name: m ? (m.name === 'Moon' ? 'the Moon' : m.name) : p.name, dir, angle: inSky(angle, m ? 0.17 : 0.24), object, moon: !!m });
       }
       // and the planets next door, if they are big enough to make out
       // (not those whose dark side faces you)
-      for (const q of seen.others.filter((o) => o.size / o.at.length() > 0.014 && o.toStar.dot(o.at) < 0.6 * o.at.length()).sort((a, b) => b.size / b.at.length() - a.size / a.at.length()).slice(0, 3)) {
+      for (const q of seen.others.filter((o) => o.size / o.at.length() > 0.014 && o.toStar.dot(o.at) < -0.1 * o.at.length()).sort((a, b) => b.size / b.at.length() - a.size / a.at.length()).slice(0, 3)) {
         const object = new PlanetObject(q.p.cls, q.p.seed, { solarName: this.model.solar ? q.p.name : undefined, segments: 64, detail: 0 });
-        sky.push({ name: q.p.name, dir: q.at.clone().normalize(), angle: Math.asin(q.size / q.at.length()), object });
+        sky.push({ name: q.p.name, dir: q.at.clone().normalize(), angle: Math.asin(q.size / q.at.length()), object, toStar: q.toStar.clone().normalize() });
       }
       this.host.loadSky(this.site);
       c.enabled = false;

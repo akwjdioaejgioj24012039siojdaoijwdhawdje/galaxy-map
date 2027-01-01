@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { craftWay, moonWay, roomy, worldSize } from './scale';
+import { craftWay, moonWay, roomy, worldSize, inSky } from './scale';
 
 describe('drawn sizes', () => {
   it('bring worlds closer in size but never change which one is bigger', () => {
@@ -28,5 +28,13 @@ describe('roomy', () => {
     expect(out[1] - sizes[1]).toBeGreaterThan(1.4);
     expect(out[0] - out[1]).toBeGreaterThan(sizes[0] + sizes[1]);
     expect(out[2] - out[0]).toBeGreaterThan(sizes[0] + sizes[2]);
+  });
+});
+
+describe('inSky', () => {
+  it('leaves small moons as they are and keeps the near ones from filling the sky', () => {
+    expect(inSky(0.03, 0.17)).toBe(0.03);
+    expect(inSky(1.1, 0.17)).toBeLessThanOrEqual(0.17);
+    expect(inSky(0.2, 0.17)).toBeGreaterThan(inSky(0.12, 0.17));
   });
 });

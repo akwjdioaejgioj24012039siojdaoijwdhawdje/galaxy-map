@@ -28,3 +28,10 @@ export function roomy(want: readonly number[], sizes: readonly number[], star: n
   }
   return out;
 }
+
+/** How large (rad, half its width) a world stands in the sky over the ground. Moons come close in this map, and right under one it would fill the
+ *  whole sky: past half of `most` it grows less and less, and never beyond it. */
+export function inSky(angle: number, most: number): number {
+  const half = most / 2;
+  return angle <= half ? angle : half + half * Math.tanh((angle - half) / half);
+}

@@ -676,7 +676,8 @@ void main() {
     col = texture2D(uMap, muv).rgb;
     col *= 1.0 + gas;
     col = max(mix(vec3(dot(col, LUM)), col, uMapTone.a), 0.0) * uMapTone.rgb;
-    vec2 off = vec2(0.0008, 0.0016) * mix(1.6, 1.0, uDetail);
+    // the same way on the ground everywhere: toward the poles the map is drawn out
+    vec2 off = vec2(0.0008 / max(0.06, length(o.xz)), 0.0016) * mix(1.6, 1.0, uDetail);
     slope = relief(o, vSun, dot(col, LUM), dot(texture2D(uMap, vMapUv + vec2(off.x, 0.0)).rgb, LUM), dot(texture2D(uMap, vMapUv + vec2(0.0, off.y)).rgb, LUM));
     slope *= uMode == 0 ? (uUseMap > 1.5 ? 1.6 : 3.4) : 1.1;
     icy = uMode == 0 ? smoothstep(0.62, 0.9, dot(col, LUM)) * smoothstep(-0.02, 0.04, col.b - col.r + 0.03) : 0.0;
