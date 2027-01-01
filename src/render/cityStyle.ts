@@ -35,6 +35,8 @@ export interface CityStyle {
   arches: 0 | 1 | 2;
   /** made-up towns nearby: how much they grow towers, and which share of the houses has a pitched roof */
   tall: number;
+  /** only as many towers as the country has: a backdrop to streets that are real */
+  modest?: boolean;
   pitched: number;
   /** which side of the street people drive on */
   left: boolean;

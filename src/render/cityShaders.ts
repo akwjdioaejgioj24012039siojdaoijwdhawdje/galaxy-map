@@ -68,7 +68,13 @@ void main() {
     col = mix(col, land, out_);
   }
   // the suburbs: streets and yards under the houses of townHouses.ts, which stand in the same rows. From high up the picture from space is better
-  float suburb = smoothstep(2150.0, 2390.0, max(abs(p.x), abs(p.z))) * (1.0 - out_);
+  float known;
+  vec4 real = liveGround(p.xz, known);
+  float from = smoothstep(1400.0, 1480.0, length(p.xz));
+  known *= from;
+  real *= from * (1.0 - smoothstep(0.35, 0.6, 1.0 - vN.y) * 0.5);
+  lamps *= 1.0 - known;
+  float suburb = smoothstep(2150.0, 2390.0, max(abs(p.x), abs(p.z))) * (1.0 - out_) * (1.0 - known);
   if (suburb > 0.0) {
     float size = max(length(dFdx(p.xz)), length(dFdy(p.xz)));
     float lit_ = dot(col, vec3(0.3, 0.59, 0.11));
@@ -79,6 +85,7 @@ void main() {
       lamps += town.a * suburb;
     }
   }
+  col = col * (1.0 - real.a) + real.rgb;
   #endif
   // pictures from space are bright where the ground is pale; the light comes on top here
   col *= vec3(1.0, 0.95, 0.88) / (1.0 + 0.75 * max(0.0, dot(col, vec3(0.3, 0.59, 0.11)) - 0.36));

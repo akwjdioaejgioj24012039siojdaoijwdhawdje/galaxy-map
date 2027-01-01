@@ -17,7 +17,7 @@ A 3D map of the Milky Way, and of the galaxies around it, that runs in the brows
 | 13 spacecraft up close, from Voyager 1 to a Tesla | Real places for the ones leaving the Solar System; simplified models |
 | Landing sites on the Moon and Mars | Real places |
 | 14 places on Earth to walk and fly about in, from the Eiffel Tower to the Taj Mahal | Real outlines, streets, trees and water (OpenStreetMap, Overture Maps), ground height (Terrain Tiles) and ground colour (Sentinel-2). Some building heights are guessed, and windows, bridges' heights and most wall colours are **generated** |
-| The whole Earth to fly over, with 5,002 towns | Real coasts, mountains, ground colour and towns to about 10 km (Terrain Tiles, NASA Blue Marble, Natural Earth). Hills, fields, woods, streets and houses in between are **generated** |
+| The whole Earth to fly over | Real streets, building outlines, water, woods, fields and mountains, loaded as you fly (OpenStreetMap through Overture Maps, Terrain Tiles). Building heights where the map has them, otherwise **guessed** after the country; windows, colours and single trees are **generated**, and so are houses more than about 5 km away. Without a connection: real coasts, mountains and 5,002 towns to about 10 km, the rest **generated** |
 | Stars far from the Sun, and their planets | **Generated** from a Milky Way density model, the same every visit |
 | The glowing galaxy: arms, bar, dust, and the specks of background stars | **Generated** from the same model |
 | 10,238 other galaxies you can fly to | OpenNGC: real places, sizes, tilts and types; spirals borrow the pattern of a real one of the same type, single stars **generated** |

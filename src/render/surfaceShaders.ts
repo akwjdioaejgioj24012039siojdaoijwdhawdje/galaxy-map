@@ -191,7 +191,8 @@ uniform float uFarOn; // metres to each side, 0: none
 uniform vec3 uDrift;  // shadows of clouds: how far they have gone (x, z), and how dark they are
 float farShade(vec3 p, float turn) {
   if (uFarOn <= 0.0) return 1.0;
-  vec3 c = (uFarMatrix * vec4(p + uSun * 2.5, 1.0)).xyz * 0.5 + 0.5;
+  // lifted by a dot and a half of the picture, or level ground would throw shadows on itself when the sun is low
+  vec3 c = (uFarMatrix * vec4(p + uSun * 2.5 + vec3(0.0, uFarOn * 0.0015, 0.0), 1.0)).xyz * 0.5 + 0.5;
   vec2 edge = abs(c.xy - 0.5);
   if (max(edge.x, edge.y) > 0.5 || c.z > 1.0) return 1.0;
   float sum = 0.0;
@@ -219,7 +220,7 @@ float sunlight(vec3 p, float dist) {
   }
   float turn = 6.2832 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
   if (dist > 85.0 * uSpan) return cloud * farShade(p, turn);
-  vec4 s = uShadowMatrix * vec4(p, 1.0);
+  vec4 s = uShadowMatrix * vec4(p.x, p.y + 0.12 * max(0.0, uSpan - 1.5), p.z, 1.0); // as in farShade
   vec3 c = s.xyz * 0.5 + 0.5;
   if (c.x < 0.0 || c.x > 1.0 || c.y < 0.0 || c.y > 1.0 || c.z > 1.0) return cloud * farShade(p, turn);
   // how far the thing that throws the shadow is: near its foot a shadow is sharp, farther out it is soft, and more so
@@ -533,14 +534,18 @@ void main() {
   }
   #ifdef EARTH
   vec4 town = vec4(0.0);
+  float known;
+  vec4 real = liveGround(p.xz, known);
   vec2 built = townAt(p.xz);
+  built.x *= 1.0 - known;
   {
     // woods, and fields where the land is gentle and not too dry
     // from high up the edges blur, and then it all runs together
     float up = smoothstep(14.0, 120.0, size), blur = 0.03 + 0.12 * up;
     float woods = smoothstep(0.53 - blur, 0.53 + blur, grain(p.xz / 3300.0, 0.52 + 1.9 * vast) + 0.35 * (mid - 0.5) * f0 + 0.3 * (0.33 - dot(seen, vec3(0.33))) + 0.2 * (wide - 0.5));
     woods = mix(woods, 0.4, smoothstep(50.0, 230.0, size));
-    float tilled = leaf * (1.0 - woods) * (1.0 - smoothstep(0.05, 0.14, steep)) * (1.0 - smoothstep(900.0, 1700.0, p.y)) * smoothstep(3.0, 9.0, p.y) * (1.0 - smoothstep(90.0, 260.0, size)) * smoothstep(0.36, 0.5, grain(p.xz / 14000.0, 0.3 + vast));
+    woods *= 1.0 - known;
+    float tilled = (1.0 - known) * leaf * (1.0 - woods) * (1.0 - smoothstep(0.05, 0.14, steep)) * (1.0 - smoothstep(900.0, 1700.0, p.y)) * smoothstep(3.0, 9.0, p.y) * (1.0 - smoothstep(90.0, 260.0, size)) * smoothstep(0.36, 0.5, grain(p.xz / 14000.0, 0.3 + vast));
     vec4 farm = fields(p.xz, size);
     col = mix(col, seen * mix(farm.rgb, vec3(1.05, 1.03, 0.85), 0.3 + 0.6 * up) * (0.93 + 0.14 * rough), tilled * mix(0.45, 1.0, smoothstep(60.0, 400.0, dist)));
     col = mix(col, seen * vec3(0.42, 0.55, 0.42), tilled * farm.a * 0.8);
@@ -551,6 +556,16 @@ void main() {
       built.x *= 1.0 - smoothstep(0.12, 0.25, steep);
       col = mix(col, town.rgb, built.x);
     }
+  }
+  float pool = 0.0;
+  if (known > 0.0) {
+    float hold = known > 0.0 ? 1.0 - 0.55 * smoothstep(0.35, 0.6, steep) : 1.0;
+    pool = smoothstep(0.12, 0.2, real.b - real.r);
+    // asphalt and concrete are even: no bumps, only fine grains
+    float hi = max(real.r, max(real.g, real.b)), lo = min(real.r, min(real.g, real.b));
+    float paved = known * real.a * (1.0 - smoothstep(0.1, 0.26, (hi - lo) / max(hi, 0.02))) * (1.0 - pool) * (1.0 - smoothstep(0.14, 0.3, steep));
+    n = normalize(mix(n, vec3(0.0, 1.0, 0.0), 0.88 * paved));
+    col = col * (1.0 - real.a * hold) + real.rgb * 0.92 * hold * mix(0.9 + 0.2 * rough, 0.97 + 0.06 * a2, paved);
   }
   #endif
   float snow = smoothstep(uSnow * 0.9, uSnow * 1.12, p.y + 130.0 * (wide - 0.5) + 30.0 * (mid - 0.5)) * (1.0 - smoothstep(0.3, 0.5, steep));
@@ -579,6 +594,10 @@ void main() {
   #endif
   gOpen *= 1.0 - clamp(dip, -0.12, 0.6);
   gOpen = clamp(gOpen * underShip(p), 0.12, 1.1);
+  #ifdef EARTH
+  // streets and yards are flat, and the walls round them throw light into the shade
+  gOpen = mix(gOpen, max(gOpen, 0.82) * 1.45 * clamp(underShip(p), 0.2, 1.0), known * (1.0 - snow) * (1.0 - smoothstep(0.1, 0.3, steep)));
+  #endif
   float frost = max(snow, uIcy);
   gDeep = frost * (0.75 - 0.35 * bare);
   vec3 c = col * (light(n, shade) + headlights(p, n));
@@ -599,6 +618,12 @@ void main() {
     c += uSunColor * step(0.992, spark) * smoothstep(0.8, 1.0, turn2) * frost * shade * day * exp(-dist / 9.0) * 1.2;
   }
   #ifdef EARTH
+  // lakes and rivers above the sea
+  if (pool > 0.0) {
+    vec3 v = normalize(uEye - p);
+    vec3 w = normalize(vec3(texture(uNoise, vec3(p.xz / 2.1, uTime * 0.03)).r - 0.5, 9.0 + 0.1 * dist, texture(uNoise, vec3(p.zx / 2.7, uTime * 0.04)).r - 0.5));
+    c = mix(c, mix(vec3(0.05, 0.1, 0.11) * light(w, shade), skyMirror(reflect(-v, w)), 0.1 + 0.85 * pow(1.0 - max(dot(v, w), 0.0), 4.0)), pool * (1.0 - snow));
+  }
   c += vec3(1.0, 0.7, 0.36) * town.a * built.x * (1.0 - smoothstep(-0.12, 0.06, uSun.y)) * 0.9;
   #endif
   if (uLava > 0.0) {
@@ -903,6 +928,10 @@ uniform vec2 uDuneDir;
 #ifdef PARK
 uniform sampler2D uPlan;
 #endif
+#ifdef LIVE
+uniform highp sampler2DArray uLive;
+uniform vec4 uLiveAt[4];
+#endif
 varying vec3 vP;
 varying vec3 vN;
 varying vec4 vColor;
@@ -919,6 +948,15 @@ void main() {
   // lawns: short, and only where the map is green
   vec3 lawn = textureLod(uPlan, at / 2000.0 + 0.5, 0.0).rgb;
   grows = smoothstep(0.0, 0.025, lawn.g - max(lawn.r, lawn.b)) * step(uSea + 0.5, y) * (0.5 + 0.3 * smoothstep(0.35, 0.7, mid));
+  #endif
+  #ifdef LIVE
+  // none on streets and squares
+  vec4 real = vec4(0.0);
+  for (int i = 1; i >= 0; i--) {
+    vec2 q = uLiveAt[i].z > 0.0 ? (at - uLiveAt[i].xy) / uLiveAt[i].z : vec2(-1.0);
+    if (min(q.x, q.y) > 0.01 && max(q.x, q.y) < 0.99) real = textureLod(uLive, vec3(q, uLiveAt[i].w), 0.0);
+  }
+  grows *= 1.0 - smoothstep(0.25, 0.5, real.a) * (1.0 - smoothstep(0.0, 0.04, real.g - max(real.r, real.b)));
   #endif
   float size = grows * (1.0 - smoothstep(20.0, 31.0, dist)) * (0.5 + 0.9 * aSeed.w * aSeed.w) * 0.42;
   float t = position.y;

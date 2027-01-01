@@ -238,6 +238,8 @@ interface Tile {
   /** heights as drawn */
   h: Float32Array;
   used: number;
+  /** the land has changed since it was made */
+  old: boolean;
 }
 
 const keyOf = (level: number, ix: number, iz: number): number => (level * 4194304 + (ix + 2097152)) * 4194304 + (iz + 2097152);
@@ -331,7 +333,9 @@ export class TileField {
 
   private build(level: number, ix: number, iz: number): boolean {
     const batch = this.batches[level < NEAR_LEVELS ? 0 : 1];
-    const slot = this.slot(batch);
+    const key = keyOf(level, ix, iz);
+    const again = this.tiles.get(key);
+    const slot = again?.slot ?? this.slot(batch);
     if (slot < 0) return false;
     const size = LEAF * 2 ** level;
     const step = size / N;
@@ -340,7 +344,7 @@ export class TileField {
     const w = N + 1 + 2 * EDGE;
     const { raw } = this;
     for (let j = 0; j < w; j++) for (let i = 0; i < w; i++) raw[j * w + i] = this.field.height(x0 + (i - EDGE) * step, z0 + (j - EDGE) * step);
-    const h = this.spare.pop()?.h ?? new Float32Array(ROW * ROW);
+    const h = again?.h ?? this.spare.pop()?.h ?? new Float32Array(ROW * ROW);
     let lo = Infinity;
     let hi = -Infinity;
     for (let j = 0; j < ROW; j++)
@@ -378,8 +382,10 @@ export class TileField {
     squares(h, this.draft.getIndex()!.array as Uint16Array<ArrayBuffer>);
     batch.mesh.setGeometryAt(batch.mesh.getGeometryIdAt(slot), this.draft);
     batch.mesh.setMatrixAt(slot, this.place.makeScale(size, half, size).setPosition(x0, mid, z0));
-    const key = keyOf(level, ix, iz);
-    this.tiles.set(key, { key, level, ix, iz, batch: batch.mesh, slot, lo, hi, h, used: this.clock });
+    if (again) {
+      Object.assign(again, { lo, hi, old: false });
+      this.version++;
+    } else this.tiles.set(key, { key, level, ix, iz, batch: batch.mesh, slot, lo, hi, h, used: this.clock, old: false });
     return true;
   }
 
@@ -388,6 +394,7 @@ export class TileField {
     tile.used = this.clock;
     const size = LEAF * 2 ** level;
     const d = Math.hypot(x - (ix + 0.5) * size, z - (iz + 0.5) * size, up);
+    if (tile.old) this.wanted.push({ level, ix, iz, d: d / size - level - 2 });
     if (level > 0 && d < size * 1.45) {
       let ready = true;
       for (let k = 0; k < 4; k++) {
@@ -405,6 +412,14 @@ export class TileField {
       }
     }
     out.push(tile);
+  }
+
+  /** The land between these corners has changed: its tiles are made again, and stay as they are until then. */
+  stale(x0: number, z0: number, x1: number, z1: number, same: (x: number, z: number) => boolean): void {
+    for (const t of this.tiles.values()) {
+      const size = LEAF * 2 ** t.level;
+      if ((t.ix + 1) * size > x0 && t.ix * size < x1 && (t.iz + 1) * size > z0 && t.iz * size < z1 && !t.old) t.old = ![[0, 0], [1, 0], [0, 1], [1, 1], [0.5, 0.5]].every(([i, j]) => same((t.ix + i) * size, (t.iz + j) * size));
+    }
   }
 
   /** Bring the tiles up to date for someone at x, z, `up` metres above the ground; spends at most about `ms` making new ones. True when nothing is missing. */

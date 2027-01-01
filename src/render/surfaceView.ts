@@ -70,6 +70,9 @@ import { SUBURB, TownHouses, type Land, type Quarter } from './townHouses';
 import { Sight } from './sight';
 import { HeightField, LEVELS, TileField } from './terrain';
 import { EarthField, earthTerrain } from './earthField';
+import { FAR_TOWNS, live, ROUND } from '../live/liveMap';
+import { LiveTowns } from '../live/liveTowns';
+import { lookOf } from '../live/lands';
 import { bearing, distance, type EarthMap, type Geo, placesNear, type Patch } from '../data/earth';
 import { far, type Seen } from '../ui/flightHud';
 import { covered, ECLIPSE_S, ECLIPSE_STAGES, MOON_SIZE, moonPath } from '../core/eclipse';
@@ -370,6 +373,8 @@ export class SurfaceView {
       uEarth: { value: null },
       uGeo: { value: new Vector4() },
       uTowns: { value: Array.from({ length: 16 }, () => new Vector4()) },
+      uLive: { value: null },
+      uLiveAt: { value: Array.from({ length: 4 }, () => new Vector4()) },
     };
     this.depthMaterial = new ShaderMaterial({ vertexShader: DEPTH_V, fragmentShader: DEPTH_F, uniforms: this.u });
     this.panel = el('aside', 'planet-panel surface-panel');
@@ -463,8 +468,22 @@ export class SurfaceView {
       }
       this.scene.add(this.houses.group);
       const boxes = (): ShaderMaterial => mat(...SKYLINE_SHADERS, { uniforms: { ...u, uRing: { value: new Vector2(0, 1) } } });
-      this.skyline = new Skyline({ height: (x, z) => this.field!.height(x, z), sea: t.sea ?? -Infinity, seen: null }, style, [boxes(), boxes()]);
+      this.skyline = new Skyline({ height: (x, z) => this.field!.height(x, z), sea: t.sea ?? -Infinity, seen: null }, live ? { ...lookOf(earth.map.landAt(earth.patch.at)).style, modest: true } : style, [boxes(), boxes()]);
       this.scene.add(this.skyline.group);
+      if (live) {
+        this.land = earth.map.landAt(earth.patch.at);
+        const s = lookOf(this.land).style;
+        const own = (reach: number): Record<string, IUniform> => ({ ...u, uReach: { value: reach }, uWindow: { value: new Vector4(...s.window) }, uShutters: { value: new Vector4(...s.shutters) }, uFrame: { value: new Color(...s.frame) }, uStone: { value: 0 }, uBalcony: { value: new Vector4(s.balconies, s.long ? 1 : 0, s.long && s.panels > 0.3 ? 1 : 0, s.window[2]) }, uTrim: { value: new Vector3(...(s.trim ?? [200, 192, 176])).multiplyScalar(0.92 / 255) }, uTaxi: { value: new Vector4() } });
+        const [near, wide] = [own(1e6), own(FAR_TOWNS)];
+        const city_ = city;
+        this.liveTowns = new LiveTowns(live, earth.patch, this.land, (x, z) => this.field!.height(x, z), {
+          near: mat(CITY_V, CITY_F, { uniforms: near, defines: { TOWN: '' } }), far: mat(CITY_V, CITY_F, { uniforms: near, defines: { TOWN: '', FAR: '' } }), wide: mat(CITY_V, CITY_F, { uniforms: wide, defines: { TOWN: '', FAR: '' } }),
+          shape: mat(CITY_V, CITY_F, { uniforms: near }), shapeFar: mat(CITY_V, CITY_F, { uniforms: near, defines: { FAR: '' } }),
+          trees: mat(CITY_V, CITY_F, { uniforms: { ...near, uReach: { value: 230 } }, defines: { TOWN: '', FAR: '', BEYOND: '' } }),
+        }, (x, z) => !!city_ && Math.hypot(x, z) < 2600 && (Math.hypot(x, z) < 1450 || city_.blocks.top(x, z) > -1e6));
+        this.scene.add(this.liveTowns.group);
+        this.heard = live.news.length;
+      }
       this.townsAt = null;
       this.follow(0, 0);
     }
@@ -475,8 +494,10 @@ export class SurfaceView {
     u.uHeights.value = this.heights.texture;
     const life = earth ? 1 : (u.uLife.value as number);
     if (life > 0.05) {
-      const green = (u.uGreen.value as Color).toArray() as RGB;
-      this.plants = new Plants({ seed, field: this.field, sea: t.sea, snow: u.uSnow.value as number, life, green, homely: solarName === 'Earth', grow: earth && !city ? (x, z) => this.earth!.map.green(this.earth!.geo(x, z)) * (this.houses?.built(x, z) ? 0 : 1) : undefined, trees: city?.trees, kinds: city?.treeKinds, plan: city?.uniforms.uPlan.value }, this.scene, this.renderer, u, mat);
+      const wild = (u.uGreen.value as Color).toArray() as RGB;
+      // from space, woods look brighter than their leaves are
+      const green = earth ? (wild.map((v, i) => 0.2 * v + 0.8 * [0.125, 0.19, 0.075][i]) as unknown as RGB) : wild;
+      this.plants = new Plants({ seed, field: this.field, sea: t.sea, snow: u.uSnow.value as number, life, green, homely: solarName === 'Earth', grow: earth && !city ? (x, z) => this.earth!.map.green(this.earth!.geo(x, z)) * (this.houses?.built(x, z) ? 0 : 1) : undefined, free: live && earth && !city ? (x, z) => !live!.cover(...this.spotAt(x, z))?.taken : undefined, trees: city?.trees ?? this.liveTowns?.trees, wild: !city && !!this.liveTowns, bush: live && earth && !city ? (x, z) => !live!.ready || !!live!.cover(...this.spotAt(x, z))?.wood : undefined, kinds: city?.treeKinds ?? (this.liveTowns ? lookOf(this.land).style.trees : undefined), plan: city?.uniforms.uPlan.value }, this.scene, this.renderer, u, mat);
     }
     for (const k of ['uStorm', 'uWet', 'uBlow', 'uFlash']) u[k].value = 0;
     u.uWind.value = 2 * air.density;
@@ -624,6 +645,7 @@ export class SurfaceView {
     if (big) big.dir.copy(this.raised(this.hour, this.yaw, this.aboard ? -0.03 : this.pitch, big.angle));
     this.turnSky();
     // enough ground to stand on before anything is shown
+    this.read();
     while (!this.tiles.update(this.pos.x, this.pos.z, 1000, this.aboard ? this.flight.height : 0)) {/* builds a level at a time */}
     this.heights.update(this.pos.x, this.pos.z);
     this.plants?.update(this.pos.x, this.pos.z);
@@ -769,6 +791,8 @@ export class SurfaceView {
     this.aboard = this.frozen = false;
     this.lead = this.shipButton = this.shipLine = this.placeList = null;
     this.course_ = '';
+    this.liveTowns?.dispose();
+    this.liveTowns = null;
     this.houses?.dispose();
     this.skyline?.dispose();
     this.skyline = null;
@@ -861,10 +885,11 @@ export class SurfaceView {
       }
     }
     this.follow(eye.x, eye.z);
+    this.ask(eye, up);
     for (const h of [this.houses, this.suburbs]) h?.update(eye.x, eye.z, up, this.share);
-    this.skyline?.update(eye.x, eye.z, up, this.share, this.houses!.reach, -(this.aboard ? flight.lookYaw : this.yaw));
+    this.skyline?.update(eye.x, eye.z, up, this.share, live?.ready && up < 2600 ? FAR_TOWNS : this.houses!.reach, -(this.aboard ? flight.lookYaw : this.yaw));
     this.liquid?.position.set(eye.x, this.terrain!.sea!, eye.z);
-    this.tiles.update(this.pos.x, this.pos.z, this.aboard ? 5 : 3, up);
+    this.tiles.update(this.pos.x, this.pos.z, performance.now() < this.fresh ? 9 : this.aboard ? 5 : 3, up);
     // what is small is left out from high up
     const low = up < 350;
     for (const m of this.rocks) m.visible = low;
@@ -1355,13 +1380,75 @@ export class SurfaceView {
     // round a real place the ground shows a picture from space instead of drawn streets
     if (this.city && this.houses) {
       this.houses.clear = 11000;
-      this.suburbs!.towns = [OUTSKIRTS];
+      this.suburbs!.towns = live?.ready ? [] : [OUTSKIRTS];
     }
-    if (this.houses) this.houses.towns = quarters;
+    if (this.houses) this.houses.towns = live?.ready ? [] : quarters;
     if (this.skyline) {
-      this.skyline.clear = this.houses!.clear;
+      this.skyline.clear = this.city && live?.ready ? 1600 : this.houses!.clear; // the real map goes on beyond the place
       this.skyline.towns(quarters, this.outer && { q: OUTSKIRTS, land: this.outer });
     }
+  }
+
+  private liveTowns: LiveTowns | null = null;
+  /** the country round here */
+  private land = '';
+  /** how much of the news of the map this view has read */
+  private heard = 0;
+  /** new heights have come: the land may take a little longer until then */
+  private fresh = 0;
+  private known_ = false;
+  private coverAt = -1;
+  private spotAt(x: number, z: number): [number, number] {
+    const p = this.earth!.patch;
+    const u = (p.x0 + x / p.k) / ROUND + 0.5;
+    return [u - Math.floor(u), (p.z0 + z / p.k) / ROUND + 0.5];
+  }
+  /** The real map: ask for what is near, and show what has come. */
+  private ask(eye: Vector3, up: number): void {
+    const { earth, u } = this;
+    if (!live || !earth) return;
+    const at = earth.geo(eye.x, eye.z);
+    const o = this.over;
+    live.update({ ...at, up, speed: o?.speed ?? 0, heading: o?.heading ?? 0 }, this.land, this.share > 0.45 ? 2048 : 1024);
+    this.read();
+    u.uLive.value = live.picture(this.renderer);
+    live.squares.forEach((s, i) => {
+      const v = (u.uLiveAt.value as Vector4[])[i];
+      if (!s) return void v.set(0, 0, 0, 0);
+      const [x, z] = earth.patch.local({ lat: (Math.atan(Math.sinh(Math.PI * (1 - 2 * s.v))) * 180) / Math.PI, lon: s.u * 360 - 180 });
+      v.set(x, z, s.side * ROUND * earth.patch.k, s.layer);
+    });
+    const cover = live.version + 1000 * (this.liveTowns?.woods ?? 0);
+    if (cover !== this.coverAt) {
+      this.coverAt = cover;
+      this.plants?.again();
+    }
+    if (live.ready !== this.known_) {
+      this.known_ = live.ready;
+      this.townsAt = null;
+      this.follow(eye.x, eye.z);
+    }
+    this.liveTowns?.update(eye.x, eye.z, up, this.share);
+  }
+  /** Heights that have just become known. */
+  private read(): void {
+    const p = this.earth?.patch;
+    if (!live || !p || this.heard === live.news.length) return;
+    for (; this.heard < live.news.length; this.heard++) {
+      const s = live.news[this.heard];
+      const side = s.side * ROUND * p.k;
+      let [x, z] = [((s.u - 0.5) * ROUND - p.x0) * p.k, ((s.v - 0.5) * ROUND - p.z0) * p.k];
+      const round = ROUND * p.k;
+      if (side < round / 2) x -= round * Math.round((x + side / 2) / round);
+      this.tiles?.stale(x, z, x + side, z + side, (a, b) => live!.relief.better(s.level, ...this.spotAt(a, b)));
+      this.fresh = performance.now() + 2500;
+      this.liveTowns?.again(x, z, x + side, z + side);
+    }
+    this.heights?.again();
+    this.plants?.again();
+    this.rockAt = '';
+    this.townHeights.clear();
+    this.shadowKey = '';
   }
 
   /** Where you are on the real Earth, or null elsewhere. `up`: m above the ground; `heading`: from north, clockwise; `out`: m from the middle of this land. */
@@ -1640,7 +1727,7 @@ export class SurfaceView {
   private skyline: Skyline | null = null;
   private outer: Land | null = null;
   private roofAt(x: number, z: number): number {
-    return Math.max(this.houses?.top(x, z) ?? -Infinity, this.suburbs?.top(x, z) ?? -Infinity);
+    return Math.max(this.houses?.top(x, z) ?? -Infinity, this.suburbs?.top(x, z) ?? -Infinity, this.liveTowns?.top(x, z) ?? -Infinity);
   }
 
   private placeList: HTMLElement | null = null;
@@ -1723,7 +1810,7 @@ export class SurfaceView {
     const [s, c] = [Math.sin(f.yaw), Math.cos(f.yaw)];
     let [x, z] = [f.x - c * 8.5 + s * 4, f.z + s * 8.5 + c * 4];
     // on a roof or beside a wall there may be room on another side only
-    if (this.city)
+    if (this.city || this.earth)
       for (const [a, b] of [[-8.5, 4], [8.5, 4], [0, 11], [0, -11], [-5, 2], [5, 2]]) {
         const at = [f.x + c * a + s * b, f.z - s * a + c * b];
         if (Math.abs(this.floor(at[0], at[1]) - f.y + STANCE) > 1.5) continue;
@@ -1736,6 +1823,13 @@ export class SurfaceView {
     this.yaw = f.yaw - 0.35;
     this.pitch = 0;
     this.showControls();
+  }
+
+  /** Open ground: a street, a square or a field, with nothing standing within ten metres. */
+  private roomy(x: number, z: number): boolean {
+    const h = this.field!.height(x, z);
+    for (const r of [0, 5, 10]) for (let a = 0; a < 6.2; a += r ? 0.785 : 9) if (this.floor(x + r * Math.cos(a), z + r * Math.sin(a)) > h + 3) return false;
+    return !this.treesAt(x, z);
   }
 
   /** The button and the F key: get in, or land. */
@@ -1751,7 +1845,7 @@ export class SurfaceView {
       this.fovGoal = FOV;
       f.takeOff();
     } else if (f.state === 'flying') {
-      const said = f.land((x, z) => this.slope(x, z), (x, z) => this.isWater(x, z));
+      const said = f.land((x, z) => this.slope(x, z), (x, z) => this.isWater(x, z) || !!(this.earth && live?.cover(...this.spotAt(x, z))?.water), this.earth ? (x, z) => this.roomy(x, z) : undefined);
       if (said !== 'ok') this.say(said === 'high' ? 'Too high to land. Go lower first.' : 'No flat, dry ground here. Fly on a little.');
     }
     this.showControls();
@@ -2019,7 +2113,7 @@ export class SurfaceView {
     const span = this.u.uSpan.value as number;
     const step = (this.share > 0.8 ? 6 : 12) * span;
     const [x, z] = [Math.round(this.pos.x / step) * step, Math.round(this.pos.z / step) * step];
-    const key = `${x},${z},${this.tiles!.version},${this.houses?.version},${this.suburbs?.version}`;
+    const key = `${x},${z},${this.tiles!.version},${this.houses?.version},${this.suburbs?.version},${this.liveTowns?.version}`;
     if (key === this.shadowKey) return;
     this.shadowKey = key;
     const c = this.sunCamera;
@@ -2062,7 +2156,7 @@ export class SurfaceView {
     const wall = (x: number, z: number): boolean => !!city?.blocks.blocks(x, z, pos.y) || (!!this.houses && this.roofAt(x, z) > pos.y + 0.6);
     // the step itself and an arm's length ahead of it, so that no corner is cut
     const shut = (x: number, z: number): boolean => wall(pos.x + x, pos.z + z) || wall(pos.x + x + Math.sign(x) * 0.4, pos.z + z + Math.sign(z) * 0.4);
-    if (city && !wall(pos.x, pos.z) && shut(dx, dz)) {
+    if ((city || this.earth) && !wall(pos.x, pos.z) && shut(dx, dz)) {
       if (!shut(dx, 0)) dz = this.vel.z = 0;
       else if (!shut(0, dz)) dx = this.vel.x = 0;
       else dx = dz = this.vel.x = this.vel.z = 0;
@@ -2305,7 +2399,7 @@ export class SurfaceView {
       time,
       ...(matchMedia('(any-pointer: fine)').matches ? [this.mouseChoice()] : []),
       ...(sky ? [sky] : []),
-      place ? el('p', 'note', this.sources()) : this.earth ? el('p', 'note', 'Coasts, mountains, colours and towns are where they really are, to about 10 km. The hills, fields, woods, streets and houses in between are made up. Fly low over one of the 14 real places and its own streets and buildings appear. Map data: Natural Earth, Terrain Tiles, NASA Blue Marble.') : el('p', 'note', `${this.weather?.climate.known ?? ''} ${this.plants ? (solarName ? 'The plants are made up, but look like Earth’s.' : 'The plants are invented: nobody knows if anything lives here.') : ''} ${real ? 'The colour of the ground comes from the real map; its shape is invented.' : 'The ground is invented to fit what is known.'} ${air.clouds >= 1 ? 'Cloud and haze hide the stars.' : this.landing!.guide?.sight ? 'Andromeda has its real shape and size in this sky; its single stars are invented.' : 'Nearby stars are where they really are, seen from here.'}${g < 0.045 ? ' Jumps are toned down: for real, you could leap off into space or hang for minutes.' : ''}`),
+      place ? el('p', 'note', this.sources()) : this.earth && live ? el('p', 'note', 'Streets, buildings, water, woods, fields and the shape of the land are the real ones, loaded as you fly. Made up: windows, doors, most wall and roof colours, single trees, and the height of houses the map doesn’t know it for, guessed from the country and their neighbours. Houses further than about 5 km are made up too, and so is all of it while there is no connection. © OpenStreetMap contributors, Overture Maps Foundation. Heights: Terrain Tiles. Also Natural Earth and NASA Blue Marble.') : this.earth ? el('p', 'note', 'Coasts, mountains, colours and towns are where they really are, to about 10 km. The hills, fields, woods, streets and houses in between are made up. Fly low over one of the 14 real places and its own streets and buildings appear. Map data: Natural Earth, Terrain Tiles, NASA Blue Marble.') : el('p', 'note', `${this.weather?.climate.known ?? ''} ${this.plants ? (solarName ? 'The plants are made up, but look like Earth’s.' : 'The plants are invented: nobody knows if anything lives here.') : ''} ${real ? 'The colour of the ground comes from the real map; its shape is invented.' : 'The ground is invented to fit what is known.'} ${air.clouds >= 1 ? 'Cloud and haze hide the stars.' : this.landing!.guide?.sight ? 'Andromeda has its real shape and size in this sky; its single stars are invented.' : 'Nearby stars are where they really are, seen from here.'}${g < 0.045 ? ' Jumps are toned down: for real, you could leap off into space or hang for minutes.' : ''}`),
     );
   }
 
@@ -2322,7 +2416,7 @@ export class SurfaceView {
   private sources(): string {
     const { height = 0, floors = 0, none = 0 } = this.city!.data.known;
     const share = (n: number): number => Math.round((100 * n) / Math.max(1, height + floors + none));
-    return `Streets, buildings and trees stand where the OpenStreetMap map has them. ${share(height)}% of the buildings have a known height, ${share(floors)}% one worked out from their floors, and ${share(none)}% one guessed from their neighbours. The ground has its real height and its colour from satellite pictures. Windows, doors and most wall colours are made up, and so are the houses more than 1.5 km from the middle. © OpenStreetMap contributors, Overture Maps Foundation. Contains modified Copernicus Sentinel data.`;
+    return `Streets, buildings and trees stand where the OpenStreetMap map has them. ${share(height)}% of the buildings have a known height, ${share(floors)}% one worked out from their floors, and ${share(none)}% one guessed from their neighbours. The ground has its real height and its colour from satellite pictures. Windows, doors and most wall colours are made up, and so are ${live ? 'the houses more than 5 km away' : 'the houses more than 1.5 km from the middle'}. © OpenStreetMap contributors, Overture Maps Foundation. Contains modified Copernicus Sentinel data.`;
   }
 
   /** Pick the ship to fly. Each has its own speed. */

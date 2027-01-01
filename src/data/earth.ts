@@ -150,6 +150,15 @@ export class EarthMap {
     return g;
   }
 
+  /** The country here: that of the nearest town. */
+  landAt(g: Geo): string {
+    for (const reach of [150000, 600000]) {
+      const near = this.towns(g, reach).reduce<{ town: Town; far: number } | null>((a, b) => (!a || b.far - b.town.radius < a.far - a.town.radius ? b : a), null);
+      if (near) return near.town.land;
+    }
+    return '';
+  }
+
   /** Towns within about `reach` metres, nearest first. */
   towns(g: Geo, reach: number): { town: Town; far: number }[] {
     const span = Math.ceil(reach / 555000) || 1;

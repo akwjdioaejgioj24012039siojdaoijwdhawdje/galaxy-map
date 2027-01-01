@@ -64,9 +64,9 @@ export const bigness = (q: Pick<Quarter, 'people' | 'town'>, tall = 1): number =
 
 export interface Flat { u: number; v: number; w: number; h: number; d: number; seed: number; wall: readonly number[]; glass: boolean; face: number }
 /** Blocks of flats and offices, more of them in the middle of big towns: two on a block, or none. Seen from afar (skyline.ts) they are the same. */
-export function flats(bi: number, bj: number, big: number, centre: number, style: Pick<CityStyle, 'tall' | 'houses'>): Flat[] {
-  // the centre of a city of millions has towers everywhere in the world
-  const tall = Math.max(style.tall, 0.6 * big);
+export function flats(bi: number, bj: number, big: number, centre: number, style: Pick<CityStyle, 'tall' | 'houses' | 'modest'>): Flat[] {
+  // the centre of a city of millions has towers everywhere in the world; as a backdrop to real streets, only where the country is known for them
+  const tall = style.modest ? style.tall * 0.75 : Math.max(style.tall, 0.6 * big);
   if (plot(bi, bj, 3) >= big * smooth(0.3, 0.95, centre) * (0.25 + 0.75 * tall) || plot(bi, bj, 2) >= 0.93) return [];
   return [0, 1].map((k) => {
     const r = plot(bi * 2 + k, bj, 4);
@@ -116,7 +116,7 @@ interface Piece {
 }
 
 /** A tree, one metre across: near you with a trunk and a rounder crown, far away with as few corners as will do. */
-function crown(near: boolean): BufferGeometry {
+export function crown(near: boolean): BufferGeometry {
   const b = new Bricks();
   b.small(6, [255, 255, 255], 0);
   const ring = near ? [[0.05, 0.27], [0.36, 0.31], [0.52, 0.5], [0.5, 0.7], [0.34, 0.91], [0.03, 1.04]] : [[0.2, 0.2], [0.5, 0.48], [0.38, 0.86], [0.05, 1.04]];

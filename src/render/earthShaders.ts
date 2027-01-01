@@ -18,6 +18,27 @@ vec3 earthPicture(vec2 p) {
   c = mix(vec3(l), c, 0.86); // and less colourful, through all that air
   return c * (1.45 - 0.55 * smoothstep(0.15, 0.6, l)) + vec3(0.05, 0.062, 0.03) * (1.0 - smoothstep(0.1, 0.35, l));
 }
+// the real map, as src/live/paint.ts draws it: four pictures round you, the finest first. Colours times how much of the land they cover
+uniform highp sampler2DArray uLive;
+uniform vec4 uLiveAt[4]; // west, north, side (m), which picture; side 0: none
+// a: how much; known: 1 where the map was asked
+vec4 liveGround(vec2 p, out float known) {
+  vec4 c = vec4(0.0);
+  vec2 dx = dFdx(p), dy = dFdy(p);
+  known = 0.0;
+  float left = 1.0; // the finest picture first; what it covers wholly needs no other
+  for (int i = 0; i < 4 && left > 0.004; i++) {
+    vec4 at = uLiveAt[i];
+    if (at.z <= 0.0) continue;
+    vec2 q = (p - at.xy) / at.z, e = min(q, 1.0 - q);
+    float in_ = smoothstep(0.0, 0.06, min(e.x, e.y));
+    if (in_ <= 0.0) continue;
+    c += left * in_ * textureGrad(uLive, vec3(q, at.w), dx / at.z, dy / at.z);
+    left *= 1.0 - in_;
+  }
+  known = 1.0 - left;
+  return c;
+}
 float leafy(vec3 c) { float l = dot(c, vec3(0.333)); return (1.0 - smoothstep(0.5, 0.62, l)) * smoothstep(0.0, 0.22, (c.g - max(c.r * 0.86, c.b)) / max(l, 0.05)); }
 float own2(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 // fields: a patchwork that lies another way in every district. rgb: what to multiply with, a: how much of an edge

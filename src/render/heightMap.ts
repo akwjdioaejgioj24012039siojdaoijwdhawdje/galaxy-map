@@ -41,6 +41,12 @@ export class HeightMap {
     this.texture.needsUpdate = true;
   }
 
+  /** The land has changed. */
+  again(): void {
+    this.atX.fill(1 << 30);
+    this.cx = NaN;
+  }
+
   /** Cells near the edge of the window look across it; nothing that far out is shown. */
   private bake(): void {
     const { data } = this;

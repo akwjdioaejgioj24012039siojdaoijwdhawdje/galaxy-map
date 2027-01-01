@@ -23,12 +23,18 @@ export interface Garden {
   homely: boolean;
   /** where the trees of a real place stand, by squares of 22 m; nothing else grows there then */
   trees?: (cx: number, cz: number) => [number, number][];
+  /** the trees stand on open land */
+  wild?: boolean;
+  /** may ferns and bushes stand here; anywhere if left out */
+  bush?: (x: number, z: number) => boolean;
   /** which two kinds those are, and the share of the second */
   kinds?: [PlantKind, PlantKind, number];
   /** the map of a real place: grass grows where that is green */
   plan?: Texture;
   /** 0..1: how much of it grows at this spot */
   grow?: (x: number, z: number) => number;
+  /** may something stand here: not on streets, in houses or in water */
+  free?: (x: number, z: number) => boolean;
 }
 
 interface Plant extends Member {
@@ -130,8 +136,8 @@ export class Plants {
       const herds = shapes.map((g, k) => new Herd(compact(g), m, max, card && { shape: this.cards!.card(k), material: card, from: CARDS_FROM }, scene));
       return { cell, reach, max, perCell, tall, herds, cells: new Map(), at: '' };
     };
-    this.layers = g.trees ? [layer(true, 22, 14, 1100, 0)] : [layer(true, 22, 14, 420, 3.6), layer(false, 7, 9, 700, 5)];
-    const lawn = material(GRASS_V, PLANT_F, g.plan ? { side: DoubleSide, defines: { PARK: '' }, uniforms: { ...uniforms, uPlan: { value: g.plan } } } : { side: DoubleSide });
+    this.layers = g.trees ? [layer(true, 22, 14, 1100, 0), ...(g.wild ? [layer(false, 7, 9, 700, 5)] : [])] : [layer(true, 22, 14, 420, 3.6), layer(false, 7, 9, 700, 5)];
+    const lawn = material(GRASS_V, PLANT_F, g.plan ? { side: DoubleSide, defines: { PARK: '' }, uniforms: { ...uniforms, uPlan: { value: g.plan } } } : { side: DoubleSide, defines: g.wild ? { LIVE: '' } : {} });
     this.grass = this.tufts().map((g) => {
       const m = new Mesh(g, lawn);
       m.frustumCulled = false; // see sort()
@@ -176,7 +182,7 @@ export class Plants {
     const list: Plant[] = [];
     l.cells.set(key, list);
     const r = mulberry32((Math.imul(cx, 83492791) ^ Math.imul(cz, 29765729) ^ seed ^ (l.tall ? 0x5bd1e995 : 0)) >>> 0);
-    if (this.g.trees) {
+    if (this.g.trees && (l.tall || !this.g.wild)) {
       for (const [x, z] of this.g.trees(cx, cz)) {
         const y = f.height(x, z);
         if (sea !== null && y < sea + 1) continue;
@@ -196,6 +202,8 @@ export class Plants {
       const [q, turn, size, tint, shape] = [r(), r(), r(), r(), r()];
       const y = f.height(x, z);
       if (sea !== null && y < sea + (l.tall ? 3 : 2)) continue;
+      if (this.g.free && !this.g.free(x, z)) continue;
+      if (!l.tall && this.g.bush && !this.g.bush(x, z)) continue;
       if (y > snow * (0.55 + 0.2 * q)) continue;
       if (f.slope(x, z, 1.5) > (l.tall ? 0.45 : 0.6)) continue;
       const v = (q < 0.5 + 0.9 * region ? 0 : 2) + (shape < 0.5 ? 0 : 1);
@@ -204,6 +212,14 @@ export class Plants {
       list.push({ v, m, tint, keep: r(), x, y, z, r: 0.42 * k, top: y + (l.tall ? 14 : 3) * k, wide: (l.tall ? 6 : 2) * k });
     }
     return list;
+  }
+
+  /** The land or its map has changed: everything is planted again. */
+  again(): void {
+    for (const l of this.layers) {
+      l.at = '';
+      l.cells.clear();
+    }
   }
 
   private open: { x: number; z: number; dx: number; dz: number } | null = null;

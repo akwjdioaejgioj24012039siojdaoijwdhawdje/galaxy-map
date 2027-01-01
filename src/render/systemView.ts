@@ -59,6 +59,7 @@ import { City } from './city';
 import { siteAt } from './landingSites';
 import { earthPlace, loadPlace } from '../data/places';
 import { earthMap, loadEarth, Patch, type Geo } from '../data/earth';
+import { live } from '../live/liveMap';
 import { EarthFlight } from './earthFlight';
 import { canLand, cityTerrain, moonSite, SurfaceView, type Landing } from './surfaceView';
 
@@ -1234,6 +1235,7 @@ export class SystemView {
           if (!byShip && !place) at = map.ashore(at);
           up.copy(siteAt(at)).transformDirection(seen.body.matrixWorld);
           earth = { map, patch: new Patch(at) };
+          await live?.scout(at, map.landAt(at), 7000);
         }
       }
       if (city && !earth) up.copy(siteAt(earthPlace(place)!)).transformDirection(seen.body.matrixWorld);

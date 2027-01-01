@@ -1,6 +1,6 @@
 import { Vector3 } from 'three';
 import type { Solid } from '../data/places';
-import { middle, type Bricks } from './cityMesh';
+import { middle, twiceArea, type Bricks } from './cityMesh';
 
 /** Famous shapes that an outline and a height can't give. Sizes are the real ones, simplified. */
 
@@ -159,6 +159,15 @@ export function touchUp(id: string, solids: Solid[], look: readonly [number, num
   }
   // ruins and arches beside the Colosseum, not houses
   if (id === 'rome') return solids.map((s) => (!s.kind && from(s, 0, 0) < 330 && s.rings[0][0] < 60 && s.rings[0][1] > -170 ? { ...s, kind: 1 } : s));
+  // round the pyramids lie rows of low stone tombs with flat tops. The map calls them buildings, and they were drawn as blocks of flats
+  if (id === 'giza') {
+    const stone = solids.find((s) => s.kind === 1 && s.top > 130);
+    return solids.map((s) => {
+      const [x, z] = middle(s.rings[0]);
+      if (s.kind || z < -660 || x > (z < -420 ? 200 : 585)) return s;
+      return { ...s, kind: 1, wall: stone?.wall ?? 0, top: Math.min(4.6, 1.6 + Math.sqrt(Math.abs(twiceArea(s.rings[0])) / 2) / 7), roof: 0, roofHeight: 0 };
+    });
+  }
   return solids;
 }
 

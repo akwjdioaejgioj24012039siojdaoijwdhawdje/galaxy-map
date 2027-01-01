@@ -41,6 +41,8 @@ export interface Solid {
   /** 0 flat, 1 pyramid, 2 dome, 3 gabled, 4 hipped, 5 sloping */
   roof: number;
   roofHeight: number;
+  /** roof 5, slopes on all sides: how steep */
+  pitch?: number;
   /** numbers in `colours`; 0: unknown */
   wall: number;
   cover: number;

@@ -98,14 +98,17 @@ export class Flight {
   }
 
   /** Start to land on the nearest good place, or say why not. */
-  land(steep: (x: number, z: number) => number, isWater: (x: number, z: number) => boolean): 'ok' | 'high' | 'nowhere' {
+  land(steep: (x: number, z: number) => number, isWater: (x: number, z: number) => boolean, roomy?: (x: number, z: number) => boolean): 'ok' | 'high' | 'nowhere' {
     if (this.height > 1500) return 'high';
     const reach = 60 + this.speed * 1.2;
     const [cx, cz] = [this.x - Math.sin(this.yaw) * this.speed, this.z - Math.cos(this.yaw) * this.speed];
-    for (let i = 0; i < 140; i++) {
-      const [a, r] = [i * 2.39996, reach * Math.sqrt(i / 60)];
+    // first where there is room to walk about, then anywhere
+    for (let i = roomy ? -140 : 0; i < 140; i++) {
+      const k = i < 0 ? i + 140 : i;
+      const [a, r] = [k * 2.39996, reach * Math.sqrt(k / 60)];
       const [x, z] = [cx + Math.cos(a) * r, cz + Math.sin(a) * r];
       if (isWater(x, z) || steep(x, z) > 0.22) continue;
+      if (i < 0 && !roomy!(x, z)) continue;
       const y = this.ground(x, z) + STANCE;
       if (this.wall && y > this.y + 1) continue; // a roof higher up
       this.spot = { x, y, z };

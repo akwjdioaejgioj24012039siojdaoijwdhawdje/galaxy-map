@@ -359,7 +359,10 @@ export class SearchBox {
     input.setAttribute('aria-autocomplete', 'list');
     input.insertAdjacentElement('afterend', this.list);
     input.addEventListener('input', () => this.update());
-    input.addEventListener('focus', () => this.update());
+    input.addEventListener('focus', () => {
+      input.select(); // a new word takes the place of the old one
+      this.update();
+    });
     input.addEventListener('keydown', this.onKey);
     input.addEventListener('blur', () => this.close());
     // mousedown (not click) so the input's blur does not close the list first

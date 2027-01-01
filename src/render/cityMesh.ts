@@ -71,12 +71,19 @@ export class Bricks {
       else this.idx.push(at[a], at[c], at[b]);
     }
   }
+  get corners(): number {
+    return this.pos.length / 3;
+  }
+  arrays(): { pos: Float32Array<ArrayBuffer>; wall: Float32Array<ArrayBuffer>; face: Int8Array<ArrayBuffer>; paint: Uint8Array<ArrayBuffer>; idx: Uint32Array<ArrayBuffer> } {
+    return { pos: new Float32Array(this.pos), wall: new Float32Array(this.wall), face: new Int8Array(this.face), paint: new Uint8Array(this.paint), idx: new Uint32Array(this.idx) };
+  }
   geometry(): BufferGeometry {
     const g = new BufferGeometry();
-    g.setAttribute('position', new BufferAttribute(new Float32Array(this.pos), 3));
-    g.setAttribute('aWall', new BufferAttribute(new Float32Array(this.wall), 2));
-    g.setAttribute('aFace', new BufferAttribute(new Int8Array(this.face), 4));
-    g.setAttribute('aPaint', new BufferAttribute(new Uint8Array(this.paint), 4, true));
+    const a = this.arrays();
+    g.setAttribute('position', new BufferAttribute(a.pos, 3));
+    g.setAttribute('aWall', new BufferAttribute(a.wall, 2));
+    g.setAttribute('aFace', new BufferAttribute(a.face, 4));
+    g.setAttribute('aPaint', new BufferAttribute(a.paint, 4, true));
     g.setIndex(this.idx);
     g.computeBoundingSphere();
     g.boundingSphere ??= new Sphere();
@@ -198,9 +205,11 @@ export function raise(b: Bricks, s: Solid, ground: number, low: number, colours:
   const lot = (k: number): number => (own * k) % 1; // as in the shader
   const mansard = s.kind === 0 && !s.roof && !s.low && s.top > 11 && Math.abs(twiceArea(s.rings[0])) < 3000 && lot(31) < style.mansard && !!inset(rings[0], 1.1) && !!inset(rings[0], 1.5) && rings.length === 1;
   // a roof of a shape that isn't drawn here is flat: halfway up, or at the top where there would be no walls left to carry it
-  const drawn = s.roof === 1 || s.roof === 2 || s.roof === 4 || (s.roof === 3 && rings[0].length === 4);
+  const run = s.roof === 5 && rings.length === 1 ? [1, 0.75, 0.5, 0.3, 0.16].map((k) => (k * s.roofHeight) / (s.pitch ?? 0.6)).find((d) => inset(rings[0], d)) ?? 0 : 0;
+  const climb = run * (s.pitch ?? 0.6);
+  const drawn = run > 0 || s.roof === 1 || s.roof === 2 || s.roof === 4 || (s.roof === 3 && rings[0].length === 4);
   const whole = s.top - s.low;
-  const eaves = top - (drawn ? s.roofHeight : s.roof ? (s.roofHeight > 0.6 * whole ? 0 : s.roofHeight / 2) : mansard ? 3.3 : 0);
+  const eaves = top - (run ? climb : s.roof === 5 ? 0 : drawn ? s.roofHeight : s.roof ? (s.roofHeight > 0.6 * whole ? 0 : s.roofHeight / 2) : mansard ? 3.3 : 0);
   const foot = s.low ? ground + s.low : low - 1.5;
   const hues = Math.max(...wall) - Math.min(...wall);
   const pick = lot(41);
@@ -258,6 +267,17 @@ export function raise(b: Bricks, s: Solid, ground: number, low: number, colours:
     b.mat = 0;
     b.kind = 8;
     b.colour = [120, 124, 130];
+    b.flat(up_, [], top, 1);
+    return house;
+  }
+  if (run) {
+    // slopes on all sides of an outline of any shape, and what is left in the middle nearly level
+    const up_ = inset(out, run)!;
+    for (let i = 0; i < out.length; i++) {
+      const j = (i + 1) % out.length;
+      const ps = [new Vector3(out[j].x, eaves, out[j].y), new Vector3(out[i].x, eaves, out[i].y), new Vector3(up_[i].x, top, up_[i].y), new Vector3(up_[j].x, top, up_[j].y)];
+      b.fan(ps, ps.map((p) => [p.x, p.z]));
+    }
     b.flat(up_, [], top, 1);
     return house;
   }

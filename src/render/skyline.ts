@@ -196,7 +196,7 @@ interface Job {
 const keyOf = (q: Quarter): string => q.own.toFixed(5);
 
 /** What towers over a town, highest first; works until time is up, and gives back whether it is done. */
-export function* towers(q: Quarter, land: Pick<Land, 'height' | 'sea'>, style: Pick<CityStyle, 'tall' | 'houses'>, clear = 0): Generator<undefined, Float32Array> {
+export function* towers(q: Quarter, land: Pick<Land, 'height' | 'sea'>, style: Pick<CityStyle, 'tall' | 'houses' | 'modest'>, clear = 0): Generator<undefined, Float32Array> {
   const [c, s] = turn(q.own);
   const big = bigness(q, style.tall);
   const angle = Math.fround(q.own) * 6.283;
@@ -380,7 +380,7 @@ export class Skyline {
 }
 
 /** One piece of a town as plain boxes: rows of houses as one, tall buildings on their own. */
-export function blocks(q: Quarter, pi: number, pj: number, land: Land, style: Pick<CityStyle, 'tall' | 'houses'>, clear: number): number[] {
+export function blocks(q: Quarter, pi: number, pj: number, land: Land, style: Pick<CityStyle, 'tall' | 'houses' | 'modest'>, clear: number): number[] {
   const out: number[] = [];
   const [c, s] = turn(q.own);
   const angle = Math.fround(q.own) * 6.283;
