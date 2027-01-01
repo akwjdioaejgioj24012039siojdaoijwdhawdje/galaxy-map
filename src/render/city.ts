@@ -10,6 +10,8 @@ import { landmarks, touchUp } from './landmarks';
 import { landmarksAround, ownBridge, RIVERS } from './bridges';
 import { fronts } from './fronts';
 import { dressUp, monuments } from './monuments';
+import { QUAY } from './operaHouse';
+import { TAJ_PLAN, tajGround } from './tajMahal';
 import { TALL, grounded, tallPicture } from './tall';
 import type { PlantKind } from './plantShapes';
 import { GROUND_V } from './surfaceShaders';
@@ -23,7 +25,15 @@ const CELL = 220; // side of a block of buildings that is drawn at one go
 const BIN = 24; // side of a square in which buildings are looked up
 const MASK = 1024;
 
-const PAVED = '#9a9184';
+/** Roads, yards and roofs seen from above: the grey of a city, or the sand that a few of them stand in. [colour, how much of it lies over the photo] */
+const SANDY = new Set(['giza', 'dubai', 'agra']);
+interface Paving { ground: string; over: number; square: string; path: string; kerb: string }
+const SAND: Paving = { ground: '#9a9184', over: 0.42, square: '#b3a794', path: '#b8ab95', kerb: '#a59b8b' };
+/** a little blue, since the light that falls on it is warm */
+const STONE: Paving = { ground: '#72777d', over: 0.68, square: '#8b8f93', path: '#979794', kerb: '#85888b' };
+const paved = (id = ''): Paving => (SANDY.has(id) ? SAND : STONE);
+/** Ground in known colours that the map has no areas for. */
+const PLANS: Record<string, typeof TAJ_PLAN> = { agra: TAJ_PLAN, sydney: QUAY };
 const smooth = (a: number, b: number, x: number): number => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);
@@ -231,8 +241,8 @@ function draw(d: PlaceData, photo: ImageBitmap, half: number, size: number): HTM
   const cut = (half / PHOTO) * px;
   g.drawImage(photo, (px - cut) / 2, (px - cut) / 2, cut, cut, 0, 0, size, size);
   // the picture shows roofs as well: a little stone colour takes them back
-  g.globalAlpha = 0.42;
-  g.fillStyle = PAVED;
+  const own = paved(d.id);
+  [g.fillStyle, g.globalAlpha] = [own.ground, own.over];
   g.fillRect(0, 0, size, size);
   g.globalAlpha = 1;
   g.setTransform(size / (2 * half), 0, 0, size / (2 * half), size / 2, size / 2);
@@ -256,12 +266,20 @@ function draw(d: PlaceData, photo: ImageBitmap, half: number, size: number): HTM
       g.fill('evenodd');
       g.globalAlpha = 1;
     }
-  fill(2, '#b3a794', 0.75);
+  fill(2, own.square, 0.75);
   fill(3, '#6f8750', 0.8);
   fill(5, '#4c8795', 1);
+  for (const [ring, colour] of PLANS[d.id ?? ''] ?? []) {
+    g.beginPath();
+    trace(g, [new Float32Array(ring)]);
+    g.globalAlpha = 0.82;
+    g.fillStyle = colour;
+    g.fill();
+    g.globalAlpha = 1;
+  }
   const streets = d.lines.filter((l) => l.kind !== 1).sort((a, b) => a.width - b.width);
-  for (const l of d.lines) if (l.kind === 1) strokes(g, l.lines, l.width, '#b8ab95', half);
-  for (const l of streets) if (l.kind === 0) strokes(g, l.lines, l.width + 5, '#a59b8b', half);
+  for (const l of d.lines) if (l.kind === 1) strokes(g, l.lines, l.width, own.path, half);
+  for (const l of streets) if (l.kind === 0) strokes(g, l.lines, l.width + 5, own.kerb, half);
   for (const l of streets) strokes(g, l.lines, l.width, l.kind === 2 ? '#6d655c' : l.width > 8 ? '#4b4a48' : '#575552', half);
   // it is darker at the foot of walls
   g.beginPath();
@@ -298,6 +316,8 @@ export class City {
 
   static async make(id: string, data: PlaceData, photo: ImageBitmap, t: Terrain): Promise<City> {
     const c = new City(id, data);
+    data.id = id;
+    if (id === 'agra') tajGround(data);
     data.solids = grounded(touchUp(id, data.solids, data.look));
     dressUp(id, data.solids);
     data.solids.push(...fronts(data.solids, styleOf(id), data.colours));

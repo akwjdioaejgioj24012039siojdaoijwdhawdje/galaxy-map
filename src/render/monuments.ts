@@ -3,6 +3,8 @@ import type { Solid } from '../data/places';
 import { mulberry32 } from '../gen/rng';
 import { type Bricks, inset, middle } from './cityMesh';
 import { gateway, palaceParts, palaceRoof } from './mumbai';
+import { opera, podium } from './operaHouse';
+import { taj } from './tajMahal';
 
 /** Famous buildings in their real shapes and sizes, made from a few rules each: outlines and heights from the map where it knows them, the rest from
  *  drawings and photographs, simplified. Metres; x east, z south. */
@@ -35,7 +37,7 @@ export function loft(b: Bricks, lo: readonly Vector3[], hi: readonly Vector3[], 
 const lid = (b: Bricks, ring: readonly Vector3[]): void => b.fan([...ring].reverse(), [...ring].reverse().map((p) => [p.x, p.z]));
 
 /** The corners of a box lying in a frame, seen from above in the order `loft` wants. */
-const four = (at: At, a0: number, a1: number, d0: number, d1: number, u: number): Vector3[] => [at(a0, u, d0), at(a1, u, d0), at(a1, u, d1), at(a0, u, d1)];
+export const four = (at: At, a0: number, a1: number, d0: number, d1: number, u: number): Vector3[] => [at(a0, u, d0), at(a1, u, d0), at(a1, u, d1), at(a0, u, d1)];
 
 export function box(b: Bricks, at: At, a0: number, a1: number, u0: number, u1: number, d0: number, d1: number): void {
   const [lo, hi] = [four(at, a0, a1, d0, d1, u0), four(at, a0, a1, d0, d1, u1)];
@@ -358,80 +360,6 @@ function sphinx(b: Bricks, x: number, y: number, z: number): void {
   box(b, at, 14, 14.7, 0, 3.6, -1.1, 1.1);
 }
 
-// --- Sydney ----------------------------------------------------------------------------------------
-
-/** One roof of the Opera House. All of them are pieces of one ball 75 m in radius: two such pieces lean together along a ridge. */
-function sail(b: Bricks, at: At, foot: number, back: number, tip: number, low: number, high: number, wide: number, glass = true): void {
-  const R = 75;
-  const halves = [-1, 1].map((hand) => {
-    const [F, A, T] = [new Vector3(foot, 0, wide), new Vector3(back, low, 0), new Vector3(tip, high, 0)];
-    // the ball through these three points, its middle on the far side of the ridge
-    const [e, g] = [A.clone().sub(F), T.clone().sub(F)];
-    const n = e.clone().cross(g);
-    const c = n.clone().cross(e).multiplyScalar(g.lengthSq()).add(g.clone().cross(n).multiplyScalar(e.lengthSq())).multiplyScalar(1 / (2 * n.lengthSq())).add(F);
-    const up = n.clone().normalize();
-    if (up.z > 0) up.negate();
-    const mid = c.addScaledVector(up, Math.sqrt(Math.max(0, R * R - c.distanceToSquared(F))));
-    const arc = (p: Vector3, q: Vector3, t: number): Vector3 => {
-      const [u, v] = [p.clone().sub(mid), q.clone().sub(mid)];
-      const w = Math.acos(Math.min(1, u.dot(v) / (u.length() * v.length())));
-      return u.multiplyScalar(Math.sin((1 - t) * w) / Math.sin(w)).addScaledVector(v, Math.sin(t * w) / Math.sin(w)).add(mid);
-    };
-    // along the ridge, in its own upright plane
-    const r0 = Math.sqrt(R * R - mid.z * mid.z);
-    const [a0, a1] = [A, T].map((p) => Math.atan2(p.y - mid.y, p.x - mid.x));
-    const N = 12;
-    const rows = Array.from({ length: N + 1 }, (_, i) => {
-      const a = a0 + ((a1 - a0) * i) / N;
-      const top = new Vector3(mid.x + Math.cos(a) * r0, mid.y + Math.sin(a) * r0, 0);
-      return Array.from({ length: N + 1 }, (_, j) => arc(F, top, 0.03 + (0.97 * j) / N));
-    });
-    return rows.map((row) => row.map((p) => at(p.x, p.y, p.z * hand)));
-  });
-  halves.forEach((rows, k) => {
-    // tiles outside, bare concrete inside
-    b.small(0, [236, 231, 216]);
-    b.skin(k ? [...rows].reverse() : rows);
-    b.small(0, [150, 142, 130]);
-    const sunk = rows.map((row) => row.map((p) => p.clone().setY(p.y - 0.5)));
-    b.skin(k ? sunk : [...sunk].reverse());
-    // the ribs show as fine lines where the tiles meet, and as a thick edge at the mouth
-    b.small(0, [206, 196, 176]);
-    for (const i of [2, 4, 6, 8, 10]) for (let j = 0; j < 12; j += 2) beam(b, rows[i][j], rows[i][Math.min(12, j + 2)], 0.22, 0.16);
-    for (let j = 0; j < 12; j++) beam(b, rows[12][j], rows[12][j + 1], 0.9, 0.9);
-  });
-  if (!glass) return;
-  // bronze glass hangs a little way inside the mouth
-  const [l, r] = halves.map((rows) => rows[9]);
-  b.small(2, [88, 62, 40]);
-  for (let j = 0; j < 12; j++) b.sheet([l[j], r[j], r[j + 1], l[j + 1]], [[0, j], [4, j], [4, j + 1], [0, j + 1]]);
-  b.small(1, [96, 74, 52]);
-  for (const t of [0.2, 0.4, 0.6, 0.8]) beam(b, l[0].clone().lerp(r[0], t), l[12].clone().lerp(r[12], t).lerp(l[8].clone().lerp(r[8], t), 0.2), 0.25);
-}
-
-function opera(b: Bricks, y: number): Solid[] {
-  const solids: Solid[] = [];
-  for (const [hx, hz, turn, k] of [[-27, 10, 0.2, 1], [24, 6, 0.3, 0.84]] as const) {
-    const [c, s] = [Math.cos(turn), Math.sin(turn)];
-    // along: toward the harbour
-    const at: At = (a, u, d) => new Vector3(hx + (d * c + a * s) * k, y + u * k, hz + (d * s - a * c) * k);
-    sail(b, at, 41, 30, 60, 17, 33, 15);
-    sail(b, at, 16, -2, 38, 30, 54, 21);
-    sail(b, at, -12, -28, 9, 20, 40, 18);
-    sail(b, (a, u, d) => at(-a, u, -d), 32, 16, 50, 18, 31, 15);
-    for (const [a, h, half] of [[41, 26, 10], [14, 44, 13], [-12, 30, 12], [-34, 22, 10]]) solids.push(plain(hx + a * s * k, hz - a * c * k, half * k, 9, 9 + h * k * 0.8, turn));
-  }
-  const [c, s] = [Math.cos(0.5), Math.sin(0.5)];
-  const at: At = (a, u, d) => new Vector3(-48 + (d * c + a * s) * 0.34, y + u * 0.34, 72 + (d * s - a * c) * 0.34);
-  sail(b, at, 12, -6, 34, 22, 44, 20);
-  sail(b, (a, u, d) => at(-a, u, -d), 12, -2, 30, 20, 34, 18);
-  return solids;
-}
-const plain = (x: number, z: number, half: number, low: number, top: number, turn: number): Solid => {
-  const [c, s] = [Math.cos(turn), Math.sin(turn)];
-  return { rings: [new Float32Array([[-1, -1], [1, -1], [1, 1], [-1, 1]].flatMap(([p, q]) => [x + (p * c - q * s) * half, z + (p * s + q * c) * half]))], top, low, kind: 1, roof: 0, roofHeight: 0, wall: 0, cover: 0 };
-};
-
 // --- towers ----------------------------------------------------------------------------------------
 
 /** The Transamerica Pyramid: quartz, 260 m, with its two wings and the legs it stands on. */
@@ -664,6 +592,7 @@ export function dressUp(id: string, solids: Solid[]): void {
   } else if (id === 'sanfrancisco') {
     for (const s of solids) if (near(s, 1, 4) < 32 && s.top >= 30) s.ghost = true;
   } else if (id === 'sydney') {
+    podium(solids);
     // nothing stands up through the road of the bridge
     for (const s of solids) if (onBridge(...middle(s.rings[0]))) s.top = Math.min(s.top, 44);
   } else if (id === 'hongkong') {
@@ -688,7 +617,8 @@ export function monuments(id: string, b: Bricks, solids: readonly Solid[], groun
   } else if (id === 'mumbai') {
     palaceRoof(b, ground(-161, -8));
     gateway(b, Math.max(2, ground(-14, 4)));
-  } else if (id === 'sydney') return opera(b, ground(0, 20) + 9);
+  } else if (id === 'sydney') return opera(b, ground(0, 20));
+  else if (id === 'agra') return taj(b, ground);
   else if (id === 'sanfrancisco') transamerica(b, ground(1, 4));
   else if (id === 'hongkong') {
     bankOfChina(b, gone.filter((s) => s.rings[0].length === 6), ground(316, 646));

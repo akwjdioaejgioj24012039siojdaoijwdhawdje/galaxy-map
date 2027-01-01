@@ -67,6 +67,7 @@ export interface StreetLines {
   lines: Float32Array[];
 }
 export interface PlaceData {
+  id?: string;
   /** height of the water above the sea, m; all other heights count from it */
   level: number;
   stand: [number, number];
