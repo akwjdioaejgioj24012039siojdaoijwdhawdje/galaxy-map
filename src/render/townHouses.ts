@@ -2,6 +2,7 @@ import { DynamicDrawUsage, Group, InstancedBufferAttribute, InstancedBufferGeome
 import type { Town } from '../data/earth';
 import { Bricks } from './cityMesh';
 import type { CityStyle } from './cityStyle';
+import { HOUSE_KINDS, houseShapes } from './houseShapes';
 import { noiseVolume } from './noiseTexture';
 
 /** Houses for the towns you fly over. The streets and plots are the ones that `streets` in earthShaders.ts paints on the ground: both work out
@@ -85,32 +86,6 @@ interface Piece {
   turn: number;
 }
 
-/** One metre wide, deep and high from y = 0; the roof is another metre, whose height is set for each house. */
-function template(pitched: boolean): BufferGeometry {
-  const b = new Bricks();
-  const p = (x: number, y: number, z: number): Vector3 => new Vector3(x, y, z);
-  const at: [number, number][] = [[-0.5, 0.5], [0.5, 0.5], [0.5, -0.5], [-0.5, -0.5]];
-  b.kind = 0;
-  for (let i = 0; i < 4; i++) {
-    const [[x0, z0], [x1, z1]] = [at[i], at[(i + 1) % 4]];
-    b.fan([p(x0, 0, z0), p(x1, 0, z1), p(x1, 1, z1), p(x0, 1, z0)], [[0, 0], [1, 0], [1, 1], [0, 1]]);
-  }
-  if (pitched) {
-    for (const s of [1, -1]) b.fan([p(0.5 * s, 1, 0.5 * s), p(0.5 * s, 1, -0.5 * s), p(0.5 * s, 2, 0)], [[0, 1], [1, 1], [0.5, 1.6]]);
-    b.kind = 8;
-    for (const s of [1, -1]) b.fan([p(-0.54 * s, 0.94, 0.55 * s), p(0.54 * s, 0.94, 0.55 * s), p(0.54 * s, 2, 0), p(-0.54 * s, 2, 0)], [[0, 0], [1, 0], [1, 1], [0, 1]]);
-  } else {
-    // a flat roof behind a low wall, with a little house for the stairs
-    b.kind = 8;
-    b.fan([p(-0.5, 1, 0.5), p(0.5, 1, 0.5), p(0.5, 1, -0.5), p(-0.5, 1, -0.5)], [[0, 0], [1, 0], [1, 1], [0, 1]]);
-    for (let i = 0; i < 4; i++) {
-      const [[x0, z0], [x1, z1]] = [at[i], at[(i + 1) % 4]].map(([x, z]) => [x * 0.34 + 0.14, z * 0.36 - 0.12]);
-      b.fan([p(x0, 1, z0), p(x1, 1, z1), p(x1, 2, z1), p(x0, 2, z0)], [[0, 0], [1, 0], [1, 1], [0, 1]]);
-    }
-    b.fan(at.map(([x, z]) => p(x * 0.34 + 0.14, 2, z * 0.36 - 0.12)), [[0, 0], [1, 0], [1, 1], [0, 1]]);
-  }
-  return b.geometry();
-}
 /** A tree, one metre across: near you with a trunk and a rounder crown, far away with as few corners as will do. */
 function crown(near: boolean): BufferGeometry {
   const b = new Bricks();
@@ -129,18 +104,27 @@ function crown(near: boolean): BufferGeometry {
   return b.geometry();
 }
 
+const [NEAR_TREE, FAR_TREE] = [HOUSE_KINDS, HOUSE_KINDS + 1];
+
 export class TownHouses {
   readonly group = new Group();
-  private readonly shapes = [template(true), template(false), crown(true), crown(false)];
+  private readonly shapes: BufferGeometry[];
+  /** the same houses with all their small parts, for those near you */
+  private readonly rich: BufferGeometry[];
+  /** goes up when houses come or go: shadows have to be drawn again */
+  version = 0;
   private readonly pieces = new Map<string, Piece>();
-  private readonly spare: Mesh[][] = [[], [], [], []];
+  private readonly spare: Mesh[][] = Array.from({ length: HOUSE_KINDS + 2 }, () => []);
   private quarters: Quarter[] = [];
   private at = '';
   /** what is still to be made, nearest first */
   private queue: { key: string; q: Quarter; i: number; j: number; far: number }[] = [];
   private low = false;
 
-  constructor(private readonly land: Land, private readonly style: CityStyle, private readonly walls: ShaderMaterial, readonly farWalls: ShaderMaterial) {}
+  constructor(private readonly land: Land, private readonly style: CityStyle, private readonly walls: ShaderMaterial, readonly farWalls: ShaderMaterial) {
+    this.shapes = [...houseShapes(style, false), crown(true), crown(false)];
+    this.rich = houseShapes(style, true);
+  }
 
   /** nothing is built this near the middle of the land, m */
   clear = 0;
@@ -181,7 +165,20 @@ export class TownHouses {
       this.make(n.key, n.q, n.i, n.j);
       if (performance.now() > until) break;
     }
-    for (const p of this.pieces.values()) for (const m of p.meshes) m.material = Math.hypot(p.x - x, p.z - z) > 700 ? this.farWalls : this.walls;
+    const detail = up > 420 ? 0 : 260 + 240 * share;
+    for (const p of this.pieces.values()) {
+      const away = Math.hypot(p.x - x, p.z - z);
+      for (const m of p.meshes) {
+        m.material = away > 700 ? this.farWalls : this.walls;
+        const { plain, rich } = m.userData as { plain: InstancedBufferGeometry; rich: InstancedBufferGeometry | null };
+        const g = rich && away < detail ? rich : plain;
+        if (m.geometry !== g) {
+          g.instanceCount = (m.geometry as InstancedBufferGeometry).instanceCount;
+          m.geometry = g;
+          this.version++;
+        }
+      }
+    }
   }
 
   private plan(x: number, z: number, reach: number): void {
@@ -228,7 +225,7 @@ export class TownHouses {
       // in no order, so that any part of them is spread over the whole piece
       const order = Array.from({ length: n }, (_, i) => i).sort((a, b) => plot(a, 7, 3) - plot(b, 7, 3));
       const list = order.flatMap((i) => [found[2 * i], found[2 * i + 1]]);
-      const m = this.mesh(3, n);
+      const m = this.mesh(FAR_TREE, n);
       const g = m.geometry as InstancedBufferGeometry;
       const [place, size, wall] = ['iPlace', 'iSize', 'iWall'].map((k) => g.getAttribute(k).array);
       const [low, high] = [new Vector3(Infinity, Infinity, Infinity), new Vector3(-Infinity, -Infinity, -Infinity)];
@@ -266,6 +263,18 @@ export class TownHouses {
     const m = new Mesh(g, this.walls);
     m.matrixAutoUpdate = false;
     m.userData.shape = shape;
+    m.userData.plain = g;
+    m.userData.rich = null;
+    if (shape < HOUSE_KINDS) {
+      // the same houses, drawn with other corners
+      const r = new InstancedBufferGeometry();
+      const s2 = this.rich[shape];
+      r.index = s2.index;
+      for (const n of Object.keys(s2.attributes)) r.setAttribute(n, s2.attributes[n]);
+      for (const n of ['iPlace', 'iSize', 'iWall', 'iRoof']) r.setAttribute(n, g.getAttribute(n));
+      r.boundingSphere = g.boundingSphere;
+      m.userData.rich = r;
+    }
     return m;
   }
 
@@ -277,7 +286,7 @@ export class TownHouses {
     const mz = -s * (pi + 0.5) * SPAN[0] + c * (pj + 0.5) * SPAN[1];
     const piece: Piece = { key, meshes: [], boxes: new Float32Array(0), x: mx, z: mz, turn: angle };
     this.pieces.set(key, piece);
-    const out: [number[], number[], number[], number[]][] = [[[], [], [], []], [[], [], [], []], [[], [], [], []]];
+    const out: [number[], number[], number[], number[]][] = Array.from({ length: HOUSE_KINDS + 1 }, () => [[], [], [], []]);
     const boxes: number[] = [];
     let [lo, hi] = [Infinity, -Infinity];
     const put = (shape: number, u: number, v: number, y: number, w: number, h: number, d: number, top: number, wall: readonly number[], roof: readonly number[], seed: number, kind: number): void => {
@@ -288,9 +297,9 @@ export class TownHouses {
       o[1].push(w, h, d, top);
       o[2].push(wall[0] * 0.86, wall[1] * 0.86, wall[2] * 0.86, seed * 255);
       o[3].push(roof[0], roof[1], roof[2], kind);
-      if (shape < 2) boxes.push(u, v, w / 2, d / 2, y + h + (shape ? 0 : top * 0.5));
+      if (shape < HOUSE_KINDS) boxes.push(u, v, w / 2, d / 2, y + h + (shape < 3 ? top * 0.5 : shape === 4 ? 3.2 : 0));
       lo = Math.min(lo, y);
-      hi = Math.max(hi, y + h + top);
+      hi = Math.max(hi, y + h + Math.max(top, 4));
     };
     const big = Math.min(1, Math.max(0, Math.log10(Math.max(1, q.people / 90)) * 0.55));
     for (let bi = pi * PIECE[0]; bi < (pi + 1) * PIECE[0]; bi++)
@@ -319,7 +328,7 @@ export class TownHouses {
             const tall = 17 + r * 14 + style.tall * (r * r * 90 * big * centre + 14 * big);
             const glass = style.tall > 0.4 && r > 0.68;
             const wall = glass ? [[96, 116, 132], [120, 128, 134], [82, 98, 116], [146, 150, 152]][Math.floor(plot(bi, bj, 5 + k) * 4)] : pick(style.houses, plot(bi, bj, 5 + k));
-            put(1, u, v, ground(u, v), 26 + 12 * plot(bi, bj, 7 + k), tall, 26 + 16 * plot(bi, bj, 9 + k), 3.2, wall, [128, 124, 118], r, glass ? 2 : 48);
+            put(plot(bi, bj, 13 + k) < 0.55 ? 5 : 6, u, v, ground(u, v), 26 + 12 * plot(bi, bj, 7 + k), tall, 26 + 16 * plot(bi, bj, 9 + k), 3.2, wall, [128, 124, 118], r, glass ? 2 : 48);
           }
         }
         for (let i = 0; i < LOTS[0]; i++)
@@ -334,7 +343,7 @@ export class TownHouses {
               if (y < land.sea + 1.2) continue;
               const t = (spot?.[3] === 2 ? 11 : 6) + 6 * n;
               const leaf = [58 + 34 * free, 84 + 26 * n, 38 + 14 * n];
-              put(2, u + (n - 0.5) * 6, v + (free - 0.9) * 20, y - 0.4, t, t * 1.15, t, 0, leaf, leaf, free, 0);
+              put(NEAR_TREE, u + (n - 0.5) * 6, v + (free - 0.9) * 20, y - 0.4, t, t * 1.15, t, 0, leaf, leaf, free, 0);
               continue;
             }
             if (many && Math.abs(((u - u0 - 6) % 46) - 23) < 21 && Math.abs(v - v0 - 34) < 20) continue;
@@ -346,7 +355,8 @@ export class TownHouses {
             const cover = n < 0.34 ? [133, 84, 64] : n < 0.62 ? [112, 107, 102] : n < 0.85 ? [153, 145, 133] : [82, 84, 92];
             const m = plot(a, b, 9);
             const stuff = m < style.brick ? 1 : m < style.brick + style.stone ? 2 : m < style.brick + style.stone + style.panels ? 3 : 0;
-            put(roofed ? 0 : 1, u - narrow * 0.1 * LOT[0], v, y, wide, floors * 3.2, deep, roofed ? 2.2 + 1.8 * free : 2.3, paint, spot ? cover.map((k, i) => (k + Math.min(210, spot[i] * 1.25)) / 2) : cover, n, stuff * 16);
+            const shape = plot(a, b, 10);
+            put(roofed ? (shape < 0.42 ? 0 : shape < 0.7 ? 1 : 2) : shape < 0.7 || floors < 2 ? 3 : 4, u - narrow * 0.1 * LOT[0], v, y, wide, floors * 3.2, deep, roofed ? 2.2 + 1.8 * free : 2.3, paint, spot ? cover.map((k, i) => (k + Math.min(210, spot[i] * 1.25)) / 2) : cover, n, stuff * 16);
           }
       }
     piece.boxes = new Float32Array(boxes);
@@ -368,6 +378,7 @@ export class TownHouses {
       // the round Earth moves them down a little
       g.boundingSphere!.radius = Math.hypot(SPAN[0] / 2, SPAN[1] / 2, (hi - lo) / 2) + 14;
       piece.meshes.push(m);
+      this.version++;
       this.group.add(m);
     });
   }
@@ -387,10 +398,10 @@ export class TownHouses {
   }
 
   dispose(): void {
-    for (const p of this.pieces.values()) for (const m of p.meshes) m.geometry.dispose();
+    for (const p of this.pieces.values()) for (const m of p.meshes) gone(m);
     for (const m of this.far) m.geometry.dispose();
-    for (const m of this.spare.flat()) m.geometry.dispose();
-    for (const s of this.shapes) s.dispose();
+    for (const m of this.spare.flat()) gone(m);
+    for (const s of [...this.shapes, ...this.rich]) s.dispose();
     this.pieces.clear();
     this.group.clear();
   }
@@ -398,3 +409,7 @@ export class TownHouses {
 
 const turn = (own: number): [number, number] => [Math.cos(Math.fround(own) * 6.283), Math.sin(Math.fround(own) * 6.283)];
 const pick = <T>(list: readonly T[], k: number): T => list[Math.min(list.length - 1, Math.floor(k * list.length))];
+const gone = (m: Mesh): void => {
+  m.userData.plain.dispose();
+  m.userData.rich?.dispose();
+};

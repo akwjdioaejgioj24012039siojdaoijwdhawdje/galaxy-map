@@ -76,7 +76,7 @@ const mix = (a: RGB, b: RGB, k: number): RGB => a.map((v, i) => v + (b[i] - v) *
 const scale = (a: RGB, k: number): RGB => a.map((v) => Math.min(1, v * k)) as RGB;
 
 const AIR: Record<string, Air> = {
-  Earth: { density: 1, zenith: [0.13, 0.31, 0.68], horizon: [0.62, 0.77, 0.92], sunset: [1, 0.5, 0.22], view: 60, clouds: 0.45, cloudColour: [1, 1, 1] },
+  Earth: { density: 1, zenith: [0.14, 0.3, 0.6], horizon: [0.66, 0.76, 0.87], sunset: [1, 0.5, 0.22], view: 42, clouds: 0.45, cloudColour: [1, 1, 1] },
   Venus: { density: 1, zenith: [0.78, 0.5, 0.2], horizon: [0.86, 0.6, 0.3], sunset: [0.8, 0.4, 0.15], view: 4, clouds: 1, cloudColour: [0.88, 0.62, 0.3] },
   // dust makes the day butterscotch and, near the setting Sun, blue
   Mars: { density: 0.9, zenith: [0.5, 0.38, 0.28], horizon: [0.83, 0.65, 0.47], sunset: [0.5, 0.66, 0.9], view: 22, clouds: 0, cloudColour: [1, 1, 1] },

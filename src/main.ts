@@ -592,7 +592,7 @@ function describePlace(place: Place): Pick<Visit, 'name' | 'what' | 'invented'> 
     const moon = MOONS.find((m) => m.name === place.body);
     const small = LITTLE_ONES.find((b) => b.name === place.body);
     const solar = place.ref.kind === 'hyg' && place.ref.index === 0;
-    const what = solar && moon ? `Moon of ${moon.planet}` : solar && small ? (small.craft ? 'Spacecraft' : 'Small world of the Sun') : `${invented ? 'Invented planet' : 'Planet'} of ${solar ? 'the Sun' : star}`;
+    const what = solar && moon ? `Moon of ${moon.planet}` : solar && small ? (small.craft?.invented ? 'Invented space station' : small.craft ? 'Spacecraft' : 'Small world of the Sun') : `${invented ? 'Invented planet' : 'Planet'} of ${solar ? 'the Sun' : star}`;
     return { name: place.body, what, invented };
   }
   if (place.ref.kind === 'object') return { name: star, what: OBJECT_KIND[objectById(place.ref.id)!.type], invented };

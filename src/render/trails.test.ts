@@ -1,3 +1,4 @@
+import { SHIPS } from './ships';
 import { Color, Group, ShaderMaterial, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { Ribbon, TRAIL_LIFE, Trails } from './trails';
@@ -30,9 +31,9 @@ describe('trails', () => {
     const t = new Trails({}, () => new ShaderMaterial(), new Color());
     const ship = new Group();
     const s = { thrust: 1, strain: 0, air: 1, low: 0, ground: 0, pixels: 600, dust: new Color() };
-    for (let i = 0; i < 60; i++) t.update(1 / 60, ship, s);
+    for (let i = 0; i < 60; i++) t.update(1 / 60, ship, SHIPS[0], s);
     ship.position.set(9000, 0, 0);
-    t.update(1 / 60, ship, s);
+    t.update(1 / 60, ship, SHIPS[0], s);
     expect(t.group.children.slice(0, 4).every((m) => !m.visible)).toBe(true);
   });
 });

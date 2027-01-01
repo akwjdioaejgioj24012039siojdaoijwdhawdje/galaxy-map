@@ -60,6 +60,8 @@ export interface Motion {
 export const LOOKS = {
   galaxy: { glow: 1.1, from: 0.2, points: true, contrast: 0.06, smooth: false, shade: [0.95, 0.99, 1.08], light: [1.01, 1, 0.98], vivid: 0.24, calm: 0 },
   space: { glow: 0.8, from: 0.62, points: false, contrast: 0.2, smooth: true, shade: [0.92, 0.99, 1.1], light: [1.04, 1.01, 0.96], vivid: 0.18, calm: 0 },
+  /** Earth: closer to a photograph, without a tint of its own */
+  earth: { glow: 0.45, from: 0.85, points: false, contrast: 0.2, smooth: true, shade: [0.97, 0.995, 1.035], light: [1.005, 1, 0.985], vivid: -0.1, calm: 0.3 },
   ground: { glow: 0.5, from: 0.8, points: false, contrast: 0.3, smooth: true, shade: [0.9, 0.99, 1.14], light: [1.06, 1.01, 0.93], vivid: 0.08, calm: 0.45 },
 } as const satisfies Record<string, Look>;
 export type LookName = keyof typeof LOOKS;
@@ -307,7 +309,7 @@ export class Post {
   /** Everything `draw` puts on the canvas, finished as `look` says. */
   view(name: LookName, draw: () => void): void {
     const r = this.renderer;
-    const lens = name === 'ground' && this.lens && this.lens.blur > 0 ? this.lens : null;
+    const lens = (name === 'ground' || name === 'earth') && this.lens && this.lens.blur > 0 ? this.lens : null;
     if ((this.level < 1 && !lens && !this.onRaw) || this.busy || r.getRenderTarget()) return draw();
     const look: Look = LOOKS[name];
     this.sun = this.motion = this.mood = null;

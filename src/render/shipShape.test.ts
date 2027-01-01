@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { bevel, canopy, subdivide } from './ship';
+import { bevel, Hull, subdivide } from './shipHull';
+import { legs, SHIPS } from './ships';
 import { squares } from './terrain';
 
 describe('ship parts', () => {
@@ -19,13 +20,34 @@ describe('ship parts', () => {
   });
 
   it('has a canopy whose outside faces out', () => {
-    const p = canopy().toNonIndexed().getAttribute('position');
+    const h = new Hull();
+    SHIPS[0].canopy!(h);
+    const p = h.build([]).toNonIndexed().getAttribute('position');
     let volume = 0;
     for (let i = 0; i < p.count; i += 3) {
       const [a, b, c] = [0, 1, 2].map((k) => [p.getX(i + k), p.getY(i + k), p.getZ(i + k)]);
       volume += (a[0] * (b[1] * c[2] - b[2] * c[1]) + a[1] * (b[2] * c[0] - b[0] * c[2]) + a[2] * (b[0] * c[1] - b[1] * c[0])) / 6;
     }
     expect(volume).toBeGreaterThan(0.1);
+  });
+
+  it.each(SHIPS.map((s) => [s.name, s] as const))('builds the %s: even on both sides, legs that reach the ground, and not too many triangles', (_, s) => {
+    const h = new Hull();
+    s.body(h);
+    const p = h.build(s.blocks).getAttribute('position');
+    let [left, right] = [0, 0];
+    for (let i = 0; i < p.count; i++) {
+      expect(Number.isFinite(p.getX(i) + p.getY(i) + p.getZ(i))).toBe(true);
+      left = Math.min(left, p.getX(i));
+      right = Math.max(right, p.getX(i));
+    }
+    expect(left).toBeCloseTo(-right, 2);
+    expect(p.count / 3).toBeLessThan(48000);
+    const feet = legs(s);
+    feet.computeBoundingBox();
+    expect(feet.boundingBox!.min.y).toBeCloseTo(-1.62, 2);
+    expect(s.engines.length).toBeLessThanOrEqual(4);
+    expect(s.tips.length).toBeLessThanOrEqual(4);
   });
 });
 

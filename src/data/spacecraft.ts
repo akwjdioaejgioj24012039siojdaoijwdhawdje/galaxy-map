@@ -1,6 +1,6 @@
 import type { SmallBody } from './smallBodies';
 
-export type CraftModel = 'voyager' | 'pioneer' | 'horizons' | 'parker' | 'webb' | 'roadster' | 'iss' | 'tiangong' | 'hubble' | 'starlink' | 'vanguard';
+export type CraftModel = 'voyager' | 'pioneer' | 'horizons' | 'parker' | 'webb' | 'roadster' | 'iss' | 'tiangong' | 'hubble' | 'starlink' | 'vanguard' | 'station';
 
 /** What is known about a spacecraft besides its path. */
 export interface CraftFacts {
@@ -14,9 +14,14 @@ export interface CraftFacts {
   nearEarthKm?: number;
   /** number in the satellite catalogue */
   norad?: number;
+  /** only in a film: it isn't out there */
+  invented?: true;
   /** more lines for the panel */
   more?: [string, string][];
 }
+
+/** So close to the Earth that the Earth's own dot hides it on the map of the Solar System. */
+export const lowOrbit = (c?: CraftFacts): boolean => !!c?.nearEarthKm && c.nearEarthKm < 1e5 && !c.invented;
 
 /** The day the positions of the far ones are for. */
 export const CRAFT_DAY = '26 December 2026';
@@ -53,6 +58,8 @@ export const SPACECRAFT: readonly (SmallBody & { craft: CraftFacts })[] = [
     craft: { model: 'starlink', launched: 'Since 2019', state: 'Working', nearEarthKm: 550 } }),
   craft({ name: 'Vanguard 1', size: '16 cm wide', about: 'The oldest thing people have put up there that is still there. It is as small as a grapefruit, and will probably stay for centuries.',
     craft: { model: 'vanguard', launched: '17 March 1958', state: 'Silent since 1964', nearEarthKm: 2200, norad: 5 } }),
+  craft({ name: 'Death Star', alt: ['Battle station'], size: '160 km wide', about: 'That’s no moon. It is the battle station from Star Wars, parked near the Earth for fun.',
+    craft: { model: 'station', launched: 'Never: it is from a film', state: 'Invented, so it isn’t really there', nearEarthKm: 40_000, invented: true } }),
 ];
 
 /** Somewhere a spacecraft has landed. */

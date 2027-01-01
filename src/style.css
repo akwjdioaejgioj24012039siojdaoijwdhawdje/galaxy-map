@@ -104,6 +104,14 @@ body[data-view='planet'] .sys-ui h3 { margin-top: 0; }
 .choice span { display: block; padding: 3px 9px; border-radius: 6px; background: var(--raised); color: var(--quiet); }
 .choice input:checked + span { background: var(--text); color: #17181a; }
 .choice input:focus-visible + span { outline: 2px solid var(--text); outline-offset: 2px; }
+.hangar { display: grid; grid-template-columns: repeat(5, 1fr); }
+.hangar .name { grid-column: 1 / -1; margin: 0; }
+.hangar span { padding: 4px 4px 6px; text-align: center; border: 1px solid transparent; }
+.hangar img { display: block; width: 100%; aspect-ratio: 3 / 2; object-fit: contain; }
+.hangar b { display: block; font-size: 11px; font-weight: 500; }
+.hangar i { display: block; height: 2px; margin: 4px 4px 0; border-radius: 1px; background: linear-gradient(to right, currentColor calc(var(--speed) * 100%), rgba(255, 255, 255, 0.14) 0); }
+.hangar input:checked + span { background: var(--raised); color: var(--text); border-color: #ffc65c; }
+.hangar .note { grid-column: 1 / -1; margin: 2px 0 0; }
 
 /* the log */
 #log h2 { padding-right: 28px; }

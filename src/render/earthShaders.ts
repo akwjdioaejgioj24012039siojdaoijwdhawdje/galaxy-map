@@ -15,6 +15,7 @@ vec3 earthPicture(vec2 p) {
   // the picture is darker than the land looks by day from the air
   float l = dot(c, vec3(0.3, 0.59, 0.11));
   c = mix(c, vec3(l) * vec3(0.98, 1.05, 0.72), 0.35 * (1.0 - smoothstep(0.1, 0.3, l)) * step(c.r, c.g)); // dark woods and wet fields are not blue
+  c = mix(vec3(l), c, 0.86); // and less colourful, through all that air
   return c * (1.45 - 0.55 * smoothstep(0.15, 0.6, l)) + vec3(0.05, 0.062, 0.03) * (1.0 - smoothstep(0.1, 0.35, l));
 }
 float leafy(vec3 c) { float l = dot(c, vec3(0.333)); return (1.0 - smoothstep(0.5, 0.62, l)) * smoothstep(0.0, 0.22, (c.g - max(c.r * 0.86, c.b)) / max(l, 0.05)); }
@@ -83,7 +84,7 @@ vec4 streets(vec2 p, vec2 town, float size) {
   vec2 to = mat2(cos(a), sin(a), -sin(a), cos(a)) * uSun.xz;
   to *= min(9.0, 5.0 / max(uSun.y, 0.05) * length(to)) / max(length(to), 1e-3);
   float shade = max(roofAt(f + to, at), roofAt(f + 0.5 * to, at)) * (1.0 - park) * (1.0 - roof) * step(0.0, uSun.y);
-  c *= 1.0 - 0.42 * shade * (1.0 - smoothstep(2.0, 9.0, size));
+  c *= 1.0 - 0.42 * shade * (1.0 - smoothstep(2.0, 9.0, size)) * smoothstep(66.0 * uSpan, 84.0 * uSpan, length(p - uEye.xz)); // near you they throw real shadows
   float far = smoothstep(6.0, 26.0, size);
   float grain_ = texture(uNoise, vec3(p / 1900.0, 0.3)).r, fine = mix(texture(uNoise, vec3(p / 310.0, 0.6 + 4.0 * grain_)).r, 0.5, smoothstep(9.0, 40.0, size));
   // from far off: roofs and streets run together, with trees between them; block by block, then district by district

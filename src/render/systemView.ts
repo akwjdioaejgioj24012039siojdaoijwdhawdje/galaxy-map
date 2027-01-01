@@ -46,6 +46,7 @@ import { moonsFrom, PlanetView, ringEdge } from './planetView';
 import { NearMoons } from './nearMoons';
 import type { SkyGuide } from '../data/nightSky';
 import { ShowView, type MakeShow } from './showView';
+import { lowOrbit } from '../data/spacecraft';
 import { CraftObject, mirrorSpace } from './craft';
 import { Belts, CometTail, RockObject } from './smallBodyObjects';
 import { loadSolarMaps, solarMap } from './solarMaps';
@@ -1155,7 +1156,7 @@ export class SystemView {
   }
 
   private draw(dt: number): void {
-    this.host.post.view(this.mode === 'surface' ? 'ground' : 'space', () => {
+    this.host.post.view(this.mode === 'surface' ? (this.surface.onEarth ? 'earth' : 'ground') : 'space', () => {
       this.drawView(dt);
       this.finish();
     });
@@ -1494,7 +1495,7 @@ export class SystemView {
     [x, y] = [x - rect.left, y - rect.top];
     const earth = this.model?.solar ? this.slots.findIndex((s) => s.p.name === 'Earth') : 0;
     const star = this.tmp.set(0, 0, 0).project(this.camera);
-    return zoomGoal(this.slots.map((s) => ({ ...s.screen, front: s.screen.front && !((s.p.small?.craft?.nearEarthKm ?? 1e9) < 1e5), small: !!s.p.small })), x, y, {
+    return zoomGoal(this.slots.map((s) => ({ ...s.screen, front: s.screen.front && !lowOrbit(s.p.small?.craft), small: !!s.p.small })), x, y, {
       aimed: this.aimed,
       fixed: this.fixed,
       fallback: this.selected >= 0 ? this.selected : earth < this.slots.length ? earth : -1,
@@ -1679,8 +1680,9 @@ export class SystemView {
       const near = s.p.small?.craft?.nearEarthKm;
       if (near && earth) {
         // the planets come first, so the Earth is where it belongs already
-        at.copy(earth).multiplyScalar(near > 1e5 ? 1.09 : 1.001);
-        s.obj.group.visible = near > 1e5;
+        const low = lowOrbit(s.p.small?.craft);
+        at.copy(earth).multiplyScalar(s.p.small?.craft?.invented ? 0.91 : low ? 1.001 : 1.09);
+        s.obj.group.visible = !low;
       } else if (s.p.small) {
         const au = smallBodyAt(s.p.small, this.simDays);
         squeeze(au, at);
@@ -1755,7 +1757,7 @@ export class SystemView {
       const { x, y, r, front } = s.screen;
       const box = front ? spot(s.screen, s.p.name) : null;
       // from far out only the planets, comets and visitors are named
-      const low = (s.p.small?.craft?.nearEarthKm ?? 1e9) < 1e5; // hidden by the Earth's own dot
+      const low = lowOrbit(s.p.small?.craft); // hidden by the Earth's own dot
       const minor = low || (s.p.small && !near && !s.p.small.craft?.away && s.p.small.kind !== 'visitor' && s.p.small.kind !== 'comet');
       const show = front && (rank(i) < 0 || (!!box && !minor));
       s.label.style.display = show ? '' : 'none';
@@ -1831,7 +1833,7 @@ export class SystemView {
     let best = -1;
     let bestD = Infinity;
     this.slots.forEach((s, i) => {
-      if (!s.screen.front || (s.p.small?.craft?.nearEarthKm ?? 1e9) < 1e5) return;
+      if (!s.screen.front || lowOrbit(s.p.small?.craft)) return;
       const d = Math.hypot(s.screen.x - x, s.screen.y - y);
       // a planet wins over a small body next to it
       if (d < Math.max(14, s.screen.r + 6) && d < bestD - (s.p.small ? 3 : 0)) {

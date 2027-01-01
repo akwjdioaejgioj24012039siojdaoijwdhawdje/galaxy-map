@@ -52,6 +52,8 @@ export class Flight {
   lookYaw = 0;
   lookPitch = 0;
   speed = 0;
+  /** how this ship compares with the usual one: top speed, how fast it gets there, and how well it turns */
+  ship = { speed: 1, pull: 1, turn: 1 };
   private lift = 0;
   private from = { y: 0, yaw: 0 };
   private spot = { x: 0, y: 0, z: 0 };
@@ -67,7 +69,7 @@ export class Flight {
   /** Top speed: slow near the ground, where there is something to look at. */
   topSpeed(height = this.height, boost = false): number {
     const k = clamp(height / this.ceiling, 0, 1);
-    return (75 + this.fast * k ** this.rise) * (boost ? 2.2 : 1);
+    return (75 + this.fast * k ** this.rise) * (boost ? 2.2 : 1) * this.ship.speed;
   }
 
   /** Go on from where another ship was, over other land. */
@@ -121,9 +123,9 @@ export class Flight {
     if (this.state === 'landing') return this.settle(dt);
     const h = this.height;
     const top = this.topSpeed(h, i.boost);
-    this.speed = clamp(this.speed + i.throttle * top * 0.55 * dt, 0, Math.max(top, this.speed - top * 1.2 * dt));
-    if (i.boost && this.speed > 1) this.speed += (top - this.speed) * (1 - Math.exp(-dt * 0.8));
-    this.lookYaw -= i.turn * 0.95 * dt;
+    this.speed = clamp(this.speed + i.throttle * top * 0.55 * this.ship.pull * dt, 0, Math.max(top, this.speed - top * 1.2 * dt));
+    if (i.boost && this.speed > 1) this.speed += (top - this.speed) * (1 - Math.exp(-dt * 0.8 * this.ship.pull));
+    this.lookYaw -= i.turn * 0.95 * this.ship.turn * dt;
     this.lookPitch = clamp(this.lookPitch + i.nose * 0.7 * dt, -1.35, 1.35);
     if (i.climb) this.climb(dt, i.climb, h, top);
     else if (this.before !== null) {
@@ -136,9 +138,9 @@ export class Flight {
     }
     // the nose swings to where you look, and the ship leans into the turn
     const off = wrap(this.lookYaw - this.yaw);
-    const swing = clamp(off * 2.2, -1.5, 1.5);
+    const swing = clamp(off * 2.2 * this.ship.turn, -1.5 * this.ship.turn, 1.5 * this.ship.turn);
     this.yaw += swing * dt;
-    this.pitch += clamp((this.lookPitch - this.pitch) * 2.4, -1.2, 1.2) * dt;
+    this.pitch += clamp((this.lookPitch - this.pitch) * 2.4, -1.2, 1.2) * this.ship.turn * dt;
     this.lean += (clamp(swing * 0.75, -0.95, 0.95) - this.lean) * (1 - Math.exp(-dt * 4));
     this.turnOver(dt, i.roll);
     this.lift += ((i.lift ? 14 + top * 0.16 : 0) - this.lift) * (1 - Math.exp(-dt * 1.8));
@@ -200,7 +202,7 @@ export class Flight {
 
   /** Rolling by hand goes round and round while the key is held. Let go, and the ship comes upright the short way. */
   private turnOver(dt: number, way: number): void {
-    this.spin += (way * ROLL_RATE - this.spin) * (1 - Math.exp(-dt * (way ? 6 : 4)));
+    this.spin += (way * ROLL_RATE * this.ship.turn - this.spin) * (1 - Math.exp(-dt * (way ? 6 : 4)));
     this.hand = wrap(this.hand + this.spin * dt);
     if (!way) this.hand *= Math.exp(-dt * 2.2);
     this.roll = wrap(this.lean + this.hand);

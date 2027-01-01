@@ -6,6 +6,7 @@ import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferG
 import type { SmallBody } from '../data/smallBodies';
 import type { CraftModel } from '../data/spacecraft';
 import { mulberry32 } from '../gen/rng';
+import { AIM, blocks, hollow, plating, platingMaterial, rim, RIM_AT } from './battleStation';
 import { onStrip, trimSheet, type Strip } from './trimSheet';
 
 type P = [number, number, number];
@@ -120,6 +121,12 @@ class Kit {
   get gold(): Material { return this.foil(0xe0a43a); }
   get blackFoil(): Material { return this.foil(0x2b2a2c); }
   get silver(): Material { return this.foil(0xc7ccd4); }
+  /** the plating of the battle station; `bowl` for its hollow */
+  plates(bowl = false): Material {
+    const key = `plates${bowl}`;
+    if (!this.mats.has(key)) this.mats.set(key, platingMaterial(mirrored, bowl));
+    return this.mats.get(key)!;
+  }
   /** sunlit cells on both sides */
   cells(color: 'blue' | 'gold' | 'black', u: number, v: number): Material {
     const key = `cells${color}${u}/${v}`;
@@ -481,6 +488,23 @@ const BUILD: Record<CraftModel, (k: Kit) => void> = {
       m.lookAt(d.multiplyScalar(5));
     }
   },
+  station(k) {
+    k.add(plating(), k.plates());
+    k.add(blocks(), k.plates());
+    const g = new Group();
+    g.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), AIM);
+    k.root.add(g);
+    k.add(hollow(), k.plates(true), [0, 0, 0], [0, 0, 0], g);
+    k.add(rim(), k.grey, [0, RIM_AT, 0], [Math.PI / 2, 0, 0], g);
+    k.tube(0.03, 0.02, k.dark, [0, RIM_AT - 0.125, 0], [0, 0, 0], 0.024, 32, g);
+    const fire = k.mat(0x0b2a12, 0, 0.4, { emissive: new Color(0x35ff6a), emissiveIntensity: 1.3 });
+    k.tube(0.013, 0.004, fire, [0, RIM_AT - 0.113, 0], [0, 0, 0], 0.013, 24, g);
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      k.tube(0.014, 0.014, k.dark, [0.27 * Math.cos(a), RIM_AT - 0.045, 0.27 * Math.sin(a)], [0, 0, 0], 0.011, 20, g);
+      k.tube(0.006, 0.003, fire, [0.27 * Math.cos(a), RIM_AT - 0.037, 0.27 * Math.sin(a)], [0, 0, 0], 0.006, 12, g);
+    }
+  },
 };
 
 /** How it is held when you arrive, so that its best side shows. */
@@ -531,7 +555,8 @@ export class CraftObject {
     this.kit.weld();
   }
   private fill(): HemisphereLight {
-    const { nearEarthKm } = this.b.craft!;
+    const { nearEarthKm, invented } = this.b.craft!;
+    if (invented) return new HemisphereLight(0x8b93a3, 0x4a4d54, 0.5);
     return new HemisphereLight(0x8fa9d6, 0x46525f, nearEarthKm && nearEarthKm < 1e5 ? 0.75 : 0.6);
   }
 
@@ -579,7 +604,7 @@ export class CraftObject {
   }
 
   update(dt: number): void {
-    this.spin += dt * 0.045;
+    this.spin += dt * (this.b.craft!.invented ? 0.008 : 0.045);
     if (this.kit) this.pointing();
   }
 

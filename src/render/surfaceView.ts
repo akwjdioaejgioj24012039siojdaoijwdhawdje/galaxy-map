@@ -53,6 +53,7 @@ import { Motes, motesFor } from './motes';
 import { Plants } from './plants';
 import type { Post } from './post';
 import { ShipModel } from './ship';
+import { shipOf, SHIPS, type ShipDesign } from './ships';
 import { BEAM_AIR_F, BEAM_AIR_V } from './shipShaders';
 import { Trails } from './trails';
 import { solarMap } from './solarMaps';
@@ -168,7 +169,16 @@ interface Rock extends Member {
   r: number;
 }
 
-/** Standing on a planet, moon or asteroid. The ground is invented to fit what is known; the sky is worked out. */
+const SHIP_PICTURES = import.meta.glob<string>('../assets/ships/*.webp', { eager: true, query: '?inline', import: 'default' });
+const SHIP_KEY = 'galaxy-map.ship';
+const savedShip = (): ShipDesign => {
+  try {
+    return shipOf(localStorage.getItem(SHIP_KEY));
+  } catch {
+    return SHIPS[0];
+  }
+};
+
 const PULL_KEY = 'mouse-inverted';
 const stored = (key: string): boolean => {
   try {
@@ -178,6 +188,7 @@ const stored = (key: string): boolean => {
   }
 };
 
+/** Standing on a planet, moon or asteroid. The ground is invented to fit what is known; the sky is worked out. */
 export class SurfaceView {
   readonly camera = new PerspectiveCamera(FOV, 1, 0.08, 600000);
   private readonly skyCamera = new PerspectiveCamera(FOV, 1, 0.1, 2000);
@@ -495,7 +506,7 @@ export class SurfaceView {
       this.deck = { mesh, height: 0, cover, show };
     }
     this.air = air;
-    this.ship = new ShipModel(u, mat);
+    this.ship = new ShipModel(u, mat, savedShip());
     this.trails = new Trails(u, mat, this.spray);
     this.scene.add(this.ship.group, this.trails.group);
     // two headlights; their beams show where there is air to light up
@@ -698,7 +709,7 @@ export class SurfaceView {
       this.turn.setFromEuler(new Euler(this.pitch, this.yaw, 0, 'YXZ'));
     } else if (this.aboard) {
       this.turn.setFromEuler(new Euler(flight.lookPitch, flight.lookYaw, Math.sin(flight.roll) * 0.3, 'YXZ'));
-      const back = 14.5 + 5 * Math.min(1, flight.speed / 500);
+      const back = (14.5 + 5 * Math.min(1, flight.speed / 500)) * this.ship!.design.back;
       const ship = new Vector3(flight.x, flight.y + 3.6, flight.z);
       const behind = new Vector3(0, 0, 1).applyQuaternion(this.turn);
       let room = back;
@@ -761,7 +772,7 @@ export class SurfaceView {
     s.group.rotation.set(flight.pitch, flight.yaw, flight.roll);
     this.gear += ((flight.state === 'flying' && flight.height > 14 ? 0 : 1) - this.gear) * (1 - Math.exp(-dt * 3));
     const H = flight.ceiling;
-    const rush = this.aboard ? smooth(0.25, 0.7, flight.speed / (H / 18)) : 0;
+    const rush = this.aboard ? smooth(0.25, 0.7, flight.speed / (H / 18) / s.design.speed) : 0;
     s.update(this.throttle, rush * this.air!.density * smooth(0.16 * H, 0.4 * H, flight.y) * (1 - smooth(0.7 * H, 0.95 * H, flight.y)), this.gear);
     const under = this.floor(flight.x, flight.z, flight.y);
     const pixels = (this.renderer.domElement.height / 2) / Math.tan((this.camera.fov * Math.PI) / 360);
@@ -770,7 +781,7 @@ export class SurfaceView {
       this.motes.update(pixels, this.share);
     }
     const thin = 1 - smooth(0.1 * H, 0.6 * H, flight.y);
-    this.trails!.update(clock, s.group, {
+    this.trails!.update(clock, s.group, s.design, {
       thrust: this.aboard ? this.throttle : 0,
       strain: this.aboard && flight.speed > 60 ? smooth(0.25, 0.8, Math.abs(Math.sin(flight.roll)) + 1.4 * Math.abs(flight.lookPitch - flight.pitch)) : 0,
       air: Math.min(1, this.air!.density * 1.4) * thin,
@@ -1730,7 +1741,7 @@ export class SurfaceView {
     const span = this.u.uSpan.value as number;
     const step = 6 * span;
     const [x, z] = [Math.round(this.pos.x / step) * step, Math.round(this.pos.z / step) * step];
-    const key = `${x},${z},${this.tiles!.version}`;
+    const key = `${x},${z},${this.tiles!.version},${this.houses?.version},${this.suburbs?.version}`;
     if (key === this.shadowKey) return;
     this.shadowKey = key;
     const c = this.sunCamera;
@@ -1928,6 +1939,7 @@ export class SurfaceView {
   private backOff = 14.5;
 
   /** The real place you are in, if any. */
+  get onEarth(): boolean { return !!this.earth || !!this.placeId; }
   get placeId(): string | undefined {
     return this.city?.id;
   }
@@ -1979,6 +1991,7 @@ export class SurfaceView {
     });
     const actions = el('div', 'actions');
     actions.append(this.shipButton);
+    if (this.flight) this.flight.ship = this.ship!.design;
     const act = (label: string, does: () => void): HTMLButtonElement => {
       const b = el('button', '', label) as HTMLButtonElement;
       b.addEventListener('click', () => {
@@ -2002,6 +2015,7 @@ export class SurfaceView {
       actions,
       this.shipLine,
       this.skyLine,
+      this.hangar(),
       ...(this.earth ? [this.places()] : place ? [] : factNodes(rows)),
       time,
       ...(matchMedia('(any-pointer: fine)').matches ? [this.mouseChoice()] : []),
@@ -2024,6 +2038,46 @@ export class SurfaceView {
     const { height = 0, floors = 0, none = 0 } = this.city!.data.known;
     const share = (n: number): number => Math.round((100 * n) / Math.max(1, height + floors + none));
     return `Streets, buildings and trees stand where the OpenStreetMap map has them. ${share(height)}% of the buildings have a known height, ${share(floors)}% one worked out from their floors, and ${share(none)}% one guessed from their neighbours. The ground has its real height and its colour from satellite pictures. Windows, doors and most wall colours are made up, and so are the houses more than 1.5 km from the middle. © OpenStreetMap contributors, Overture Maps Foundation. Contains modified Copernicus Sentinel data.`;
+  }
+
+  /** Pick the ship to fly. Each has its own speed. */
+  private hangar(): HTMLElement {
+    const box = el('div', 'choice hangar');
+    box.setAttribute('role', 'radiogroup');
+    box.setAttribute('aria-label', 'Your ship');
+    box.append(el('p', 'name', 'Your ship'));
+    const say = el('p', 'note');
+    const tell = (d: ShipDesign): void => void (say.textContent = `${d.about} Speed: ${d.speed === 1 ? 'the usual' : `${d.speed} times the usual`}.`);
+    for (const d of SHIPS) {
+      const label = el('label');
+      const input = document.createElement('input');
+      input.type = 'radio';
+      input.name = 'ship';
+      input.checked = d === this.ship!.design;
+      if (input.checked) tell(d);
+      input.addEventListener('change', () => {
+        this.ship!.fly(d);
+        this.flight!.ship = d;
+        this.shadowKey = '';
+        tell(d);
+        try {
+          localStorage.setItem(SHIP_KEY, d.id);
+        } catch { /* storage is not allowed here */ }
+        input.blur();
+      });
+      const text = el('span');
+      const picture = document.createElement('img');
+      picture.src = SHIP_PICTURES[`../assets/ships/${d.id}.webp`];
+      picture.alt = '';
+      text.append(picture, el('b', '', d.name));
+      const bar = el('i');
+      bar.style.setProperty('--speed', String(d.speed / 2.2));
+      text.append(bar);
+      label.append(input, text);
+      box.append(label);
+    }
+    box.append(say);
+    return box;
   }
 
   private mouseChoice(): HTMLElement {

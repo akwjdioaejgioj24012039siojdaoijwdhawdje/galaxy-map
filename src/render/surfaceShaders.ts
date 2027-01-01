@@ -1,3 +1,4 @@
+import { TOWN_GLSL } from './houseShapes';
 import { EARTH_GLSL } from './earthShaders';
 import { HEIGHT_GLSL } from './heightMap';
 
@@ -487,13 +488,16 @@ void main() {
   vec2 built = townAt(p.xz);
   {
     // woods, and fields where the land is gentle and not too dry
-    float woods = smoothstep(0.5, 0.56, grain(p.xz / 3300.0, 0.52 + 1.9 * vast) + 0.35 * (mid - 0.5) * f0 + 0.3 * (0.33 - dot(seen, vec3(0.33))) + 0.2 * (wide - 0.5));
+    // from high up the edges blur, and then it all runs together
+    float up = smoothstep(14.0, 120.0, size), blur = 0.03 + 0.12 * up;
+    float woods = smoothstep(0.53 - blur, 0.53 + blur, grain(p.xz / 3300.0, 0.52 + 1.9 * vast) + 0.35 * (mid - 0.5) * f0 + 0.3 * (0.33 - dot(seen, vec3(0.33))) + 0.2 * (wide - 0.5));
+    woods = mix(woods, 0.4, smoothstep(50.0, 230.0, size));
     float tilled = leaf * (1.0 - woods) * (1.0 - smoothstep(0.05, 0.14, steep)) * (1.0 - smoothstep(900.0, 1700.0, p.y)) * smoothstep(3.0, 9.0, p.y) * (1.0 - smoothstep(90.0, 260.0, size)) * smoothstep(0.36, 0.5, grain(p.xz / 14000.0, 0.3 + vast));
     vec4 farm = fields(p.xz, size);
-    col = mix(col, seen * farm.rgb * (0.93 + 0.14 * rough), tilled * mix(0.45, 1.0, smoothstep(60.0, 400.0, dist)));
+    col = mix(col, seen * mix(farm.rgb, vec3(1.05, 1.03, 0.85), 0.3 + 0.6 * up) * (0.93 + 0.14 * rough), tilled * mix(0.45, 1.0, smoothstep(60.0, 400.0, dist)));
     col = mix(col, seen * vec3(0.42, 0.55, 0.42), tilled * farm.a * 0.8);
     float tufts = 0.5 * (grain(mat2(0.8, 0.6, -0.6, 0.8) * p.xz / 71.0, 0.9 + 3.0 * wide) + grain(p.xz / 203.0, 0.1 + 3.0 * big));
-    col = mix(col, seen * vec3(0.62, 0.74, 0.58) * (0.65 + 0.7 * tufts), leaf * woods * (1.0 - bare) * smoothstep(250.0, 900.0, dist));
+    col = mix(col, seen * mix(vec3(0.62, 0.74, 0.58), vec3(0.72, 0.78, 0.68), up) * (0.65 + 0.7 * tufts), leaf * woods * (1.0 - bare) * smoothstep(250.0, 900.0, dist));
     if (built.x > 0.0) {
       town = streets(p.xz, built, size);
       built.x *= 1.0 - smoothstep(0.12, 0.25, steep);
@@ -764,7 +768,12 @@ export const DEPTH_V = /* glsl */ `
 attribute vec4 aLeaf;
 attribute vec2 aWall;
 attribute vec4 aFace;
-varying vec3 vLeaf;
+attribute vec4 aPaint;
+attribute vec4 iPlace;
+attribute vec4 iSize;
+attribute vec4 iWall;
+attribute vec4 iRoof;
+${TOWN_GLSL}varying vec3 vLeaf;
 varying vec2 vWall;
 flat varying float vRail;
 void main() {
@@ -772,6 +781,7 @@ void main() {
   vWall = aWall;
   vRail = step(68.5, aFace.w) * step(aFace.w, 69.5); // a railing: kind 5, made of 4
   vec4 p = vec4(position, 1.0);
+  if (iSize.x > 0.0) p.xyz = iPlace.xyz + town_(position, aFace, aPaint, 1.0);
   #ifdef USE_INSTANCING
   p = instanceMatrix * p;
   #endif

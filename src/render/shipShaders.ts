@@ -2,9 +2,9 @@ import { SHEET_GLSL, STRIPS } from './trimSheet';
 import { HEAD_F, HEAD_V, LIT, SHADOW_F } from './surfaceShaders';
 
 /** Kinds of surface, in the fourth value of aColor. */
-export const [PAINT, LAMP, GLASS, METAL, NOZZLE, CABIN, SCREEN] = [0, 1, 2, 3, 4, 5, 6];
-/** Where the engines end, and how wide they are there. */
-export const ENGINE = { x: 1.78, y: 0.16, z: 4.3, r: 0.37 };
+export const [PAINT, LAMP, GLASS, METAL, NOZZLE, CABIN, SCREEN, GLOW] = [0, 1, 2, 3, 4, 5, 6, 7];
+/** The Kestrel's engines: its paint follows them. */
+const ENGINE = { x: 1.78 };
 
 const n = (v: number): string => v.toFixed(3);
 
@@ -68,7 +68,9 @@ ${HEAD_F}
 ${SHADOW_F}
 ${LIT}
 ${PBR}
-uniform float uThrust, uHeat, uTime;
+uniform float uThrust, uHeat, uTime, uLivery; // uLivery: 1 on the Kestrel
+uniform vec4 uEngines[4]; // the middle of their ends, and how wide
+uniform vec3 uFire;
 varying float vOpen;
 varying vec3 vP;
 varying vec3 vN;
@@ -94,6 +96,10 @@ ${SHEET_GLSL}void main() {
   float px = max(length(fwidth(vO)), 1e-4);
   float near = 1.0 - smoothstep(0.008, 0.06, px);
   vec3 col = vColor.rgb;
+  // the engine nearest to here
+  vec4 eng = uEngines[0];
+  for (int i = 1; i < 4; i++) if (distance(vO.xy, uEngines[i].xy) < distance(vO.xy, eng.xy)) eng = uEngines[i];
+  vec2 off = vO.xy - eng.xy;
   float rough = 0.6, metalness = 0.0, coat = 0.0, strip = 0.0;
   // seams, rivets and small lids come from the sheet that all metal skin here shares; it is read before anything branches
   vec4 big = sheetAt(flat_ * vec2(0.115, 0.275), ${n(STRIPS.plates[0])}, ${n(STRIPS.plates[1] - STRIPS.plates[0])});
@@ -109,12 +115,12 @@ ${SHEET_GLSL}void main() {
     red_ += band(side, 3.9, 4.0, px) * step(0.5, a.y);
     red_ += band(vO.z, 1.5, 2.1, px) * step(1.15, side) * step(side, 2.45) * step(-0.45, vO.y);
     float trim = band(vO.z, 2.2, 2.28, px) * step(1.15, side) * step(side, 2.45) + band(vO.z, -4.27, -4.19, px) * step(side, 0.8);
-    col = mix(col, red, clamp(red_, 0.0, 1.0) * light_);
-    col = mix(col, vec3(0.1), clamp(trim, 0.0, 1.0) * light_);
+    col = mix(col, red, clamp(red_, 0.0, 1.0) * light_ * uLivery);
+    col = mix(col, vec3(0.1), clamp(trim, 0.0, 1.0) * light_ * uLivery);
     // flaps on the trailing edge of the wings
-    float hinge = band(vO.z - 0.3 * side, 1.78, 1.83, px * 0.5 + 0.004) * step(1.9, side) * step(side, 4.4) * step(0.5, a.y);
+    float hinge = band(vO.z - 0.3 * side, 1.78, 1.83, px * 0.5 + 0.004) * step(1.9, side) * step(side, 4.4) * step(0.5, a.y) * uLivery;
     // vents on top of the engines
-    float vent = step(0.75, vNo.y) * band(vO.z, 2.55, 3.35, 0.01) * step(abs(abs(vO.x) - ${n(ENGINE.x)}), 0.4) * light_;
+    float vent = step(0.75, vNo.y) * band(vO.z, 2.55, 3.35, 0.01) * step(abs(abs(vO.x) - ${n(ENGINE.x)}), 0.4) * light_ * uLivery;
     float some = step(0.86, big.a); // small plates on some of the big ones only
     float shut = 1.0 - smoothstep(0.14, 0.34, big.a);
     float seam = max(max(shut, hinge), (1.0 - smoothstep(0.14, 0.34, fine.a)) * 0.35 * some) * (1.0 - vent);
@@ -142,18 +148,19 @@ ${SHEET_GLSL}void main() {
     // glowing strips along the sides and round the engines, brighter when it's dark
     strip = band(vO.y, 0.005, 0.035, px * 0.6) * band(vO.z, -3.1, 1.3, 0.02) * step(side, 1.3) * step(0.8, a.x) * step(0.03, fract(vO.z * 1.4));
     strip += band(vO.z, -0.24, -0.16, px * 0.6) * step(1.2, side) * step(side, 2.5) * (1.0 - light_);
+    strip *= uLivery;
     // the floor of the cockpit
     vec2 in_ = vec2(side / 0.47, (vO.z + 1.75) / 1.6);
-    if (dot(in_, in_) < 1.0 && a.y > 0.6 && vO.y > 0.3) { col = vec3(0.022); rough = 0.85; coat = 0.0; metalness = 0.0; strip = 0.0; }
+    if (uLivery > 0.5 && dot(in_, in_) < 1.0 && a.y > 0.6 && vO.y > 0.3) { col = vec3(0.022); rough = 0.85; coat = 0.0; metalness = 0.0; strip = 0.0; }
   } else if (metal > 0.5) {
-    float ribs = 0.5 + 0.5 * cos(atan(vO.y - ${n(ENGINE.y)}, abs(vO.x) - ${n(ENGINE.x)}) * 18.0);
-    float tail = smoothstep(3.25, 4.3, vO.z) * step(1.2, abs(vO.x)) * step(abs(vO.x), 2.4);
-    col *= mix(1.0, 0.55 + 0.6 * smoothstep(0.1, 0.5, ribs), tail);
-    // steel turns straw, then blue, with heat
-    col *= mix(vec3(1.0), mix(vec3(1.05, 0.82, 0.55), vec3(0.55, 0.62, 0.95), smoothstep(0.45, 0.95, tail)), tail);
+    float tail = smoothstep(eng.z - 1.5, eng.z, vO.z) * step(length(off), eng.w * 2.0);
+    // soot in the gaps, and steel that turned straw and then blue with heat
+    float soot = texture(uNoise, vec3(atan(off.y, off.x) * 0.9, length(off), vO.z * 0.25)).r;
+    col *= mix(1.0, 0.5 + 0.55 * soot, tail);
+    col *= mix(vec3(1.0), mix(vec3(1.0, 0.84, 0.64), vec3(0.74, 0.74, 0.8), smoothstep(0.5, 1.0, tail)), tail);
     metalness = 1.0;
     col = min(col * 1.75, 1.0);
-    rough = mix(0.24, 0.42, tail);
+    rough = vColor.r < 0.03 ? 0.06 : mix(0.26, 0.5, tail);
   } else if (kind > 4.5 && kind < 5.5) {
     rough = 0.45;
   }
@@ -174,19 +181,25 @@ ${SHEET_GLSL}void main() {
   }
   c += vec3(0.25, 0.75, 1.0) * strip * mix(1.6, 0.55, dayLight());
   // the light of the cockpit, and of the engines on what is near them
-  vec3 to = vec3((abs(vO.x) - ${n(ENGINE.x)}) , vO.y - ${n(ENGINE.y)}, vO.z - ${n(ENGINE.z + 0.35)});
-  c += col * vec3(0.3, 0.6, 1.0) * uThrust * 0.9 / (0.35 + 3.0 * dot(to, to)) * step(0.0, dot(to, to));
-  if (kind > 5.5) {
+  vec3 to = vO - vec3(eng.xy, eng.z + 0.35);
+  c += col * uFire * uThrust * 0.9 / (0.35 + 3.0 * dot(to, to));
+  if (kind > 6.5) c = vColor.rgb * 1.3;
+  else if (kind > 5.5) {
     // screens in the cockpit: lines of text and a moving trace
     vec2 q = vec2(vO.x * 90.0, vO.y * 160.0);
     float text_ = step(0.45, cell(floor(q))) * step(0.3, fract(q.y)) * step(0.35, cell(vec2(floor(q.y), floor(uTime * 0.7))));
     c = vColor.rgb * (0.3 + 1.1 * text_);
   } else if (kind > 3.5 && kind < 4.5) {
-    // inside the engine: dark at the lip, white hot at the back
-    float deep = 1.0 - smoothstep(3.45, ${n(ENGINE.z)}, vO.z);
-    float swirl = 0.95 + 0.05 * sin(atan(vO.y - ${n(ENGINE.y)}, abs(vO.x) - ${n(ENGINE.x)}) * 9.0 + uTime * 9.0);
-    float hot = 0.25 + 0.75 * uThrust;
-    c = vec3(0.05, 0.05, 0.055) + (vec3(0.12, 0.4, 1.0) * deep * 1.5 + vec3(0.8, 0.9, 1.0) * deep * deep * deep * deep) * hot * swirl;
+    // inside the engine: a dark wall with ribs, rings that hold the flame, and the glow of its heart
+    float out_ = length(off) / eng.w, turn = atan(off.y, off.x);
+    float deep = smoothstep(eng.z, eng.z - 0.85, vO.z);
+    float hot = 0.16 + 0.84 * uThrust, swirl = 0.92 + 0.08 * sin(turn * 9.0 + uTime * 9.0);
+    float rings = band(out_, 0.3, 0.36, 0.02) + band(out_, 0.56, 0.62, 0.02);
+    float spokes = step(0.9, cos(turn * 8.0)) * step(0.16, out_) * step(out_, 0.66);
+    float heart = deep * exp(-out_ * out_ * 2.2);
+    c = vec3(0.035, 0.034, 0.036) * (0.6 + 0.6 * step(0.5, fract(turn * 3.8197))) * (0.4 + 0.6 * dayLight());
+    c += (uFire * (1.1 * heart + 0.35 * deep * (0.4 + 0.6 * step(0.5, fract(turn * 3.8197)))) + mix(uFire, vec3(1.0), 0.7) * 1.3 * pow(heart, 4.0)) * hot * swirl;
+    c *= 1.0 - 0.65 * step(0.98, deep) * clamp(rings + spokes, 0.0, 1.0) * (1.0 - 0.6 * uThrust);
   } else if (kind > 0.5 && kind < 1.5) {
     // wing-tip lamps wink
     float wink = vO.z > 0.0 ? 0.35 + 1.4 * smoothstep(0.8, 0.95, sin(uTime * 3.4 + step(0.0, vO.x) * 3.14)) : 1.0;
@@ -254,6 +267,7 @@ export const PLUME_F = /* glsl */ `
 #include <common>
 #include <logdepthbuf_pars_fragment>
 uniform float uThrust, uTime;
+uniform vec3 uFire;
 varying float vAlong, vEdge;
 void main() {
   float beat = 0.9 + 0.1 * sin(uTime * 61.0 + vAlong * 9.0);
@@ -261,7 +275,7 @@ void main() {
   float gems = 1.0 + 0.9 * pow(0.5 + 0.5 * cos(vAlong * 46.0 - 0.6), 3.0) * (1.0 - smoothstep(0.0, 0.5, vAlong));
   float body = vEdge * vEdge;
   float a = pow(1.0 - vAlong, 1.7) * (0.1 + 0.9 * body) * beat * gems * smoothstep(0.0, 0.25, uThrust);
-  vec3 c = mix(vec3(0.12, 0.35, 1.0), vec3(0.75, 0.9, 1.0), body * body * (1.0 - vAlong));
+  vec3 c = mix(uFire * 0.9, mix(uFire, vec3(1.0), 0.72), body * body * (1.0 - vAlong));
   gl_FragColor = vec4(c * a, a);
   #include <logdepthbuf_fragment>
 }

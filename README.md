@@ -25,7 +25,7 @@ A 3D map of the Milky Way, and of the galaxies around it, that runs in the brows
 | Surfaces of 8 more moons (Deimos, Mimas, Proteus and Uranus's five) | **Generated**; the moons are real |
 | Every other planet's surface | **Generated** from size, mass, temperature and star |
 
-Fly a ship down through the clouds to any rocky world, land, walk around and take off again. Worlds with air have weather, and worlds that might support life have invented plants. From the ground, the stars, the size of the sun and the moons or planets in the sky are worked out from real positions; what the ground looks like is generated. Water mirrors the shore and the sky, ice shines, and the ship has headlights for the night.
+Fly a ship down through the clouds to any rocky world, land, walk around and take off again. Worlds with air have weather, and worlds that might support life have invented plants. From the ground, the stars, the size of the sun and the moons or planets in the sky are worked out from real positions; what the ground looks like is generated. Five ships to fly, each with its own speed: pick one under "Your ship" in the panel. Water mirrors the shore and the sky, ice shines, and the ship has headlights for the night.
 
 Things to try:
 
@@ -38,7 +38,7 @@ Things to try:
 Only the stars that look brightest from where you are get drawn: about 100,000 real ones at once, and at most 50,000 invented ones. Others come up as you move.
 - **Satellites:** they are around the Earth all the time; "Hide satellites" takes them away. Click a dot, or press "Find a satellite".
 - **Voyager 1 and 2**, both Pioneers and New Horizons are marked where they are in space. Click one to see it up close.
-- **Voyager**, the space station, Hubble and others are in the search box and under "Spacecraft" in the Solar System.
+- **Voyager**, the space station, Hubble and others are in the search box and under "Spacecraft" in the Solar System. The Death Star is there too, next to the Earth. It is invented, of course.
 - **Black holes** up close bend the real sky around them. "Fall in" does what it says.
 - **Nebulae** can be flown through, by hand or with "Fly through it".
 - **"Blow it up"** or **"See how it ends"** on a star plays the end of its life and shows what is left. How it ends follows from its brightness and heat; the look of the explosion is invented.

@@ -1,5 +1,6 @@
 import { HEAD_F, HEAD_V, LIT, SHADOW_F } from './surfaceShaders';
 import { EARTH_GLSL } from './earthShaders';
+import { TOWN_GLSL } from './houseShapes';
 import { SUBURB } from './townHouses';
 
 /** Real places: the ground from maps and satellite pictures, and the buildings on it. Metres from the middle, x to the east and z to the south. */
@@ -147,6 +148,7 @@ attribute vec4 iSize;  // width, height, depth, height of the roof
 attribute vec4 iWall;  // colour, and a number of its own
 attribute vec4 iRoof;  // colour, and what the walls are
 uniform float uReach;
+${TOWN_GLSL}
 #endif
 #ifdef USE_INSTANCING
 attribute float aTint;
@@ -179,32 +181,34 @@ void main() {
   #endif
   #ifdef TOWN
   {
-    float a = iPlace.w, up = position.y, top = max(up - 1.0, 0.0);
+    float up = position.y;
     // houses rise out of the ground as you come near
     float grown = 1.0 - smoothstep(0.78 * uReach, uReach, distance(iPlace.xz, uEye.xz));
     #ifdef BEYOND
     grown = 1.0 - grown; // nearer than this the real trees stand
     #endif
-    vec3 p = vec3(position.x * iSize.x, (min(up, 1.0) * iSize.y + top * iSize.w) * grown, position.z * iSize.z);
-    float foot = step(up, 0.001) * step(0.01, iSize.w);
-    p.y -= 2.5 * foot + 3.0 * (1.0 - step(0.001, grown));
-    mat2 turn = mat2(cos(a), -sin(a), sin(a), cos(a));
-    vP = iPlace.xyz + vec3(0.0, p.y, 0.0);
-    vP.xz += turn * p.xz;
-    vec3 m = vN / vec3(iSize.x, max(vN.y > 0.01 && abs(vN.z) > 0.01 ? iSize.w * grown : 1.0, 0.01), iSize.z);
+    vP = iPlace.xyz + town_(position, aFace, aPaint, grown);
+    mat2 turn = mat2(cos(iPlace.w), -sin(iPlace.w), sin(iPlace.w), cos(iPlace.w));
+    vec3 m = vN / vec3(iSize.x, max(vN.y > 0.01 && length(vN.xz) > 0.01 ? iSize.w * grown : 1.0, 0.01), iSize.z);
     m.xz = turn * m.xz;
     vN = normalize(m);
     vSeed = iWall.a;
-    if (aFace.w < 80.0) {
+    if (mod(aFace.w, 8.0) < 0.5) {
       bool roof = aFace.w > 7.5;
       float what = floor(iRoof.a * 255.0 + 0.5);
       vKind = roof ? 8.0 : what;
       vPaint = roof ? iRoof.rgb : iWall.rgb;
-      float w = abs(aFace.x) > abs(aFace.z) ? iSize.z : iSize.x;
+      float w = (abs(aFace.x) > abs(aFace.z) ? iSize.z : iSize.x) * aWall.y; // part of the side
       // whole windows only
       float cell = what == 2.0 ? 1.6 + 1.4 * fract(vSeed * 7.0) : 2.5 + 1.3 * fract(vSeed * 5.0);
-      vWall = vec2(aWall.x * max(1.0, floor(w / cell + 0.5)) * cell, up * iSize.y - 2.5 * foot);
+      vWall = vec2(aWall.x * max(1.0, floor(w / cell + 0.5)) * cell, up * iSize.y + (aPaint.g - 128.0 / 255.0) * 12.75 - 2.5 * step(up, 0.001));
       if (up > 1.001) vWall.y = iSize.y + 0.3;
+    } else if (aFace.w < 80.0) {
+      // small parts: paler than the wall, like the roof, brick, concrete, white, dark, wood, like the wall
+      float c = floor(aWall.x + 0.5), some = fract(vSeed * 29.0);
+      vPaint = aFace.w > 60.0 ? vec3(0.1, 0.1, 0.11) : c < 0.5 ? mix(iWall.rgb, vec3(0.7, 0.68, 0.64), 0.35) : c < 1.5 ? iRoof.rgb : c < 2.5 ? vec3(0.42, 0.24, 0.18) : c < 3.5 ? vec3(0.47, 0.46, 0.44) : c < 4.5 ? vec3(0.62, 0.62, 0.6) : c < 5.5 ? vec3(0.06, 0.07, 0.085)
+        : c < 6.5 ? (some < 0.3 ? vec3(0.3, 0.19, 0.12) : some < 0.55 ? vec3(0.12, 0.24, 0.2) : some < 0.8 ? vec3(0.38, 0.1, 0.08) : vec3(0.14, 0.2, 0.34)) : iWall.rgb;
+      if (aFace.w < 60.0) vWall = vec2(3.0);
     } else {
       vPaint = aFace.w > 110.0 ? vec3(0.27, 0.21, 0.15) : iWall.rgb; // trunk, crown
       // a crown is round, however few corners it has
@@ -304,7 +308,12 @@ void main() {
       float curl = 1.0 - smoothstep(0.012 - e, 0.012 + e, abs(length(vec2(f, mod(vWall.y, 0.31) - 0.155)) - 0.05));
       bars = max(bars, vSeed > 0.5 ? curl : 0.0);
       float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-      if (mix(bars, 0.36, smoothstep(0.03, 0.08, e)) < mix(0.5, grain, smoothstep(0.03, 0.08, e))) discard;
+      #ifdef TOWN
+      float thin_ = 0.36 * (1.0 - smoothstep(0.04, 0.08, e)); // too far to see: gone, instead of a pattern of dots
+      #else
+      float thin_ = 0.36;
+      #endif
+      if (mix(bars, thin_, smoothstep(0.03, 0.08, e)) < mix(0.5, grain, smoothstep(0.03, 0.08, e))) discard;
       if (!gl_FrontFacing) n = -n;
       shine = 0.4;
     } else if (mat_ == 1.0) { shine = 1.0; gloss = 0.28; mirror = 0.3; }

@@ -1,5 +1,6 @@
 import { CustomBlending, DoubleSide, DynamicDrawUsage, BufferAttribute, BufferGeometry, Group, Mesh, OneFactor, OneMinusSrcAlphaFactor, Points, Vector2, Vector3, type Color, type IUniform, type Object3D, type ShaderMaterial } from 'three';
-import { BLAST_F, BLAST_V, ENGINE, TRAIL_F, TRAIL_V } from './shipShaders';
+import type { ShipDesign } from './ships';
+import { BLAST_F, BLAST_V, TRAIL_F, TRAIL_V } from './shipShaders';
 
 type Make = (v: string, f: string, extra: object) => ShaderMaterial;
 
@@ -149,16 +150,20 @@ export class Trails {
   private readonly floor: IUniform<number> = { value: 0 };
   private time = 0;
 
+  private design: ShipDesign | null = null;
+  private readonly fire = new Vector3();
+  private readonly width = new Vector2(0.37, 0.95);
+
   constructor(uniforms: Record<string, IUniform>, make: Make, dust: Color) {
-    const ribbon = (r: number, g: number, b: number, from: number, to: number): ShaderMaterial =>
+    const ribbon = (tint: Vector3, width: Vector2): ShaderMaterial =>
       make(TRAIL_V, TRAIL_F, {
-        uniforms: { ...uniforms, uTint: { value: new Vector3(r, g, b) }, uWidth: { value: new Vector2(from, to) } },
+        uniforms: { ...uniforms, uTint: { value: tint }, uWidth: { value: width } },
         transparent: true, depthWrite: false, side: DoubleSide, blending: CustomBlending, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor,
       });
-    const hot = ribbon(0.16, 0.45, 1, ENGINE.r, 0.95);
-    const tip = ribbon(0.8, 0.9, 1, 0.05, 0.5);
-    this.engines = [new Ribbon(hot), new Ribbon(hot)];
-    this.tips = [new Ribbon(tip), new Ribbon(tip)];
+    const hot = ribbon(this.fire, this.width);
+    const tip = ribbon(new Vector3(0.8, 0.9, 1), new Vector2(0.05, 0.5));
+    this.engines = Array.from({ length: 4 }, () => new Ribbon(hot));
+    this.tips = Array.from({ length: 4 }, () => new Ribbon(tip));
     this.dust = { value: dust };
     this.blast = new Blast(make(BLAST_V, BLAST_F, { uniforms: { ...uniforms, uDust: this.dust, uPixels: this.pixels, uGround: this.floor }, transparent: true, depthWrite: false }));
     this.group.add(...this.engines.map((r) => r.mesh), ...this.tips.map((r) => r.mesh), this.blast.points);
@@ -170,7 +175,13 @@ export class Trails {
   }
 
   /** `strain` 0..1: how hard the wings work. `air` 0..1: how thick the air is. `low`: engines' push on the ground, 0..1. */
-  update(dt: number, ship: Object3D, s: { thrust: number; strain: number; air: number; low: number; ground: number; pixels: number; dust: Color }): void {
+  update(dt: number, ship: Object3D, design: ShipDesign, s: { thrust: number; strain: number; air: number; low: number; ground: number; pixels: number; dust: Color }): void {
+    if (design !== this.design) {
+      this.design = design;
+      this.fire.set(...design.fire);
+      this.width.set(design.engines[0][3], design.engines[0][3] * 2.5);
+      this.clear();
+    }
     this.pixels.value = s.pixels;
     this.floor.value = s.ground;
     if (!(dt > 0)) return;
@@ -182,12 +193,8 @@ export class Trails {
     if (!(step < 200 + dt * 8000)) this.clear();
     const [vx, vz] = step < 200 ? [(at.x - this.last.x) / dt, (at.z - this.last.z) / dt] : [0, 0];
     this.last.copy(at);
-    [-1, 1].forEach((side, i) => {
-      this.p.set(side * ENGINE.x, ENGINE.y, ENGINE.z + 0.1).applyMatrix4(ship.matrixWorld);
-      this.engines[i].add(this.p, this.time, dt, s.thrust, s.thrust * s.air * 0.4);
-      this.p.set(side * 4.76, -0.32, 4).applyMatrix4(ship.matrixWorld);
-      this.tips[i].add(this.p, this.time, dt, 0.12 * s.thrust, s.strain * Math.min(1, s.air * 1.6));
-    });
+    design.engines.forEach(([x, y, z], i) => this.engines[i].add(this.p.set(x, y, z + 0.1).applyMatrix4(ship.matrixWorld), this.time, dt, s.thrust, s.thrust * s.air * 0.4));
+    design.tips.forEach(([x, y, z], i) => this.tips[i].add(this.p.set(x, y, z).applyMatrix4(ship.matrixWorld), this.time, dt, 0.12 * s.thrust, s.strain * Math.min(1, s.air * 1.6)));
     this.dust.value = s.dust;
     this.blast.update(dt, s.low, at.x, s.ground, at.z, vx, vz);
   }

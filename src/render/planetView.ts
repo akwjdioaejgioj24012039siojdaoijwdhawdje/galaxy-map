@@ -12,7 +12,7 @@ import { isVoyager } from '../core/voyage';
 import { CraftObject, mirrorSpace } from './craft';
 import { EarthOrbit, goesRound } from './earthOrbit';
 import { loadSatellites, type Satellites } from '../data/satellites';
-import { CRAFT_DAY, SITES } from '../data/spacecraft';
+import { CRAFT_DAY, lowOrbit, SITES } from '../data/spacecraft';
 import { EARTH_PLACES } from '../data/places';
 import { LandingSites } from './landingSites';
 import { solarMap } from './solarMaps';
@@ -137,7 +137,7 @@ const LIGHT_HOURS_PER_AU = 0.138612;
 /** Panel content for a spacecraft. */
 function describeCraft(b: SmallBody, c: NonNullable<SmallBody['craft']>): PlanetInfo {
   const row = (label: string, value: string, more = false): InfoRow => ({ label, value, gen: false, ...(more && { more }) });
-  const rows = [row('Launched', c.launched), row('Now', c.state)];
+  const rows = [row(c.invented ? 'Built' : 'Launched', c.launched), row('Now', c.state)];
   const away = c.away;
   if (away) {
     const h = away.au * LIGHT_HOURS_PER_AU;
@@ -149,7 +149,8 @@ function describeCraft(b: SmallBody, c: NonNullable<SmallBody['craft']>): Planet
     );
   } else if (c.nearEarthKm) {
     const a = EARTH_KM + c.nearEarthKm;
-    if (c.nearEarthKm < 1e5) rows.push(row('Height', `about ${c.nearEarthKm.toLocaleString('en-US')} km`), row('Goes round the Earth in', b.name === 'Vanguard 1' ? '132 minutes' : goesRound((2 * Math.PI * Math.sqrt(a ** 3 / 398600.44)) / 86400)));
+    if (c.invented) rows.push(row('Distance from the Earth', `${c.nearEarthKm.toLocaleString('en-US')} km`));
+    else if (c.nearEarthKm < 1e5) rows.push(row('Height', `about ${c.nearEarthKm.toLocaleString('en-US')} km`), row('Goes round the Earth in', b.name === 'Vanguard 1' ? '132 minutes' : goesRound((2 * Math.PI * Math.sqrt(a ** 3 / 398600.44)) / 86400)));
     else rows.push(row('Distance from the Earth', '1.5 million km, about 4 times as far as the Moon'));
   } else {
     rows.push(row('Goes round the Sun in', `${Math.round(periodDays(b)!)} days`), row('Closest to the Sun', `${Number((b.q * 149.6).toPrecision(3))} million km`));
@@ -158,9 +159,9 @@ function describeCraft(b: SmallBody, c: NonNullable<SmallBody['craft']>): Planet
   return {
     title: b.name,
     source: b.about,
-    generated: false,
+    generated: !!c.invented,
     rows,
-    note: `Built from drawings and photos; the small parts are simplified${away ? `. Distance and direction are those of ${CRAFT_DAY}` : ''}`,
+    note: c.invented ? 'The Death Star comes from the Star Wars films. This one was modelled from scratch for the map' : `Built from drawings and photos; the small parts are simplified${away ? `. Distance and direction are those of ${CRAFT_DAY}` : ''}`,
   };
 }
 
@@ -292,17 +293,21 @@ export class PlanetView {
       this.scene.add(this.tail.points);
     }
     this.toStar.copy(toStar).normalize();
+    // where the invented one hangs is ours to pick: with the Sun on its face, and the Earth behind its shoulder
+    if (small?.craft?.invented) toStar = this.toStar.set(-viewDir.x, 0, -viewDir.z).normalize().applyAxisAngle(new Vector3(0, 1, 0), 1.2).setY(0.45).normalize().clone();
     this.name = moon?.name ?? p.name;
     this.small = small ?? null;
     this.maxDistance = 40;
-    this.minDistance = 1.15;
+    this.minDistance = small?.craft?.invented ? 1.3 : 1.15;
     const near = small?.craft?.nearEarthKm;
     if (near) {
       // the Earth: right below, or for Webb a small ball next to the Sun
-      const low = near < 1e5;
-      const parent = new PlanetObject('temperate-rocky', planetSeed('Earth'), { solarName: 'Earth', segments: low ? 256 : 48, detail: 1 });
+      const invented = !!small?.craft?.invented;
+      const low = lowOrbit(small?.craft);
+      const parent = new PlanetObject('temperate-rocky', planetSeed('Earth'), { solarName: 'Earth', segments: low ? 256 : invented ? 128 : 48, detail: 1 });
       parent.group.scale.setScalar(low ? PARENT_DIST : (PARENT_DIST * EARTH_KM) / near);
       if (low) parent.group.position.set(viewDir.x, 0, viewDir.z).normalize().multiplyScalar(0.34).setY(-1).normalize().multiplyScalar((PARENT_DIST * (EARTH_KM + near)) / EARTH_KM);
+      else if (invented) parent.group.position.set(viewDir.x, 0, viewDir.z).normalize().applyAxisAngle(new Vector3(0, 1, 0), 0.5).setY(0.14).normalize().multiplyScalar(PARENT_DIST);
       else parent.group.position.copy(toStar).applyAxisAngle(new Vector3(0, 1, 0), 0.2).normalize().multiplyScalar(PARENT_DIST);
       this.toStar.y += low ? 0.55 : 0;
       this.toStar.normalize();
@@ -651,7 +656,7 @@ export class PlanetView {
     this.orbit?.frame(dt);
     this.planet?.update(dt, time, this.orbit ? 0 : this.sites?.open ? 0 : 0.035);
     this.parent?.update(dt, time, this.small?.craft ? 0.004 : 0.01);
-    if (this.small?.craft?.nearEarthKm && this.small.craft.nearEarthKm < 1e5 && this.parent) this.parent.group.rotation.x += dt * 0.004;
+    if (lowOrbit(this.small?.craft) && this.parent) this.parent.group.rotation.x += dt * 0.004;
     this.star?.update(time);
     this.tail?.update(this.away, this.along, 1, time, this.renderer.domElement.height / 2 / Math.tan((this.camera.fov * Math.PI) / 360));
     // the moons stand still while one of them is being zoomed in on
@@ -692,7 +697,7 @@ export class PlanetView {
       if (this.satellitesOn) extra('Find a satellite', () => void this.showSatellites());
     }
     if (isVoyager(this.small?.name ?? '')) extra('Follow its route', () => this.handlers.onRoute(this.small!.name));
-    if (craft?.nearEarthKm && craft.nearEarthKm < 1e5) extra('See all the satellites', () => {
+    if (lowOrbit(craft)) extra('See all the satellites', () => {
       this.wantSatellites = true;
       this.handlers.onVisit('Earth');
     });
