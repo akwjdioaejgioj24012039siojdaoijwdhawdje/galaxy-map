@@ -4,7 +4,7 @@ import { houseShapes } from '../render/houseShapes';
 import { crown, plot } from '../render/townHouses';
 import { lookOf } from './lands';
 import { FAR_TOWNS, NEAR_TOWNS, ROUND, type LiveMap, type TownTile } from './liveMap';
-import type { Chunk } from './worker';
+import type { Chunk } from './pack';
 
 /** The real houses round you, put on the ground of this piece of land. */
 

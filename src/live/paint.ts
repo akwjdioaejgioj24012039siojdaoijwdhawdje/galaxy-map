@@ -35,7 +35,7 @@ function landOf(layer: string, f: Feature): string | null {
   const [a, b] = [String(f.facts.subtype ?? ''), String(f.facts.class ?? '')];
   if (layer === 'water') return f.facts.is_intermittent ? null : b === 'swimming_pool' ? 'pool' : 'water';
   if (layer === 'land_cover') return a === 'urban' ? 'town' : a === 'snow' ? 'ice' : a === 'forest' ? 'cover' : a === 'mangrove' ? 'wood' : a === 'wetland' ? 'marsh' : a === 'crop' ? 'crop' : a === 'shrub' ? 'bush' : a === 'grass' ? 'green' : null;
-  if (layer === 'land') return /forest|wood|tree/.test(a + b) ? 'wood' : a === 'glacier' ? 'ice' : a === 'wetland' ? 'marsh' : a === 'sand' || b === 'beach' || b === 'sand' ? 'sand' : a === 'grass' ? 'meadow' : a === 'shrub' ? 'scrub' : b === 'bare_rock' || b === 'scree' || b === 'shingle' ? 'rock' : null;
+  if (layer === 'land') return /forest|wood|tree/.test(a + b) ? 'wood' : a === 'glacier' ? 'ice' : a === 'wetland' ? 'marsh' : b === 'beach' ? 'sand' : a === 'sand' || b === 'sand' ? 'dunes' : a === 'grass' ? 'meadow' : a === 'shrub' ? 'scrub' : b === 'bare_rock' || b === 'scree' || b === 'shingle' ? 'rock' : null;
   if (layer === 'infrastructure') return b === 'runway' || b === 'taxiway' ? 'runway' : b === 'apron' ? 'apron' : a === 'transit' && b === 'parking' ? 'parking' : b === 'pier' || b === 'breakwater' || b === 'quay' ? 'pier' : null;
   switch (a) {
     case 'agriculture': return b === 'farmyard' ? 'yard' : b === 'meadow' ? 'meadow' : 'farm';
@@ -109,7 +109,7 @@ const WATER = 'rgb(58,98,128)';
 /** colour and how much of it covers the land, from the bottom up */
 const FILLS: readonly (readonly [string, string, number])[] = [
   ['crop', '', 1], ['bush', '112,116,76', 0.25], ['green', '118,126,72', 0.3], ['cover', '58,74,40', 0.5], ['town', '', 1], ['farm', '', 1], ['meadow', '118,128,66', 0.55], ['scrub', '106,106,64', 0.5], ['marsh', '92,104,70', 0.5],
-  ['rock', '146,138,126', 0.5], ['sand', '204,186,146', 0.85], ['ice', '232,238,244', 0.95], ['orchard', '92,106,52', 0.6], ['yard', '150,138,116', 0.6],
+  ['rock', '146,138,126', 0.5], ['sand', '204,186,146', 0.85], ['dunes', '204,180,134', 0.34], ['ice', '232,238,244', 0.95], ['orchard', '92,106,52', 0.6], ['yard', '150,138,116', 0.6],
   ['campus', '140,138,122', 0.55], ['works', '140,136,130', 0.75], ['centre', '148,144,136', 0.75], ['wood', '52,70,36', 0.82], ['park', '96,116,54', 0.72], ['lawn', '104,134,58', 0.8],
   ['square', '168,160,146', 0.8], ['pitch', '98,126,66', 0.75], ['apron', '150,150,146', 0.9], ['parking', '108,107,106', 0.8],
 ];
@@ -313,7 +313,7 @@ export function homes(g: Board, px: number, w: Window, sheets: readonly Sheet[])
   });
   each((s, unit) => {
     g.fillStyle = g.strokeStyle = '#000';
-    for (const k of ['water', 'wood', 'park', 'lawn', 'pitch', 'square', 'runway', 'apron', 'parking', 'pool', 'works', 'campus', 'farm', 'meadow', 'orchard', 'sand', 'ice', 'marsh']) {
+    for (const k of ['water', 'wood', 'park', 'lawn', 'pitch', 'square', 'runway', 'apron', 'parking', 'pool', 'works', 'campus', 'farm', 'meadow', 'orchard', 'sand', 'dunes', 'ice', 'marsh']) {
       const p = s.fills.get(k);
       if (p) g.fill(p, 'nonzero');
     }
@@ -380,7 +380,7 @@ export function mask(g: Board, px: number, w: Window, sheets: readonly Sheet[]):
         g.lineWidth = (l.width + 2) * unit;
         g.stroke(l.path);
       }
-      for (const k of ['pitch', 'square', 'runway', 'apron', 'parking', 'pool', 'works', 'centre', 'sand']) {
+      for (const k of ['pitch', 'square', 'runway', 'apron', 'parking', 'pool', 'works', 'centre', 'sand', 'dunes']) {
         const p = s.fills.get(k);
         if (p) g.fill(p, 'nonzero');
       }

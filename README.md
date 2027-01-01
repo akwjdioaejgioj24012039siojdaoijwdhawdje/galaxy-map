@@ -106,6 +106,7 @@ answered `.bin` requests with HTTP 415 when checked.
 - **Few draw calls.** All ground tiles lie in two batches, plants and rocks are instanced, and the hundreds of parts of a spacecraft are welded together by material.
 - **Less detail farther away.** Ground tiles get coarser, far rocks have fewer triangles, and far trees are flat pictures of themselves made when you land (`src/render/impostors.ts`).
 - **Cities from far away.** Towns you have not reached yet are simple blocks, those you face first (`src/render/skyline.ts`), and a city goes to the graphics card in small parts before it is shown.
+- **Cities built in Rust.** Real buildings are read from the map and turned into walls and roofs by a small Rust program (`city/`), beside the page. On five city tiles it took 5 to 8 times less time than the same work in TypeScript, which stays in as a fallback. The ready program is `src/live/city.wasm`; after a change in `city/`, run `sh city/build.sh`.
 - **Baked light.** How much sky each hollow in the ground sees is worked out once, when a tile is made. In cities, how much sky each street and wall sees and the long shadows of all buildings are kept in two pictures, drawn again only when the sun or you have moved on.
 - **Reused and packed.** A tile that is no longer needed gives its memory to a new one. Corners are stored as 16-bit numbers and normals and colours as 8-bit ones.
 - **One sheet for all metal.** Seams, rivets and vents of the ship and the spacecraft come from one picture, drawn by code at the start (`src/render/trimSheet.ts`).

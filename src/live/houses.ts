@@ -29,7 +29,7 @@ export function boxAround(r: ArrayLike<number>): { x: number; z: number; w: numb
   let least = Infinity;
   for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) {
     const [ex, ez] = [r[i] - r[j], r[i + 1] - r[j + 1]];
-    const long = Math.hypot(ex, ez);
+    const long = Math.sqrt(ex * ex + ez * ez); // not hypot, which rounds differently from Rust
     if (long < 0.4) continue;
     const [c, s] = [ex / long, ez / long];
     let [u0, u1, v0, v1] = [Infinity, -Infinity, Infinity, -Infinity];
@@ -63,7 +63,7 @@ export function colourOf(v: unknown): readonly number[] | null {
   const loud = Math.max(...c) - Math.min(...c);
   // brick and tiles may glow; hardly any house is violet or bright green
   const warm = c[0] >= c[1] - 4 && c[1] >= c[2] - 30;
-  const calm = Math.min(0.52, (warm ? 74 : 34) / Math.max(1, loud));
+  const calm = Math.min(0.52, (warm ? 74 : (c[0] > c[1] && c[2] > c[1] ? 14 : 34)) / Math.max(1, loud));
   return c.map((k) => Math.min(226, Math.max(44, mid + (k - mid) * calm)));
 }
 

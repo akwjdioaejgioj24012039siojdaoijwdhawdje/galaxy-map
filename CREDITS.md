@@ -27,6 +27,7 @@
 | `src/core/radioBubble.ts` (stars reached by radio) | Gaia's count of stars within 100 parsecs | Facts | Written by hand |
 | `src/core/collision.ts` (masses of colliding black holes and neutron stars) | Published by the [LIGO, Virgo and KAGRA](https://gwosc.org/) collaborations | Facts | Written by hand; the waves are a simplified formula |
 | Interface typeface | [Atkinson Hyperlegible Next](https://www.brailleinstitute.org/freefont/), Braille Institute | SIL Open Font License 1.1 | None |
+| `src/live/city.wasm` contains | The Rust crates earcut (after Mapbox's earcut) and num-traits | ISC or MIT, MIT | Compiled |
 | Noise function in the shaders | Ashima Arts and Stefan Gustavson | MIT | None |
 
 This work has made use of data from the European Space Agency (ESA) mission Gaia
@@ -77,3 +78,21 @@ Funding for the Sloan Digital Sky Survey V has been provided by the Alfred P. Sl
 The Pan-STARRS1 Surveys (PS1) and the PS1 public science archive have been made possible through contributions by the Institute for Astronomy, the University of Hawaii, the Pan-STARRS Project Office, the Max-Planck Society and its participating institutes, the Max Planck Institute for Astronomy, Heidelberg and the Max Planck Institute for Extraterrestrial Physics, Garching, The Johns Hopkins University, Durham University, the University of Edinburgh, the Queen's University Belfast, the Harvard-Smithsonian Center for Astrophysics, the Las Cumbres Observatory Global Telescope Network Incorporated, the National Central University of Taiwan, the Space Telescope Science Institute, the National Aeronautics and Space Administration under Grant No. NNX08AR22G issued through the Planetary Science Division of the NASA Science Mission Directorate, the National Science Foundation Grant No. AST-1238877, the University of Maryland, Eotvos Lorand University (ELTE), the Los Alamos National Laboratory, and the Gordon and Betty Moore Foundation.
 
 This publication makes use of data products from the Wide-field Infrared Survey Explorer, which is a joint project of the University of California, Los Angeles, and the Jet Propulsion Laboratory/California Institute of Technology, funded by the National Aeronautics and Space Administration.
+
+### earcut
+
+ISC License
+
+Copyright (c) 2016, Mapbox
+
+Permission to use, copy, modify, and/or distribute this software for any purpose
+with or without fee is hereby granted, provided that the above copyright notice
+and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
+FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
+OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
+TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
+THIS SOFTWARE.
