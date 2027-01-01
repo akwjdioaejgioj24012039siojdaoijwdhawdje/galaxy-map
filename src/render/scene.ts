@@ -540,6 +540,7 @@ export class App {
   private readonly frame = (): void => {
     const now = performance.now();
     const dt = (now - this.last) / 1000;
+    this.systemLayer?.update(dt);
     this.last = now;
     // the ground and the stars are different work, so each finds its own limit
     const walking = this.local?.viewing === 'surface';

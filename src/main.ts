@@ -514,17 +514,31 @@ menuButton.addEventListener('click', () => {
 });
 window.addEventListener('keydown', (e) => {
   const key = e.key.toLowerCase();
-  if (!'hmltg'.includes(key) || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (!'hmltgx'.includes(key) || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.target instanceof HTMLInputElement && e.target.type !== 'range') return;
   if ('cruise' in document.body.dataset && key !== 'm') return; // nothing to open while you fly
   if (key === 'h') toggleMenus();
   else if (key === 'g') tours.toggle();
   else if (key === 'l') logPanel.toggle();
+  else if (key === 'x') lightWorlds();
   else if (key === 't') {
     if (!app.local?.isOpen) timePanel.toggle();
   }
   else sound.toggle();
 });
+
+// --- stars with planets -------------------------------------------------------------------------
+const worldsButton = document.getElementById('worlds') as HTMLButtonElement;
+/** Ring all the stars whose planets have been found, or go back to a few faint rings. */
+function lightWorlds(): void {
+  const { systemLayer: layer, local } = app;
+  if (!layer || local?.isOpen) return;
+  const on = worldsButton.getAttribute('aria-pressed') !== 'true';
+  worldsButton.setAttribute('aria-pressed', String(on));
+  layer.light(on);
+  if (on) hint(`Each blue ring is a real star where planets have been found: ${layer.count.toLocaleString('en-US')} of them. Tap one to go there.`, 6000);
+}
+worldsButton.addEventListener('click', lightWorlds);
 
 // --- share links: the address always names what you're looking at --------------------------------
 const shareButton = document.getElementById('share') as HTMLButtonElement;

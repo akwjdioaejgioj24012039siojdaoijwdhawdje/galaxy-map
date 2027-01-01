@@ -20,11 +20,19 @@ describe('SystemLayer.pick', () => {
   it('alpha is ~0 at the fade edge and picking ignores such markers', () => {
     expect(markerAlpha(VISIBLE_PC - 0.2)).toBeLessThan(MIN_PICK_ALPHA);
     expect(markerAlpha(VISIBLE_PC)).toBe(0);
-    expect(markerAlpha(10)).toBeCloseTo(0.4);
+    expect(markerAlpha(10)).toBeCloseTo(0.2);
     expect(layer.pick(ray(0), 0.01)).toBe(1); // nearest visible one
     const edgeOnly = new SystemLayer([sys('Sun', 0), sys('Edge', -(VISIBLE_PC - 0.2))]);
     expect(edgeOnly.pick(ray(0), 0.01)).toBe(-1);
     expect(edgeOnly.pick(new Ray(new Vector3(0, 0, -100), new Vector3(0, 0, -1)), 0.01)).toBe(1);
+  });
+
+  it('rings all stars with planets when lit, but those with a star of their own in the map are picked as that star', () => {
+    const far = new SystemLayer([sys('Sun', 0), sys('Far', -900), { ...sys('Star', -20), hyg: 7, planets: [{} as never] }]);
+    expect(far.count).toBe(2);
+    expect(far.pick(ray(0), 0.01)).toBe(-1);
+    far.light(true);
+    expect(far.pick(ray(0), 0.01)).toBe(1);
   });
 
   it('a selected marker stays pickable at any distance', () => {

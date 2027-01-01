@@ -213,7 +213,9 @@ body:is([data-view='object'], [data-view='surface']) :is(#top, #info, #labels, #
 #tools { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; padding: 8px 10px; }
 #tools button { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 4px 6px; border: 0; border-radius: 7px; background: none; color: var(--quiet); font-size: 13px; white-space: nowrap; }
 #tools svg { width: 16px; height: 16px; }
-#tools button:hover { background: var(--raised); color: var(--text); }
+#worlds { grid-column: 1 / -1; }
+#tools button:hover, #tools button[aria-pressed='true'] { background: var(--raised); color: var(--text); }
+#tools button[aria-pressed='true'] svg { color: #8fb5ff; }
 #tools [aria-expanded='true'] { background: var(--raised); color: var(--text); }
 #share-link { left: 10px; top: 128px; z-index: 5; width: 248px; padding: 6px 10px; border: 1px solid var(--quiet); border-radius: 8px; background: #1b1c1f; color: var(--text); font: inherit; font-size: 13px; }
 body[data-menus='off'] :is(#intro, #note) { display: none; }
@@ -288,7 +290,7 @@ body[data-view='surface'] .planet-panel:not(.surface-panel) { display: none; }
 .time-look { align-items: center; margin-top: 8px; font-size: 13px; color: var(--quiet); }
 .time-look button { color: var(--text); }
 body[data-time] #note { bottom: 190px; }
-body[data-time] #intro, body:is([data-view='system'], [data-view='planet'], [data-view='object'], [data-view='surface']) :is(#time, #time-open) { display: none; }
+body[data-time] #intro, body:is([data-view='system'], [data-view='planet'], [data-view='object'], [data-view='surface']) :is(#time, #time-open, #worlds) { display: none; }
 @media (max-width: 720px) {
   #time { bottom: 10px; width: calc(100vw - 20px); padding: 14px 16px; }
   .time-head { flex-direction: column; gap: 10px; }
@@ -388,7 +390,7 @@ body[data-photo] .sites, body[data-view='surface'] .sites, body[data-menus='off'
 @media (max-width: 720px) { #hint { white-space: normal; width: max-content; max-width: calc(100vw - 24px); box-sizing: border-box; text-align: center; } }
 #hint:empty { display: none; }
 body[data-flight] #hint { top: 68px; }
-@media (max-width: 720px) { body[data-flight] #hint { top: 108px; } }
+@media (max-width: 720px) { body:is([data-flight], [data-view=''], :not([data-view])) #hint { top: 108px; } }
 .sky-names { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 1; pointer-events: none; }
 body[data-photo] .sky-names { display: none; }
 
