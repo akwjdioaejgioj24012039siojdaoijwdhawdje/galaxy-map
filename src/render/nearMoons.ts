@@ -30,7 +30,7 @@ export class NearMoons {
       const obj = new PlanetObject('unknown-rocky', planetSeed(o.moon.name), { solarName: o.moon.name, segments: 32, detail: 0, moon: true });
       if (o.moon.shape) obj.body.scale.set(...o.moon.shape);
       obj.setLight(new Vector3(1, 0, 0), light);
-      return { o, obj, label: el('div', 'sys-label small', o.moon.name === 'Moon' ? 'The Moon' : o.moon.name), screen: { x: 0, y: 0, r: 0, front: false } };
+      return { o, obj, label: hiddenLabel(o.moon.name === 'Moon' ? 'The Moon' : o.moon.name), screen: { x: 0, y: 0, r: 0, front: false } };
     });
     const aside = new Scene();
     for (const m of made) aside.add(m.obj.group);
@@ -43,6 +43,11 @@ export class NearMoons {
     this.group.add(...made.map((m) => m.obj.group as Object3D));
     for (const m of made) this.labels.append(m.label);
     this.planet = planet;
+  }
+
+  /** For whoever flies among them. */
+  get all(): { name: string; obj: PlanetObject }[] {
+    return this.moons.map((m) => ({ name: m.o.moon.name, obj: m.obj }));
   }
 
   clear(): void {
@@ -85,4 +90,11 @@ export class NearMoons {
     const m = this.moons.find((q) => q.screen.front && Math.hypot(q.screen.x - x, q.screen.y - y) < Math.max(12, q.screen.r + 4));
     return m ? m.o.moon.name : '';
   }
+}
+
+/** a name that only shows once its place is known */
+function hiddenLabel(text: string): HTMLElement {
+  const l = el('div', 'sys-label small', text);
+  l.style.display = 'none';
+  return l;
 }

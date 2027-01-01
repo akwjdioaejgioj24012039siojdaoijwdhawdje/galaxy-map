@@ -139,6 +139,8 @@ app.onLocal = (local) => {
   local.surface.onStep = onStep;
   local.onPick = (craft) => craftMarks.select(craft);
   local.onHint = local.surface.onHint = hint;
+  local.onBeam = (on) => sound.beam(on);
+  local.onBoom = () => sound.boom();
   local.voyage.onFound = (place, first, count) => hint(first ? `You found ${place.name}. ${count} of 14.` : place.name, 5000);
   local.voyage.onStart = (left) => left && hint(`${left} real places to find. The circles on the compass show the way.`, 7000);
   local.voyage.onPass = (place) => hint(`${place.name} is right below. Go lower to see it.`, 5000);
@@ -165,7 +167,7 @@ app.craftPaths = craftMarks.paths;
 void app.ready.then(() => setTimeout(() => {
   if (!app.local?.isOpen && !selected) void app.prepareSystem({ kind: 'hyg', index: 0 }).catch(() => {});
 }, 2500));
-const hint = (text: string, ms = 2500): void => {
+const hint = (text: string, ms = Math.max(2500, 1000 + text.length * 50)): void => {
   const line = document.getElementById('hint')!;
   line.textContent = text;
   setTimeout(() => line.textContent === text && (line.textContent = ''), ms);

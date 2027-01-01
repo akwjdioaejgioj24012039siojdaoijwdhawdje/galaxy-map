@@ -382,7 +382,7 @@ export class App {
   onLocal: ((v: SystemView) => void) | null = null;
   private localView(): SystemView {
     if (this.local) return this.local;
-    const v = (this.local = new SystemView({ renderer: this.renderer, canvas: this.el.canvas, galaxyControls: this.controls, drawGalaxy: this.drawGalaxy, post: this.post, skyFrom: this.skyFrom, guide: (at) => (this.hyg && this.hygNames ? nightSky([at.x, at.y, at.z], this.hyg, this.hygNames) : null), loadSky: this.loadSky, paintSky: this.paintSky }));
+    const v = (this.local = new SystemView({ renderer: this.renderer, canvas: this.el.canvas, galaxyControls: this.controls, drawGalaxy: this.drawGalaxy, share: () => this.quality.current.growth, post: this.post, skyFrom: this.skyFrom, guide: (at) => (this.hyg && this.hygNames ? nightSky([at.x, at.y, at.z], this.hyg, this.hygNames) : null), loadSky: this.loadSky, paintSky: this.paintSky }));
     this.onLocal?.(v);
     return v;
   }

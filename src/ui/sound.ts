@@ -280,6 +280,55 @@ export class Synth {
   }
 
   /** A long, low roll, `wait` seconds from now; far-off thunder is duller. */
+  private ray: { gain: GainNode; oscs: OscillatorNode[]; hiss: AudioBufferSourceNode } | null = null;
+  /** The big laser: a rising whine while it charges, then a low growl for as long as it is held. */
+  beam(on: boolean): void {
+    const { ctx } = this;
+    const t = ctx.currentTime;
+    if (!on) {
+      const r = this.ray;
+      this.ray = null;
+      if (!r) return;
+      r.gain.gain.cancelScheduledValues(t);
+      r.gain.gain.setTargetAtTime(0, t, 0.09);
+      for (const s of [...r.oscs, r.hiss]) s.stop(t + 0.7);
+      return;
+    }
+    if (this.ray) return;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.exponentialRampToValueAtTime(0.1, t + 0.42);
+    gain.gain.exponentialRampToValueAtTime(0.42, t + 0.5);
+    gain.gain.setTargetAtTime(0.3, t + 0.6, 0.4);
+    const tone = ctx.createBiquadFilter();
+    tone.type = 'lowpass';
+    tone.frequency.setValueAtTime(900, t);
+    tone.frequency.exponentialRampToValueAtTime(2600, t + 0.44);
+    tone.frequency.exponentialRampToValueAtTime(800, t + 0.9);
+    const oscs = [[300, 1250, 62], [303, 1262, 62.7], [150, 620, 124.6]].map(([a, b, c]) => {
+      const o = ctx.createOscillator();
+      o.type = 'sawtooth';
+      o.frequency.setValueAtTime(a, t);
+      o.frequency.exponentialRampToValueAtTime(b, t + 0.44);
+      o.frequency.exponentialRampToValueAtTime(c, t + 0.5);
+      const g = ctx.createGain();
+      g.gain.value = 0.3;
+      o.connect(g).connect(tone);
+      o.start(t);
+      return o;
+    });
+    const hiss = ctx.createBufferSource();
+    hiss.buffer = this.noise;
+    hiss.loop = true;
+    hiss.playbackRate.value = 0.5;
+    const quiet = ctx.createGain();
+    quiet.gain.value = 0.4;
+    hiss.connect(quiet).connect(tone);
+    hiss.start(t);
+    tone.connect(gain).connect(this.out);
+    this.ray = { gain, oscs, hiss };
+  }
+
   thunder(wait: number): void {
     const { ctx } = this;
     const at = ctx.currentTime + wait;
@@ -372,6 +421,10 @@ export class Sound {
 
   select(): void {
     if (this.playing) this.synth?.tick();
+  }
+
+  beam(on: boolean): void {
+    if (this.playing || !on) this.synth?.beam(on);
   }
 
   thunder(wait: number): void {

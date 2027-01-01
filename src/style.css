@@ -411,3 +411,27 @@ body:is([data-view='system'], [data-view='planet'], [data-view='object'], [data-
   #tour:has(.tour-list), body[data-menus='off'] #tour:has(.tour-list) { left: 8px; top: 100px; width: calc(100vw - 16px); max-height: calc(100vh - 108px); }
   body:has(#tour:not([hidden])) #side-body { display: none; }
 }
+
+/* flying the Death Star */
+.cruise { position: fixed; inset: 0; z-index: 3; pointer-events: none; animation: appear 0.5s ease both; }
+.cruise :is(button, .stick) { pointer-events: auto; }
+.cruise .stick { position: absolute; }
+body[data-cruise] :is(#note, #menus, #side, #side-body, #tools, #top, #tour, #tour-open) { display: none; }
+body[data-photo] .cruise { display: none; }
+.cruise-cross { position: absolute; left: 50%; top: 50%; width: 26px; height: 26px; margin: -13px; border-radius: 50%; border: 1.5px solid rgba(241, 239, 234, 0.6); }
+.cruise-cross::after { content: ''; position: absolute; inset: 9.5px; border-radius: 50%; background: rgba(241, 239, 234, 0.85); }
+.cruise-target { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); min-width: 150px; padding: 7px 12px 9px; border-radius: 10px; background: var(--slip); text-align: center; font-size: 14px; }
+.cruise-target b { font-weight: 650; }
+.cruise-target span { display: block; height: 4px; margin-top: 5px; border-radius: 2px; background: var(--raised); overflow: hidden; }
+.cruise-target i { display: block; height: 100%; background: var(--quiet); transform-origin: left; }
+.cruise-target.hurt i { background: #ff8a4c; }
+.cruise-top { position: absolute; left: 12px; top: 12px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.cruise-top button { margin: 0; min-height: 34px; padding: 5px 12px; border: 0; border-radius: 8px; background: var(--slip); font-size: 13.5px; font-weight: 550; }
+.cruise-top button:hover { background: rgba(50, 51, 55, 0.95); }
+.cruise-fire, .cruise-fast { position: absolute; border-radius: 50%; border: 1px solid var(--rule); background: rgba(21, 22, 24, 0.55); font-weight: 650; touch-action: none; user-select: none; -webkit-user-select: none; }
+.cruise-fire { right: 26px; bottom: 26px; width: 92px; height: 92px; border-color: rgba(120, 255, 165, 0.5); color: #a9ffc6; font-size: 16px; }
+.cruise-fast { right: 128px; bottom: 26px; width: 64px; height: 64px; font-size: 13px; }
+.cruise :is(.cruise-fire, .cruise-fast):active { background: rgba(70, 74, 80, 0.75); }
+body[data-cruise] .cruise .stick { bottom: 26px; }
+body[data-cruise] #hint { top: 74px; left: 50%; white-space: normal; width: max-content; max-width: min(560px, calc(100vw - 24px)); box-sizing: border-box; text-align: center; }
+@media (max-width: 720px) { .cruise-target { top: 58px; } body[data-cruise] #hint { top: 120px; } .cruise-top { flex-direction: row; } }

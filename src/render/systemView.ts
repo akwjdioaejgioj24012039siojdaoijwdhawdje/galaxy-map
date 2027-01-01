@@ -39,6 +39,9 @@ import type { StarRef } from '../ui/search';
 import { Controls } from './controls';
 import { disposeTree, lightColor, StarGlow, teffColor } from './localSky';
 import { PlanetObject } from './planetMaterial';
+import { Cruise } from './cruise';
+import type { Target } from './smash';
+import { SPACECRAFT } from '../data/spacecraft';
 import { Crossfade } from './crossfade';
 import { ObjectView, type CloseUp } from './objectView';
 import { DEATH_VIEW, DeathView, type DyingStar } from './deathView';
@@ -279,6 +282,8 @@ export interface LocalViewHost {
   canvas: HTMLCanvasElement;
   /** galaxy camera controls: saved on open, restored on close */
   galaxyControls: Controls;
+  /** 0..1: how much this machine can draw */
+  share(): number;
   /** draw the galaxy once, for the still it melts away from */
   drawGalaxy(): void;
   post: Post;
@@ -467,6 +472,7 @@ export class SystemView {
       onFlyDown: () => void this.land(true),
       onPlace: (id) => void this.flyTo(id),
       onVisit: (name) => void this.goToBody(name),
+      onHelm: () => void this.flyStation(),
       sky: () => host.skyFrom(this.site),
       onRoute: (name) => this.onRoute?.(name),
       onStandBack: (d, look) => {
@@ -484,6 +490,17 @@ export class SystemView {
       swap: (next) => this.swapLand(next),
       drop: (next) => next.close(),
     });
+    this.cruise = new Cruise({
+      canvas: host.canvas,
+      leave: () => this.endCruise(),
+      hint: (t) => this.onHint?.(t),
+      beam: (on) => this.onBeam?.(on),
+      targets: () => this.targets,
+    });
+    this.cruise.smash.onBreak = (t) => {
+      this.onBoom?.();
+      this.onHint?.(`${t.name} is gone. “Bring planets back” makes everything whole again.`);
+    };
     this.objectView = new ObjectView(host.renderer, this.camera, () => this.back());
     this.closeUp = this.objectView;
     this.deathView = new DeathView(host.renderer, this.camera, {
@@ -500,6 +517,130 @@ export class SystemView {
       this.moveIn();
     };
   }
+
+  // --- flying the Death Star ------------------------------------------------------------------------
+
+  readonly cruise: Cruise;
+  onBeam: ((on: boolean) => void) | null = null;
+  onBoom: (() => void) | null = null;
+  private station: CraftObject | null = null;
+  private targets: Target[] = [];
+  /** you went down to a planet from the Death Star, and come back to it */
+  private waiting = false;
+
+  /** Take the helm, close to where you are looking. */
+  async flyStation(): Promise<void> {
+    if (this.busy || this.cruise.on || !this.slots.length) return;
+    if (this.mode === 'planet') await this.leavePlanet();
+    if (this.mode !== 'system' || !this.controls) return;
+    const big = this.slots.filter((s) => !s.p.small);
+    const s = (this.slots[this.selected]?.p.small ? null : this.slots[this.selected]) ?? big.find((q) => q.p.name === 'Earth') ?? big[0];
+    if (!s) return;
+    const at = s.obj.group.position;
+    // the sun to one side, so that the planet and the station both show their shape
+    const out = at.clone().normalize();
+    const from = at.clone().addScaledVector(new Vector3(-out.z, 0.16, out.x).normalize(), s.size * 7).addScaledVector(out, -s.size * 3.4);
+    this.helm(from, at);
+  }
+
+  private helm(from: Vector3, to: Vector3): void {
+    const c = this.controls!;
+    c.cancelFlight();
+    c.enabled = false;
+    this.letGo();
+    this.select(-1);
+    this.waiting = false;
+    this.speed = 0;
+    if (!this.station) {
+      this.station = new CraftObject(SPACECRAFT.find((b) => b.craft?.invented)!, false);
+      mirrorSpace(this.host.renderer, () => this.host.skyFrom(this.site));
+      this.station.fit(400, () => {}, (o) => this.warm(o));
+    }
+    this.root.add(this.station.group, this.cruise.group, this.cruise.smash.group);
+    const earth = this.slots.find((s) => s.p.name === 'Earth')?.size ?? Math.min(...this.slots.filter((s) => !s.p.small).map((s) => s.size));
+    this.look();
+    this.cruise.start(this.station, from, to, Math.max(0.012, earth * 0.3), earth);
+  }
+
+  private endCruise(): void {
+    const { cruise, controls: c } = this;
+    if (!cruise.on) return;
+    cruise.stop();
+    if (this.station) this.station.group.visible = false;
+    if (!c) return;
+    c.enabled = true;
+    c.setView(cruise.pos.clone().addScaledVector(cruise.forward, cruise.size * 4), cruise.size * 9, cruise.forward);
+    void c.flyTo(new Vector3(), this.overview, 1400, new Vector3(0.15, -0.5, -1)).then(() => {
+      if (!this.busy) this.setSpeedFromSlider();
+    });
+  }
+
+  /** What there is to fly to and to shoot at now. */
+  private look(): void {
+    this.targets = [];
+    this.slots.forEach((s, slot) => {
+      if (s.p.small?.craft) return;
+      this.targets.push({ name: s.p.name, slot, moon: '', obj: s.obj, size: s.size });
+      if (this.nearMoons.planet !== s.p.name) return;
+      for (const m of this.nearMoons.all) this.targets.push({ name: m.name === 'Moon' ? 'The Moon' : m.name, slot, moon: m.name, obj: m.obj, size: m.obj.group.scale.x });
+    });
+  }
+
+  private cruiseOn(dt: number): void {
+    const { cruise } = this;
+    this.look();
+    const into = cruise.move(dt, this.camera, this.starR, this.host.share());
+    this.station!.setLight(cruise.pos.clone().negate(), this.lightCol);
+    this.station!.fit(400, () => {}, (o) => this.warm(o));
+    const next = cruise.ahead();
+    if (next?.obj instanceof PlanetObject) next.obj.refine();
+    if (this.busy) return;
+    const s = next && this.slots[next.slot];
+    const solid = (t: Target): boolean => canLand(this.slots[t.slot].p, t.moon ? MOONS.find((m) => m.name === t.moon) : undefined, this.model?.solar ? this.slots[t.slot].p.name : undefined);
+    if (s && solid(next)) void this.prepareBody(next.slot, next.moon);
+    if (!into) {
+      this.touched = '';
+      return;
+    }
+    if (!solid(into)) {
+      if (this.touched !== into.name) this.onHint?.(`${into.name} is made of gas, so there is no ground to go down to. You can still blow it up.`);
+      this.touched = into.name;
+      return;
+    }
+    if (this.next?.key === `${into.slot}/${into.moon}` && this.next.ready) this.queued = () => this.dive(into);
+  }
+  private touched = '';
+
+  /** From the Death Star into a planet or moon: the view goes on closer, and you come out over the ground in your ship. */
+  private dive(t: Target): void {
+    const c = this.controls;
+    const s = this.slots[t.slot];
+    if (!c || !this.cruise.on) return;
+    const from = this.camera.position.clone();
+    const at = t.obj.group.position.clone();
+    this.back_.copy(this.cruise.pos).sub(at);
+    this.fade.hold(() => this.draw(0), 1.3);
+    this.cruise.stop();
+    if (this.station) this.station.group.visible = false;
+    [this.planetView, this.spare] = [this.spare, this.planetView];
+    this.next = null;
+    this.systemSaved = { focus: new Vector3(), distance: this.overview, yaw: c.yaw, pitch: 0.42 };
+    c.floor = 0;
+    c.enabled = true;
+    c.setView(new Vector3(), from.distanceTo(at) / t.size, at.clone().sub(from).normalize());
+    this.lag.set(0, 0, 0);
+    if (!t.moon) this.planetView.matchTurn((s.obj as PlanetObject).spin ?? 0);
+    this.select(t.slot, t.moon);
+    this.told(t.slot);
+    this.setMode('planet');
+    this.waiting = true;
+    this.fade.release(1.15, 300);
+    void this.land(true).then(() => {
+      if (this.mode === 'surface') this.onHint?.(`You fly on in your own ship. “Back to space” takes you back to the Death Star.`);
+    });
+  }
+  /** where the Death Star waits, seen from the planet */
+  private readonly back_ = new Vector3();
 
   /** the system that is built */
   private built = '';
@@ -882,7 +1023,8 @@ export class SystemView {
   /** Planet view → system view; system or object view → galaxy. */
   back(): void {
     if (this.busy || !this.isOpen) return;
-    if (this.mode === 'surface') void this.takeOff();
+    if (this.cruise.on) this.endCruise();
+    else if (this.mode === 'surface') void this.takeOff();
     else if (this.mode === 'planet') void this.leavePlanet();
     else void this.close();
   }
@@ -924,7 +1066,12 @@ export class SystemView {
 
   /** Fly up to planet `i`, turning to the view it will be seen from, and melt into the planet view. */
   async openPlanet(i: number, moon = ''): Promise<void> {
-    if (this.busy || this.mode === 'galaxy' || this.mode === 'object' || this.mode === 'surface' || !this.slots[i] || !this.controls) return;
+    if (this.busy || this.cruise.on || this.mode === 'galaxy' || this.mode === 'object' || this.mode === 'surface' || !this.slots[i] || !this.controls) return;
+    this.waiting = false;
+    if (this.cruise.smash.gone(this.slots[i].p.name)) {
+      this.look();
+      this.cruise.smash.mend(this.targets, this.slots[i].p.name);
+    }
     if (this.mode === 'planet' && i === this.selected && moon === this.selectedMoon) return;
     this.busy = true;
     this.letGo();
@@ -1097,6 +1244,19 @@ export class SystemView {
   private async takeOff(): Promise<void> {
     this.busy = true;
     try {
+      const s = this.slots[this.selected];
+      if (this.waiting && s) {
+        await this.swap(0.8, () => {
+          this.voyage.stop();
+          this.surface.close();
+          this.planetView.close();
+          this.setMode('system');
+          this.systemSaved = null;
+          const at = s.obj.group.position;
+          this.helm(at.clone().addScaledVector(this.back_.clone().normalize(), Math.max(this.back_.length(), s.size * 3)), at);
+        });
+        return;
+      }
       await this.swap(0.8, () => {
         this.voyage.stop();
       this.surface.close();
@@ -1136,7 +1296,7 @@ export class SystemView {
   private place(w: number, h: number, dt: number): void {
     const mode = this.heading ?? this.mode;
     const phone = w <= PHONE_WIDTH;
-    const clear = document.body.dataset.menus === 'off' || document.body.hasAttribute('data-tour');
+    const clear = this.cruise.on || document.body.dataset.menus === 'off' || document.body.hasAttribute('data-tour');
     // the sidebar covers the left side: centre things in what is left
     const x = !clear && !phone && mode !== 'galaxy' ? -SIDEBAR / 2 : 0;
     const y = document.body.hasAttribute('data-tour') ? h * TOUR_LIFT : !clear && phone ? h * 0.2 : 0;
@@ -1186,7 +1346,8 @@ export class SystemView {
       return;
     }
     const c = this.controls;
-    c?.update(dt);
+    if (this.cruise.on) Object.assign(this.cruise.pad, { x: c!.pad.x, y: c!.pad.y, lookX: c!.pad.lookX, lookY: c!.pad.lookY, fire: c!.pad.zoom > 0.3, boost: c!.pad.zoom < -0.3 });
+    else c?.update(dt);
     if (this.mode === 'object') {
       if (c) {
         c.focus.set(0, 0, 0);
@@ -1210,14 +1371,19 @@ export class SystemView {
       this.onSky(HAZE, () => this.planetView.frame(dt, this.time));
       return;
     }
-    if (c) {
+    if (c && !this.cruise.on) {
       this.simDays += dt * this.speed * this.follow(dt, c);
       c.update(0);
     }
-    const far = c ? between(c.distance, this.overview * 1.6, FAR_OUT) : 0;
+    const far = c && !this.cruise.on ? between(c.distance, this.overview * 1.6, FAR_OUT) : 0;
     this.seen = Math.min(1, (1 - far) * 1.6);
     this.star?.update(this.time);
+    if (this.cruise.on) this.cruiseOn(dt);
     this.placePlanets(dt);
+    if (this.cruise.on || this.cruise.smash.any) {
+      if (!this.cruise.on) this.look();
+      this.cruise.smash.update(dt, this.targets, this.camera, this.pxScale(), this.lightCol);
+    }
     this.fadeOrbits();
     const off = c ? c.offset(this.tmp).multiplyScalar(toGalaxy(1) * far) : this.tmp.set(0, 0, 0);
     this.onSky(HAZE + (1 - HAZE) * far, () => r.render(this.scene, this.camera), off);
@@ -1683,7 +1849,7 @@ export class SystemView {
         // the planets come first, so the Earth is where it belongs already
         const low = lowOrbit(s.p.small?.craft);
         at.copy(earth).multiplyScalar(s.p.small?.craft?.invented ? 0.91 : low ? 1.001 : 1.09);
-        s.obj.group.visible = !low;
+        s.obj.group.visible = !low && !(s.p.small?.craft?.invented && (this.cruise.on || this.waiting));
       } else if (s.p.small) {
         const au = smallBodyAt(s.p.small, this.simDays);
         squeeze(au, at);
@@ -1699,7 +1865,7 @@ export class SystemView {
       }
       this.tmp.copy(at).negate();
       s.obj.setLight(this.tmp, this.lightCol);
-      s.obj.update(dt, this.time, 0.4);
+      s.obj.update(dt, this.time, this.cruise.on ? 0.04 : 0.4);
       if (s.obj instanceof CraftObject && s.obj.group.visible) {
         const px = (s.size * this.pxScale()) / Math.max(1e-6, this.camera.position.distanceTo(at)) / this.host.renderer.getPixelRatio();
         if (px > 5) s.obj.face(this.arrival(s).viewDir);
@@ -1760,7 +1926,7 @@ export class SystemView {
       // from far out only the planets, comets and visitors are named
       const low = lowOrbit(s.p.small?.craft); // hidden by the Earth's own dot
       const minor = low || (s.p.small && !near && !s.p.small.craft?.away && s.p.small.kind !== 'visitor' && s.p.small.kind !== 'comet');
-      const show = front && (rank(i) < 0 || (!!box && !minor));
+      const show = front && !this.cruise.smash.gone(s.p.name) && (rank(i) < 0 || (!!box && !minor));
       s.label.style.display = show ? '' : 'none';
       if (show) {
         const at = box ?? [x + r + 6, y - 8, x + r + 6 + s.p.name.length * 7.2, y + 8];
@@ -1865,6 +2031,16 @@ export class SystemView {
     const nodes: HTMLElement[] = [this.backBtn, nameEl('h2', '', model.title)];
     if (bits.length) nodes.push(el('p', 'lead', `Star: ${bits.join(', ')}`));
     if (model.generated) nodes.push(el('p', 'invented', 'This star and its planets are invented.'));
+    if (this.slots.length) {
+      const fly = el('button', 'primary', 'Fly the Death Star');
+      fly.addEventListener('click', () => {
+        fly.blur();
+        void this.flyStation();
+      });
+      const box = el('div', 'actions system-only');
+      box.append(fly);
+      nodes.push(box);
+    }
     nodes.push(el('h3', '', model.planetsText.replace(' (generated)', '')));
     if (this.slots.length) {
       const list = el('ul', 'sys-planets');
@@ -2003,6 +2179,11 @@ export class SystemView {
 
   /** Put away everything but the system itself, which can be entered again. */
   private leave(): void {
+    this.cruise.stop();
+    if (this.station) this.station.group.visible = false;
+    this.waiting = false;
+    this.look();
+    this.cruise.smash.mend(this.targets);
     this.voyage.stop();
       this.surface.close();
     this.planetView.close();
@@ -2022,6 +2203,10 @@ export class SystemView {
   /** Take the system apart. */
   private clear(): void {
     if (!this.model) return;
+    // these are used again in the next system
+    this.root.remove(this.cruise.group, this.cruise.smash.group);
+    if (this.station) this.root.remove(this.station.group);
+    this.targets = [];
     this.scene.remove(this.root);
     this.nearMoons.clear();
     for (const s of this.slots) {
@@ -2046,7 +2231,7 @@ export class SystemView {
   };
 
   private readonly onPointerMove = (e: PointerEvent): void => {
-    if (e.buttons !== 0 || this.mode === 'object' || this.mode === 'surface') return;
+    if (this.cruise.on || e.buttons !== 0 || this.mode === 'object' || this.mode === 'surface') return;
     if (this.mode === 'planet') {
       this.host.canvas.style.cursor = this.pickMoon(e) !== null ? 'pointer' : '';
       return;
@@ -2069,6 +2254,7 @@ export class SystemView {
 
   private readonly onPointerUp = (e: PointerEvent): void => {
     if (this.mode === 'galaxy' || this.mode === 'object' || this.mode === 'surface' || e.button !== 0) return;
+    if (this.cruise.on) return;
     if (!(Math.hypot(e.clientX - this.downX, e.clientY - this.downY) <= 4)) return;
     if (this.mode === 'planet') {
       const rect = this.host.canvas.getBoundingClientRect();

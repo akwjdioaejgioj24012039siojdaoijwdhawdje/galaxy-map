@@ -33,6 +33,7 @@ Things to try:
 - **Things to watch**, also under "Tours": the Big Bang to today, black holes colliding, a star torn apart, neutron stars merging, a total eclipse, the night sky from TRAPPIST-1 e, constellations seen from the side, the Milky Way meeting Andromeda, a ride on Halley's Comet and the three visitors from other stars, our radio bubble, a size line-up, and a ride at light speed. Dates, sizes and masses are measured; the pictures are simple models.
 - **Night sky:** on any world with a clear sky, press "Night sky" to see the real stars from there, with their names and a ring round our Sun.
 - **Zoom:** keep zooming in on a star to enter its system, then a planet, a moon and the ground. Zoom out to come back.
+- **The Death Star:** open any system with planets and press "Fly the Death Star". W and S (or the stick) fly it, drag or A and D steer, Shift goes faster and Space or "Fire" shoots. Planets and moons crack, glow and break apart; "Bring planets back" makes them whole. Fly right up to a planet with solid ground and you come out above it in your own ship.
 - **Voyager, Pioneer and New Horizons** are marked around the Sun. Pick one to light up its path: from the Sun, through where it is now, and on for 40,000 years. From outside, the marks are moved out along the paths so that you can read them.
 
 Only the stars that look brightest from where you are get drawn: about 100,000 real ones at once, and at most 50,000 invented ones. Others come up as you move.
@@ -97,6 +98,7 @@ answered `.bin` requests with HTTP 415 when checked.
 - **Only what you can see.** On the ground, land, trees, rocks and grass outside the view are skipped, and so is what lies wholly behind hills (`src/render/sight.ts`).
 - **Few draw calls.** All ground tiles lie in two batches, plants and rocks are instanced, and the hundreds of parts of a spacecraft are welded together by material.
 - **Less detail farther away.** Ground tiles get coarser, far rocks have fewer triangles, and far trees are flat pictures of themselves made when you land (`src/render/impostors.ts`).
+- **Cities from far away.** Towns you have not reached yet are simple blocks, those you face first (`src/render/skyline.ts`), and a city goes to the graphics card in small parts before it is shown.
 - **Baked light.** How much sky each hollow in the ground sees is worked out once, when a tile is made. In cities, how much sky each street and wall sees and the long shadows of all buildings are kept in two pictures, drawn again only when the sun or you have moved on.
 - **Reused and packed.** A tile that is no longer needed gives its memory to a new one. Corners are stored as 16-bit numbers and normals and colours as 8-bit ones.
 - **One sheet for all metal.** Seams, rivets and vents of the ship and the spacecraft come from one picture, drawn by code at the start (`src/render/trimSheet.ts`).

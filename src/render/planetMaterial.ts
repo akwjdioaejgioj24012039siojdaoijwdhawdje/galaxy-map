@@ -9,7 +9,8 @@ import {
   ShaderMaterial,
   SphereGeometry,
   Vector3,
-  type IUniform, type Quaternion } from 'three';
+  Vector4,
+  type IUniform, type Quaternion, type Texture } from 'three';
 import type { PlanetClass } from '../core/planetClass';
 import { mulberry32 } from '../gen/rng';
 import { solarMap, type SolarMap } from './solarMaps';
@@ -531,6 +532,9 @@ varying vec3 vNormalW;
 varying vec3 vPosW;
 varying vec3 vSun;
 varying float vSize;
+uniform vec4 uHits[10]; // wounds: where (as the turning body has it), and how wide (rad)
+uniform float uHot[10];
+uniform float uHurt;    // 0: whole, 1: about to fall apart
 uniform float uDrift; // how far the clouds are ahead of the ground, in turns
 ${NOISE_GLSL}
 ${RING_GLSL}
@@ -762,6 +766,37 @@ void main() {
   float dayRim = smoothstep(-0.25, 0.4, ndl0);
   lit += uAtm * uLightColor * fres * uAtmStrength * dayRim * 0.9;
   lit = mix(lit, uAtm * uLightColor * diff, uHaze * 0.25 * (0.4 + 0.6 * fres));
+  if (uHurt > 0.0) {
+    float pit = 0.0, burn = 0.0, hot = 0.0, near_ = 9.0, tilt = 0.0;
+    float rough = snoise(o * 11.0 + uSeedOff) * 0.16 + snoise(o * 29.0) * 0.08;
+    for (int i = 0; i < 10; i++) {
+      vec4 k = uHits[i];
+      if (k.w <= 0.0) continue;
+      float along = dot(o, k.xyz), a = acos(clamp(along, -1.0, 1.0)), d = a / k.w + rough;
+      pit = max(pit, 1.0 - smoothstep(0.8, 1.0, d));
+      burn = max(burn, 1.0 - smoothstep(0.9, 2.5, d));
+      hot = max(hot, uHot[i] * (1.0 - smoothstep(0.1, 1.15, d)) + 0.35 * uHot[i] * (1.0 - smoothstep(0.9, 1.9, d)));
+      near_ = min(near_, a);
+      // the near wall of the hole lies in shade, the far one and the outer rim catch the sun
+      vec3 away = (o - k.xyz * along) / max(sin(a), 1e-3);
+      tilt += dot(away, vSun) * (smoothstep(0.25, 0.85, d) * (1.0 - smoothstep(0.9, 1.0, d)) * -1.0 + smoothstep(0.95, 1.05, d) * (1.0 - smoothstep(1.05, 1.5, d)) * 0.7);
+    }
+    float reach = 0.15 + 3.0 * uHurt * uHurt;
+    vec3 w = o + 0.16 * vec3(snoise(o * 4.0), snoise(o * 4.0 + 7.0), snoise(o * 4.0 + 13.0));
+    float thin = 0.022 + 0.05 * uHurt + px * 1.5;
+    float crack = max(1.0 - smoothstep(0.0, thin, abs(snoise(w * 2.1 + uSeedOff))), 0.7 * (1.0 - smoothstep(0.0, thin * 1.5, abs(snoise(w * 5.2)))));
+    crack *= (1.0 - smoothstep(reach * 0.6, reach, near_)) * smoothstep(0.0, 0.12, uHurt);
+    vec3 basalt = vec3(0.09, 0.075, 0.07) * (1.0 + 1.5 * rough);
+    vec3 sunny = uLightColor * (0.03 + clamp(ndl0 + 0.9 * tilt, 0.0, 1.0) * smoothstep(-0.1, 0.1, ndl0));
+    lit = mix(lit, lit * 0.28, burn * 0.85);
+    lit = mix(lit, basalt * sunny * 3.0, pit);
+    lit += uLightColor * max(tilt, 0.0) * smoothstep(-0.05, 0.1, ndl0) * 0.16 * (1.0 - pit);
+    float beat = 0.82 + 0.18 * sin(uTime * 2.3 + 9.0 * rough + 4.0 * o.y);
+    float lava = clamp(hot * (0.75 + 1.6 * rough) + 0.1 * pit * (0.5 + 3.0 * rough), 0.0, 1.6);
+    emis *= 1.0 - burn;
+    emis += vec3(1.9, 0.42, 0.05) * lava * beat + vec3(0.9, 0.75, 0.4) * max(lava - 0.72, 0.0) * 1.8;
+    emis += vec3(1.7, 0.4, 0.06) * crack * beat * (0.35 + 0.9 * uHurt);
+  }
   vec3 outc = lit + emis;
   // let hot emission saturate toward white
   outc += vec3(0.6, 0.5, 0.35) * max(max(outc.r, max(outc.g, outc.b)) - 1.0, 0.0);
@@ -981,6 +1016,9 @@ export function planetMaterial(
       uWarp: { value: L.warp },
       uFreq: { value: L.freq },
       uDetail: { value: opts.detail ?? 1 },
+      uHits: { value: Array.from({ length: 10 }, () => new Vector4()) },
+      uHot: { value: new Array<number>(10).fill(0) },
+      uHurt: { value: 0 },
     },
   });
 }
@@ -1003,6 +1041,33 @@ export class PlanetObject {
   spin = 0;
   /** how far the clouds have got ahead of the ground */
   private drift = 0;
+
+  /** Wounds to show: each has a place (as the body turns) and a width; `hurt` 0..1. */
+  wound(at: readonly { dir: Vector3; wide: number; hot: number }[], hurt: number): void {
+    const u = (this.body.material as ShaderMaterial).uniforms;
+    u.uHurt.value = hurt;
+    for (let i = 0; i < 10; i++) {
+      const h = at[i];
+      (u.uHits.value as Vector4[])[i].set(h?.dir.x ?? 0, h?.dir.y ?? 0, h?.dir.z ?? 0, h?.wide ?? 0);
+      (u.uHot.value as number[])[i] = h?.hot ?? 0;
+    }
+  }
+  /** Draw it finer, for someone who comes close. */
+  refine(): void {
+    if (this.fine) return;
+    this.fine = true;
+    const old = this.body.geometry;
+    const g = new SphereGeometry(1, 144, 72);
+    for (const m of [this.body, this.clouds, this.atmosphere]) if (m) m.geometry = g;
+    for (const m of [this.body, this.clouds]) if (m) (m.material as ShaderMaterial).uniforms.uDetail.value = 1;
+    old.dispose();
+  }
+  private fine = false;
+  /** What a piece of it looks like from outside: its map, or its colours. */
+  get skin(): { map: Texture | null; tone: Vector4; low: Vector3; high: Vector3 } {
+    const u = (this.body.material as ShaderMaterial).uniforms;
+    return { map: u.uUseMap.value > 0.5 ? (u.uMap.value as Texture) : null, tone: u.uMapTone.value as Vector4, low: u.uPal0.value as Vector3, high: u.uPal1.value as Vector3 };
+  }
 
   constructor(
     cls: PlanetClass,

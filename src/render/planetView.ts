@@ -261,7 +261,7 @@ export class PlanetView {
   constructor(
     private readonly renderer: WebGLRenderer,
     private readonly camera: PerspectiveCamera,
-    private readonly handlers: { onBack(): void; onLand(): void; onFlyDown(): void; onPlace(id: string): void; onVisit(name: string): void; sky(): Texture; onStandBack(distance: number, from?: Vector3): void; onRoute(name: string): void },
+    private readonly handlers: { onBack(): void; onLand(): void; onFlyDown(): void; onPlace(id: string): void; onVisit(name: string): void; onHelm(): void; sky(): Texture; onStandBack(distance: number, from?: Vector3): void; onRoute(name: string): void },
   ) {
     this.panel = document.createElement('aside');
     this.panel.className = 'planet-panel';
@@ -696,7 +696,12 @@ export class PlanetView {
       extra(this.satellitesOn ? 'Hide satellites' : 'Show satellites', () => this.toggleSatellites());
       if (this.satellitesOn) extra('Find a satellite', () => void this.showSatellites());
     }
-    if (this.name === 'Earth' && this.info?.panel.title === 'Earth' && !info.generated) extra('Visit the Death Star', () => this.handlers.onVisit('Death Star'));
+    if (this.name === 'Earth' && this.info?.panel.title === 'Earth' && !info.generated) extra('Fly the Death Star', () => this.handlers.onHelm());
+    if (craft?.invented) {
+      const b = el('button', 'primary', 'Fly it');
+      b.addEventListener('click', () => this.handlers.onHelm());
+      actions.append(b);
+    }
     if (isVoyager(this.small?.name ?? '')) extra('Follow its route', () => this.handlers.onRoute(this.small!.name));
     if (lowOrbit(craft)) extra('See all the satellites', () => {
       this.wantSatellites = true;
