@@ -28,6 +28,12 @@ const DUST: Climate = { kind: 'dust', storm: 'Dust storm', sky: [0.66, 0.44, 0.2
 const SNOW: Climate = { kind: 'snow', storm: 'Snowstorm', sky: [0.62, 0.66, 0.71], view: 620, wind: 8, fall: 1.5, lightning: false, known: null };
 const SAND: Climate = { ...DUST, storm: 'Sandstorm', sky: [0.72, 0.55, 0.36], view: 420, wind: 18 };
 
+/** Is this desert, going by the colour from space (linear, 0..1) and how green it is? Giza lies by the green Nile, and Dubai's sand is pale. */
+export function isDesert(c: RGB, green: number): boolean {
+  const pale = 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
+  return (pale > 0.36 && green < 0.1 && c[0] > c[2] * 1.4) || (pale > 0.46 && green < 0.6 && c[0] > c[2] * 1.25 && c[0] > c[1] * 1.05);
+}
+
 /** What bad weather brings at a place on the Earth: snow where it is cold, sand in the desert. `low`: height above the sea, m. */
 export function earthClimate(lat: number, low: number, desert: boolean, month: number): Climate {
   const s = Math.sin((Math.abs(lat) * Math.PI) / 180);
@@ -56,7 +62,7 @@ export function actual(n: Now): Actual {
   const c = n.code;
   const snow = (c >= 71 && c <= 77) || c === 85 || c === 86;
   const fall = c >= 95 ? 1 : c >= 80 ? [0.4, 0.6, 0.85][c % 5 % 3] : snow ? (c === 77 ? 0.3 : 0.3 + 0.17 * (c - 71)) : c >= 61 ? 0.35 + 0.12 * Math.min(4, c - 61) : c >= 51 ? 0.24 : 0;
-  return { kind: snow ? 'snow' : 'rain', fall, lightning: c >= 95, clouds: n.clouds, grey: smooth(0.75, 1, n.clouds) * 0.5, fog: c === 45 || c === 48 ? 350 : 0, wind: n.wind, white: smooth(0.005, 0.08, n.snow) };
+  return { kind: snow ? 'snow' : 'rain', fall, lightning: c >= 95, clouds: n.clouds, grey: c === 45 || c === 48 ? 0.9 : smooth(0.75, 1, n.clouds) * 0.5, fog: c === 45 || c === 48 ? 350 : 0, wind: n.wind, white: smooth(0.005, 0.08, n.snow) };
 }
 export const climateFor = (kind: WeatherKind): Climate => (kind === 'snow' ? SNOW : kind === 'dust' ? SAND : RAIN);
 

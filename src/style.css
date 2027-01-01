@@ -242,7 +242,7 @@ label.tick { margin-top: 12px; color: var(--quiet); }
 
 /* on the ground */
 body[data-view='surface'] .planet-panel:not(.surface-panel) { display: none; }
-.stick { left: 26px; bottom: 26px; width: 104px; height: 104px; border-radius: 50%; background: rgba(21, 22, 24, 0.5); border: 1px solid var(--rule); touch-action: none; }
+.stick { left: calc(var(--side) + 26px); bottom: 26px; width: 104px; height: 104px; border-radius: 50%; background: rgba(21, 22, 24, 0.5); border: 1px solid var(--rule); touch-action: none; }
 .stick i { position: absolute; inset: 30px; border-radius: 50%; background: rgba(241, 239, 234, 0.55); }
 
 @media (max-width: 720px) {

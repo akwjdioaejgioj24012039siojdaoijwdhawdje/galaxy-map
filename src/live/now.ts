@@ -31,6 +31,9 @@ export function readNow(at: Geo, got: unknown): Now | null {
 
 const km = (a: Geo, b: Geo): number => Math.hypot(a.lat - b.lat, (((a.lon - b.lon + 540) % 360) - 180) * Math.cos((a.lat * Math.PI) / 180)) * 111.2;
 
+/** km: what is true here says nothing about a place further away */
+const FAR = 300;
+
 /** Keeps the news fresh while you fly: asks again after 50 km or a quarter of an hour, but never twice within half a minute. */
 export class Newsroom {
   now: Now | null = null;
@@ -45,10 +48,17 @@ export class Newsroom {
     return r.json();
   }) {}
 
+  /** The last answer, if it says anything about this place. */
+  here(at: Geo): Now | null {
+    return this.now && km(at, this.now.at) < FAR ? this.now : null;
+  }
+
   /** `t`: seconds that have gone by. */
   follow(at: Geo, t: number): void {
-    if (this.busy || t - this.asked < 30) return;
-    if (this.where && !this.failed && km(at, this.where) < 50 && t - this.asked < 900) return;
+    const moved = this.where ? km(at, this.where) : Infinity;
+    // in another country the old answer is no use at all
+    if (this.busy || t - this.asked < (moved > FAR ? 3 : 30)) return;
+    if (!this.failed && moved < 50 && t - this.asked < 900) return;
     this.busy = true;
     this.asked = t;
     this.where = at;
@@ -58,7 +68,7 @@ export class Newsroom {
       .then((n) => {
         this.failed = !n;
         // what was true 300 km ago says nothing here
-        if (n || (this.now && km(at, this.now.at) > 300)) this.now = n;
+        if (n || (this.now && km(at, this.now.at) > FAR)) this.now = n;
         this.busy = false;
       });
   }

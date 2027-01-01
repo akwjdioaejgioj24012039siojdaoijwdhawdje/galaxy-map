@@ -37,7 +37,7 @@ import {
   type WebGLRenderer,
 } from 'three';
 import { airOf, AIR_TEXT, gravityOf, massFromSize, terrainOf, type Air, type RGB, type Terrain } from '../data/ground';
-import { actual, climateOf, earthClimate, type Climate, type WeatherMode } from '../data/weather';
+import { actual, climateOf, earthClimate, isDesert, type Climate, type WeatherMode } from '../data/weather';
 import { Newsroom, sunHour, wordFor } from '../live/now';
 import type { Moon } from '../data/moons';
 import { EARTH_PLACES, earthPlace } from '../data/places';
@@ -206,6 +206,8 @@ const stored = (key: string): boolean => {
     return false; // storage is not allowed here
   }
 };
+
+let panels = 0;
 
 /** Standing on a planet, moon or asteroid. The ground is invented to fit what is known; the sky is worked out. */
 export class SurfaceView {
@@ -1170,6 +1172,8 @@ export class SurfaceView {
   private rightNow = false;
   private nowButton: HTMLButtonElement | null = null;
   private nowLine: HTMLElement | null = null;
+  private readonly weathers: HTMLInputElement[] = [];
+  private stormWord: HTMLElement | null = null;
   private told = 0;
 
   /** The hour at which this place has the sun where it stands there now. */
@@ -1188,7 +1192,7 @@ export class SurfaceView {
     keepNow(on);
     this.stopEclipse();
     this.night = false;
-    if (this.weather) this.weather.mode = on && live ? 'real' : on ? 'calm' : 'changing';
+    this.ownWeather(on && live ? 'real' : on ? 'calm' : 'changing');
     const to = on ? this.realHour() : this.bestHour(this.landing.toStar, (sun) => -Math.abs(sun.y - 0.5)).hour;
     if (atOnce) {
       this.hour = to;
@@ -1204,26 +1208,37 @@ export class SurfaceView {
     this.tellSky();
     this.tellNow();
   }
+  /** Back from the real weather to the kind this place has at this time of the year. */
+  private ownWeather(mode: WeatherMode): void {
+    const w = this.weather;
+    if (!w) return;
+    const e = this.camera.position;
+    if (w.mode === 'real' && this.earth) w.become(this.climateAt(e.x, e.z));
+    w.mode = mode;
+  }
+
   /** Something was set by hand: no longer live. */
   private byHand(): void {
     if (!this.rightNow) return;
     this.rightNow = false;
     keepNow(false);
-    if (this.weather?.mode === 'real') this.weather.mode = 'changing';
+    if (this.weather?.mode === 'real') this.ownWeather('changing');
     this.tellNow();
   }
 
   private tellNow(): void {
     this.nowButton?.setAttribute('aria-pressed', String(this.rightNow));
+    for (const r of this.weathers) r.checked = r.value === this.weather?.mode;
+    if (this.stormWord && this.weather) this.stormWord.textContent = this.weather.climate.storm;
     if (!this.nowLine || !this.earth) return;
     this.nowLine.hidden = !this.rightNow;
     if (!this.rightNow) return;
-    const n = news.now;
+    const e = this.camera.position;
+    const n = news.here(this.earth.geo(e.x, e.z));
     const shift = n ? n.offset : (this.earth.patch.at.lon / 15) * 3600;
     const clock = new Date(Date.now() + shift * 1000).toISOString().slice(11, 16);
     const text = n ? `${clock} there, ${Math.round(n.warm)} °C, ${wordFor(n.code)}, wind ${Math.round(n.wind * 3.6)} km/h. Weather: Open-Meteo.` : `About ${clock} there by the sun.${!live ? '' : news.failed ? ' The weather can’t be loaded right now.' : ' Asking for the weather …'}`;
     if (this.nowLine.textContent !== text) this.nowLine.textContent = text;
-    for (const r of this.panel.querySelectorAll<HTMLInputElement>('input[name=weather]')) r.checked = r.value === this.weather?.mode;
   }
 
   /** Keep up with the real day; once a frame. */
@@ -1234,8 +1249,10 @@ export class SurfaceView {
     if (!this.rightNow || !this.earth) return;
     if (live) {
       const e = this.camera.position;
-      news.follow(this.earth.geo(e.x, e.z), performance.now() / 1000);
-      if (w) w.real = news.now && actual(news.now);
+      const at = this.earth.geo(e.x, e.z);
+      news.follow(at, performance.now() / 1000);
+      const now = news.here(at);
+      if (w) w.real = now && actual(now);
     }
     this.told -= dt;
     if (this.told > 0) return;
@@ -1466,7 +1483,7 @@ export class SurfaceView {
     const { map } = this.earth!;
     const at = this.earth!.geo(x, z);
     const c = map.colour(at);
-    return earthClimate(at.lat, this.field?.height(x, z) ?? 0, luma(c) > 0.36 && map.green(at) < 0.1 && c[0] > c[2] * 1.4, new Date().getMonth() + 1);
+    return earthClimate(at.lat, this.field?.height(x, z) ?? 0, isDesert(c, map.green(at)), new Date().getMonth() + 1);
   }
 
   /** Colours, snow line and towns for where you are now; they change on the way round the Earth. */
@@ -1479,7 +1496,7 @@ export class SurfaceView {
     const c = earth.map.colour(at);
     if (this.weather && this.weather.mode !== 'real') {
       const kind = this.climateAt(x, z);
-      if (kind.kind !== this.weather.climate.kind) this.weather.become(kind);
+      if (kind.kind !== this.weather.climate.kind) this.weather.become(kind), this.tellNow();
     }
     const k = Math.max(0.3, Math.min(0.62, luma(c) * 1.4)) / Math.max(0.02, luma(c));
     if (!this.city) {
@@ -2604,21 +2621,28 @@ export class SurfaceView {
   /** Leave the weather to itself, or hold it calm or stormy. */
   private weatherChoice(w: Weather): HTMLElement {
     const box = el('fieldset', 'choice');
+    this.weathers.length = 0;
+    const name = `weather-${++panels}`;
     box.append(el('legend', '', 'Weather'));
     const all: [WeatherMode, string][] = [['changing', 'Changing'], ['calm', 'Calm'], ['storm', w.climate.storm]];
     for (const [mode, text] of all) {
       const label = el('label');
       const input = document.createElement('input');
       input.type = 'radio';
-      input.name = 'weather';
+      // (the panel of the place you come from is still around, and radios with one name switch each other off)
+      input.name = name;
       input.value = mode;
       input.checked = w.mode === mode;
       input.addEventListener('change', () => {
         this.byHand();
-        w.mode = mode;
+        this.ownWeather(mode);
+        this.tellNow();
         input.blur();
       });
-      label.append(input, el('span', '', text));
+      const word = el('span', '', text);
+      if (mode === 'storm') this.stormWord = word;
+      this.weathers.push(input);
+      label.append(input, word);
       box.append(label);
     }
     return box;

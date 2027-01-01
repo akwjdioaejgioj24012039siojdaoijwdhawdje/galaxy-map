@@ -51,7 +51,7 @@ vec3 lampLight(vec2 p, vec3 col, float size) {
   float pools = mix(0.5 + 1.25 * exp(-dot(at, at) * 8.0), 1.0, smoothstep(5.0, 16.0, size));
   float glitter = mix(1.0, 0.45 + 2.6 * pow(own2(floor(p / max(30.0, exp2(ceil(log2(size * 2.0)))))), 5.0), smoothstep(8.0, 30.0, size));
   vec3 kind = mix(vec3(1.0, 0.66, 0.32), vec3(1.0, 0.86, 0.66), step(0.62, own2(floor(p / 700.0))));
-  return kind * (col * 1.1 + 0.05) * pools * glitter * mix(2.3, 5.2, smoothstep(6.0, 40.0, size));
+  return kind * (min(col, vec3(0.5)) * 1.1 + 0.05) * pools * glitter * mix(2.3, 5.2, smoothstep(6.0, 40.0, size));
 }
 // fields: a patchwork that lies another way in every district. rgb: what to multiply with, a: how much of an edge
 vec4 fields(vec2 p, float size) {

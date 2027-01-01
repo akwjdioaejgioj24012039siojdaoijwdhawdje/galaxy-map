@@ -134,8 +134,12 @@ void main() {
   }
   // street lamps after dark
   float night = 1.0 - smoothstep(-0.12, 0.08, uSun.y);
-  float paved = (1.0 - green) * (1.0 - smoothstep(1200.0, 2600.0, max(abs(p.x), abs(p.z))));
-  c += col * vec3(1.0, 0.72, 0.4) * night * paved * 1.9 * (0.5 + 1.0 * a);
+  // (lawns and bare earth have more colour than stone: no lamps there)
+  float most = max(bare.r, max(bare.g, bare.b));
+  float paved = (1.0 - green) * (1.0 - smoothstep(0.24, 0.42, (most - min(bare.r, min(bare.g, bare.b))) / max(most, 0.02))) * (1.0 - smoothstep(1200.0, 2600.0, max(abs(p.x), abs(p.z))));
+  vec2 post = fract(p.xz / 27.0) - 0.5;
+  float pools = mix(0.35 + 1.3 * exp(-dot(post, post) * 9.0), 0.85, smoothstep(5.0, 16.0, size));
+  c += min(col, vec3(0.42)) * vec3(1.0, 0.72, 0.4) * night * paved * 1.5 * pools;
   #ifdef EARTH
   // the lights of the city go on where only the picture from space shows it
   float wide_ = smoothstep(1200.0, 2600.0, max(abs(p.x), abs(p.z))) * (1.0 - out_) * (1.0 - known) * (1.0 - smoothstep(-0.02, 0.03, bare.g - max(bare.r, bare.b))) * smoothstep(0.16, 0.3, bright) * (1.0 - smoothstep(0.0, 0.06, bare.b - bare.r));

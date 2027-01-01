@@ -81,7 +81,7 @@ ${AIR}
 void main() {
   vec3 d = normalize(vDir);
   float seen = 1.0 - clamp(uDensity * 2.4, 0.0, 1.0) * smoothstep(-0.32, -0.02, uSun.y) * mix(0.72, 1.0, pow(uDim, 0.3));
-  seen *= 1.0 - 0.92 * step(0.99, uClouds);
+  seen *= (1.0 - 0.92 * step(0.99, uClouds)) * (1.0 - smoothstep(0.76, 0.9, uClouds) * step(uClouds, 0.988) * smoothstep(0.1, 0.5, uDensity));
   // high up by day the eye is used to the sunlit ground: few stars show
   seen *= 1.0 - 0.72 * smoothstep(-0.12, 0.1, uSun.y) * step(0.05, uVeil);
   vec3 col = textureCube(uSky, uToScene * d).rgb * 0.9 * seen;
@@ -97,6 +97,7 @@ uniform float uTime;
 uniform vec3 uBolt; // way to the lightning (x, z) and its shape
 uniform vec4 uMoonAt; // the Moon before the Sun, and how large; 0: no eclipse
 uniform vec3 uStarlight; // the sun's own colour, which no eclipse changes
+uniform float uStorm;
 uniform vec4 uBigMoon; // the largest thing up there, and how large
 varying vec3 vDir;
 ${AIR}
@@ -140,6 +141,8 @@ void main() {
   }
   sun += sunCol * pow(uDim, 0.6) * (0.55 * exp(-g * 55.0) + 0.16 * exp(-g * 11.0)) * mix(0.75, 1.0, uDensity) * smoothstep(0.0, 0.004, uSunSize + 0.0028);
   float ground = smoothstep(-0.02, 0.004, d.y);
+  // under a full cover no blue, no stars and no moon come through
+  float shut = max(smoothstep(0.76, 0.9, uClouds), smoothstep(0.3, 0.8, uStorm)) * smoothstep(0.1, 0.5, uDensity);
   if (uClouds > 0.0 && d.y > 0.0) {
     if (thick > 0.5) {
       float n = texture(uNoise, vec3(d.xz / (d.y + 0.25) * 0.22 + uTime * 0.0006, 0.3)).r;
@@ -152,6 +155,7 @@ void main() {
       vec2 q = d.xz / (d.y + 0.09) * 0.16 + uTime * vec2(0.0011, 0.0004);
       float n = 0.62 * texture(uNoise, vec3(q, 0.2)).r + 0.3 * texture(uNoise, vec3(q * 2.7, 0.55)).b + 0.13 * texture(uNoise, vec3(q * 7.1, 0.8)).r;
       float a = smoothstep(0.66 - 0.3 * uClouds, 0.9 - 0.25 * uClouds, n) * smoothstep(0.015, 0.16, d.y);
+      a = mix(a, smoothstep(0.0, 0.07, d.y), shut);
       float thin = 1.0 - a;
       vec3 lit = uCloudColor * mix(0.72, 1.0, (1.0 - smoothstep(0.55, 0.95, n))) * day;
       float low = exp(-sq(uSun.y / 0.2));
@@ -162,6 +166,7 @@ void main() {
       cover = max(cover, a * 0.9);
     }
   }
+  cover = max(cover, shut);
   col += sun * ground;
   col *= 1.0 - 0.97 * moon * sq(1.0 - uDim);
   cover = max(cover, moon * ground); // no stars through the Moon
@@ -295,7 +300,7 @@ float underShip(vec3 p) {
 vec3 skyMirror(vec3 r) {
   r.y = abs(r.y) + 0.004;
   r = normalize(r);
-  float seen = (1.0 - clamp(uDensity * 2.4, 0.0, 1.0) * smoothstep(-0.32, -0.02, uSun.y)) * (1.0 - 0.92 * step(0.99, uClouds));
+  float seen = (1.0 - clamp(uDensity * 2.4, 0.0, 1.0) * smoothstep(-0.32, -0.02, uSun.y)) * (1.0 - max(0.92 * step(0.99, uClouds), smoothstep(0.76, 0.9, uClouds)));
   return airColor(r) + textureCube(uSky, uToScene * r).rgb * 0.8 * seen;
 }
 // how a rough or smooth surface throws back the sun (GGX, without its finer points)
