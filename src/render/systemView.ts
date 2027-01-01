@@ -1061,6 +1061,7 @@ export class SystemView {
     const up = siteAt(at).transformDirection(l.body.matrixWorld);
     next.open({ ...l, up, byShip: true, city, earth: { map, patch: new Patch(at) } });
     await next.compile();
+    await next.warm();
     return next;
   }
 

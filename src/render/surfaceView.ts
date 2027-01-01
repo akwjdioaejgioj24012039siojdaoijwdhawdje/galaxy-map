@@ -33,7 +33,7 @@ import {
   type CubeTexture,
   type IUniform,
   type Object3D,
-  type Texture,
+  Texture,
   type WebGLRenderer,
 } from 'three';
 import { airOf, AIR_TEXT, gravityOf, massFromSize, terrainOf, type Air, type RGB, type Terrain } from '../data/ground';
@@ -63,6 +63,7 @@ import type { SysPlanet, SystemModel } from './systemView';
 import { compact, Herd, type Member } from './herd';
 import { styleOf } from './cityStyle';
 import { CITY_F, CITY_V } from './cityShaders';
+import { STATION_AT, STATION_F, STATION_V, stationInSky } from './stationSky';
 import { Skyline, SKYLINE_SHADERS } from './skyline';
 import { SUBURB, TownHouses, type Land, type Quarter } from './townHouses';
 import { Sight } from './sight';
@@ -117,6 +118,8 @@ export interface Landing {
 export const cityTerrain = (water: boolean): Terrain => ({ hills: 0, mountains: 0, rough: 0, craters: 0, dunes: 0, terraces: 0, cracks: 0, sea: water ? 0 : null, rocks: 0 });
 /** How much farther shadows reach among buildings. */
 const CITY_SPAN = 2.6;
+/** the picture of near shadows covers more from higher up, in steps, m: span × SHADOW_HALF */
+const MOST_SPAN = 11;
 const OUTSKIRTS: Quarter = { x: 0, z: 0, radius: 16000, own: SUBURB, people: 3000, town: null };
 const FAR_HALF = 1700; // m: the coarse picture of all shadows of a city
 
@@ -320,6 +323,7 @@ export class SurfaceView {
       uFine: { value: 1 },
       uShadowMatrix: { value: new Matrix4() },
       uSpan: { value: 1 },
+      uGap: { value: 700 },
       uShadowFar: { value: this.shadowFar.depthTexture },
       uFarMatrix: { value: new Matrix4() },
       uFarOn: { value: 0 },
@@ -437,8 +441,7 @@ export class SurfaceView {
     u.uTallOn.value = city ? 1 : 0;
     u.uFarOn.value = 0;
     this.farKey = '';
-    const span = (u.uSpan.value = city ? CITY_SPAN : 1);
-    Object.assign(this.sunCamera, { left: -SHADOW_HALF * span, right: SHADOW_HALF * span, top: SHADOW_HALF * span, bottom: -SHADOW_HALF * span, far: 700 * span });
+    this.widen(0);
     const globe = earth ? { EARTH: '' } : {};
     this.camera.far = this.mirrorCamera.far = earth ? 1.8e6 : 600000;
     if (earth) {
@@ -555,6 +558,7 @@ export class SurfaceView {
     airMesh.renderOrder = 10;
     stars.frustumCulled = airMesh.frustumCulled = false;
     this.sky.add(stars, airMesh);
+    if (earth) this.sky.add(stationInSky(mat(STATION_V, STATION_F, { uniforms: { uSun: u.uSun, uHigh: this.stationHigh, uRight: { value: new Vector3() }, uBack: { value: new Vector3() } }, transparent: true, depthWrite: false, depthTest: false })));
 
     this.pole.set(0, 1, 0).applyQuaternion(l.body.getWorldQuaternion(new Quaternion())).normalize();
     this.hour = 0;
@@ -637,6 +641,66 @@ export class SurfaceView {
   /** Get shaders ready without stalling the picture on screen. */
   async compile(): Promise<void> {
     await Promise.all([this.renderer.compileAsync(this.scene, this.camera), this.renderer.compileAsync(this.sky, this.skyCamera)]).catch(() => {});
+  }
+
+  /** Send all of it to the graphics card before it is needed, a little in each frame: all at once, that is a standstill. */
+  async warm(): Promise<void> {
+    const r = this.renderer;
+    const land = this.landing;
+    const next = (): Promise<void> => new Promise((done) => {
+      const t = setTimeout(done, 60);
+      requestAnimationFrame(() => (clearTimeout(t), setTimeout(done)));
+    });
+    const pictures = new Set<Texture>();
+    for (const { value: v } of Object.values({ ...this.u, ...this.city?.uniforms })) if (v instanceof Texture && !v.isRenderTargetTexture && !(v instanceof DepthTexture) && v.image) pictures.add(v);
+    for (const t of pictures) {
+      r.initTexture(t);
+      if (((t.image as { width?: number }).width ?? 0) < 900) continue;
+      await next();
+      if (this.landing !== land) return;
+    }
+    const all: Mesh[] = [];
+    this.scene.traverseVisible((o) => void ((o as Mesh).isMesh && all.push(o as Mesh)));
+    const tiny = new WebGLRenderTarget(4, 4);
+    const shown = all.map((m) => m.frustumCulled);
+    try {
+      for (let i = 0; i < all.length; ) {
+        for (const m of all) m.visible = false;
+        for (let bytes = 0; i < all.length && bytes < 1.5e6; i++) {
+          const g = all[i].geometry;
+          for (const a of [g.index, ...Object.values(g.attributes)]) bytes += (a as BufferAttribute | null)?.array?.byteLength ?? 0;
+          all[i].visible = true;
+          all[i].frustumCulled = false;
+        }
+        const into = r.getRenderTarget();
+        r.setRenderTarget(tiny);
+        r.render(this.scene, this.camera);
+        r.setRenderTarget(into);
+        // nothing may stay hidden while others have their turn: the land may be shown or taken down meanwhile
+        all.forEach((m, k) => ([m.visible, m.frustumCulled] = [true, shown[k]]));
+        await next();
+        if (this.landing !== land) return;
+      }
+      this.castShadows();
+      await next();
+    } finally {
+      tiny.dispose();
+    }
+  }
+
+  /** How far round you things throw sharp shadows: farther from higher up, or they would only come on shortly before you land. */
+  private widen(up: number): void {
+    const { u, sunCamera: c } = this;
+    const base = this.city ? CITY_SPAN : 1;
+    const step = Math.ceil(Math.log(Math.max(1, (20 + up * 3.6) / 85 / base)) / Math.log(1.45) - 0.15);
+    const span = Math.min(this.share > 0.4 ? MOST_SPAN : MOST_SPAN / 2, base * 1.45 ** step);
+    const deep = 2 * (100 * span + (this.city ? 850 : 250));
+    if (u.uSpan.value === span && c.far === deep) return;
+    u.uSpan.value = span;
+    u.uGap.value = deep / span;
+    const half = SHADOW_HALF * span;
+    Object.assign(c, { left: -half, right: half, top: half, bottom: -half, far: deep });
+    this.shadowKey = '';
   }
 
   /** Take over keys and pointer. */
@@ -727,6 +791,7 @@ export class SurfaceView {
     const free = this.still;
     const clock = free ? 0 : dt;
     this.skyTime(clock);
+    if (this.headFor !== null) this.turnRound(dt);
     if (free) this.hover(dt);
     else if (this.aboard) zoom = this.fly(dt);
     if (free) {
@@ -818,6 +883,7 @@ export class SurfaceView {
       dust: this.isWater(flight.x, flight.z) ? this.spray : (u.uMid.value as Color),
     });
     for (const b of this.bodies) b.object.update(clock, time, 0);
+    this.stationHigh.value = smooth(0.2 * H, 0.95 * H, flight.y);
     const dark = 1 - Math.min(1, (u.uDensity.value as number) * 2.4) * smooth(-0.32, -0.02, (u.uSun.value as Vector3).y);
     this.skyCamera.updateMatrixWorld();
     this.names.update(this.skyCamera, this.frameOf, this.night && !free ? smooth(0.5, 0.95, dark) : 0, w, h);
@@ -833,6 +899,7 @@ export class SurfaceView {
       this.plants?.sort(this.sight, eye, hidden, anew);
       this.city?.closeup.sort(this.sight, eye, hidden, anew);
     }
+    this.widen(up);
     this.castShadows();
     this.drawMirror(up);
     this.tiles.look(this.sight.look(this.camera, eye, u.uBend.value as number), hills);
@@ -1261,7 +1328,7 @@ export class SurfaceView {
       const inside = Math.exp(-(((y - deck.height) / 150) ** 2)) * Math.min(1, cover * 1.4) ** 1.5;
       u.uFog.value = Math.max(u.uFog.value * Math.exp(-Math.max(0, y) / (0.9 * H)), inside / 80);
     } else u.uFog.value *= Math.exp(-Math.max(0, y) / (0.9 * H));
-    if (this.earth) u.uFog.value *= Math.exp(-Math.max(0, y) / 7000);
+    if (this.earth) u.uFog.value *= Math.exp(-Math.max(0, y) / 4000);
     if (this.eclipse >= 0) u.uClouds.value *= 0.3;
     (u.uDrift.value as Vector3).set(u.uSway.value * 9, u.uSway.value * 4, this.earth && this.eclipse < 0 ? 0.42 * smooth(0.1, 0.4, air!.clouds) * (1 - smooth(0.7, 0.95, u.uClouds.value)) : 0);
     u.uVeil.value = u.uDensity.value;
@@ -1290,6 +1357,24 @@ export class SurfaceView {
 
   setLens(k: number): void {
     this.fovGoal = FOV / k;
+  }
+
+  /** where you are turning to by yourself */
+  private headFor: number | null = null;
+  private readonly stationHigh = { value: 0 };
+  private turnRound(dt: number): void {
+    const f = this.flight!;
+    const now = this.aboard ? f.lookYaw : this.yaw;
+    const off = Math.atan2(Math.sin(this.headFor! - now), Math.cos(this.headFor! - now));
+    const by = off * (1 - Math.exp(-dt * 2.2));
+    if (this.aboard) {
+      f.lookYaw += by;
+      f.lookPitch += (0.03 - f.lookPitch) * (1 - Math.exp(-dt * 2.2));
+    } else {
+      this.yaw += by;
+      this.pitch += (0.1 - this.pitch) * (1 - Math.exp(-dt * 2.2));
+    }
+    if (Math.abs(off) < 0.015 || this.touches.size) this.headFor = null;
   }
 
   /** Move the free camera, up to 400 m from where it started out. */
@@ -1773,9 +1858,10 @@ export class SurfaceView {
   /** Shadows of everything in a city, out to where haze takes over. */
   private castFar(sun: Vector3): void {
     const { city, renderer: r, farCamera: c } = this;
-    if (!city || Math.hypot(this.pos.x, this.pos.z) > 9000) return;
+    if (!city) return;
+    const near = Math.hypot(this.pos.x, this.pos.z) < 6000; // the ground there has all its detail by then
     const [x, z] = [this.pos.x, this.pos.z].map((v) => Math.max(-800, Math.min(800, Math.round(v / 400) * 400)));
-    const key = `${x},${z},${sun.toArray().map((v) => Math.round(v * 120)).join()}`;
+    const key = `${near},${x},${z},${sun.toArray().map((v) => Math.round(v * 120)).join()}`;
     if (key === this.farKey) return;
     this.farKey = key;
     c.position.set(x, 0, z).addScaledVector(sun, 3000);
@@ -1809,7 +1895,7 @@ export class SurfaceView {
     if (key === this.shadowKey) return;
     this.shadowKey = key;
     const c = this.sunCamera;
-    c.position.set(x, this.pos.y, z).addScaledVector(sun, 350 * span);
+    c.position.set(x, this.pos.y, z).addScaledVector(sun, c.far / 2);
     c.up.set(0, 1, 0);
     if (Math.abs(sun.y) > 0.99) c.up.set(1, 0, 0);
     c.lookAt(x, this.pos.y, z);
@@ -2068,6 +2154,7 @@ export class SurfaceView {
       actions.append(b);
       return b;
     };
+    if (this.earth) act('Death Star', () => (this.headFor = -STATION_AT));
     this.nightButton = this.canStargaze ? act('Night sky', () => this.stargaze()) : null;
     this.eclipseButton = this.canEclipse ? act('Watch an eclipse', () => (this.eclipse >= 0 ? this.stopEclipse() : this.startEclipse())) : null;
     this.skyLine = el('p', 'sky-line');

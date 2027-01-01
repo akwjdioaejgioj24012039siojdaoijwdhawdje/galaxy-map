@@ -175,6 +175,7 @@ uniform sampler2D uShadow;
 uniform float uFine; // 1: soft shadows, 0: plain ones for slower machines
 uniform mat4 uShadowMatrix;
 uniform float uSpan; // the picture of shadows covers this many times 88 m
+uniform float uGap;  // how deep it is, m, by the same measure
 // the edge of the Moon's shadow sweeping over the land: its way (x, z), where it starts and where it ends
 uniform vec4 uUmbra;
 // all of a city's shadows in one coarse picture, for what lies farther off than the fine one
@@ -226,7 +227,7 @@ float sunlight(vec3 p, float dist) {
       gap += (c.z - z) * in_;
       hits += in_;
     }
-    gap = hits > 0.0 ? gap / hits * 699.0 : 0.0;
+    gap = hits > 0.0 ? gap / hits * uGap : 0.0;
   }
   // metres of soft edge, in dots of the shadow picture
   float wide = clamp(gap * uSunSize * 2.0 * 11.6, 1.5, 16.0);

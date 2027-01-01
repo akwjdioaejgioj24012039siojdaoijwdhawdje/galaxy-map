@@ -696,6 +696,7 @@ export class PlanetView {
       extra(this.satellitesOn ? 'Hide satellites' : 'Show satellites', () => this.toggleSatellites());
       if (this.satellitesOn) extra('Find a satellite', () => void this.showSatellites());
     }
+    if (this.name === 'Earth' && this.info?.panel.title === 'Earth' && !info.generated) extra('Visit the Death Star', () => this.handlers.onVisit('Death Star'));
     if (isVoyager(this.small?.name ?? '')) extra('Follow its route', () => this.handlers.onRoute(this.small!.name));
     if (lowOrbit(craft)) extra('See all the satellites', () => {
       this.wantSatellites = true;

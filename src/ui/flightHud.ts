@@ -1,5 +1,6 @@
 import { bearing, distance, type EarthMap, type Geo } from '../data/earth';
 import { EARTH_PLACES } from '../data/places';
+import { STATION_AT } from '../render/stationSky';
 
 const FACE = '"Atkinson Hyperlegible Next Variable", "Atkinson Hyperlegible Next", sans-serif';
 const DEG = 180 / Math.PI;
@@ -151,6 +152,19 @@ export class FlightHud {
       else c.stroke();
       const cost = (v: { a: number; away: number }): number => Math.abs(v.a) + v.away / 4e7;
       if (q.away < 3e6 && Math.abs(a) < 26 / DEG && (!ahead || cost({ a, away: q.away }) < cost(ahead))) ahead = { ...q, a };
+    }
+    // the Death Star hangs in the same part of the sky everywhere
+    const there = wrap(STATION_AT - at.heading);
+    if (Math.abs(there) < 60 / DEG) {
+      c.fillStyle = '#f1efea';
+      c.beginPath();
+      c.arc(x(there), top + 23, 5.5, 0, 7);
+      c.fill();
+      c.fillStyle = '#26282c';
+      c.fillRect(x(there) - 5.5, top + 23, 11, 1.2);
+      c.beginPath();
+      c.arc(x(there) - 1.7, top + 20.4, 1.5, 0, 7);
+      c.fill();
     }
     c.restore();
     c.fillStyle = '#f1efea';

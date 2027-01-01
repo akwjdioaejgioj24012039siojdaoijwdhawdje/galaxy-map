@@ -437,26 +437,48 @@ export class City {
         if (w) k.y = sum / w;
       }
     const rise = (k: Knot): number => k.y + (k.far < 1e5 ? 7 * (1 - Math.exp(-k.far / 70)) : 3);
-    b.colour = [150, 146, 138];
+    const PIER = 44; // m from pier to pier
+    // low arches: thin in the middle, thick where a pier carries them; they end above the water
+    const thick = (k: Knot): number => Math.max(0.7, Math.min(rise(k) - 1, 1.1 + (k.far > 1e5 ? 0.4 : 2.6 * (2 * Math.abs(k.far / PIER - Math.round(k.far / PIER)) - 1) ** 2)));
+    const stood = new Set<Knot>();
     b.seed = 90;
     for (const s of spans) {
       if (s.a.land && s.b.land) continue; // it lies on the ground
       const [p, q] = [s.a, s.b];
       const d = Math.hypot(q.x - p.x, q.z - p.z);
-      const [nx, nz] = [((q.z - p.z) / d) * (s.width / 2), (-(q.x - p.x) / d) * (s.width / 2)];
-      const [py, qy] = [rise(p), rise(q)];
-      const [y, thick] = [(py + qy) / 2, 1.3];
+      const [ux, uz] = [(q.x - p.x) / d, (q.z - p.z) / d];
+      const [nx, nz] = [(uz * s.width) / 2, (-ux * s.width) / 2];
+      const [py, qy, pt, qt] = [rise(p), rise(q), thick(p), thick(q)];
+      const y = (py + qy) / 2;
       const at = (k: Knot, side: number, h: number): Vector3 => new Vector3(k.x + nx * side, h, k.z + nz * side);
-      b.kind = 8;
-      b.colour = s.road ? [96, 92, 88] : [168, 158, 142];
-      const box = (c: Vector3[]): void => b.fan(c, c.map((v) => [v.x, v.z]));
-      box([at(p, 1, py), at(q, 1, qy), at(q, -1, qy), at(p, -1, py)]);
-      b.colour = [150, 146, 138];
-      box([at(p, -1, py - thick), at(q, -1, qy - thick), at(q, 1, qy - thick), at(p, 1, py - thick)]);
-      box([at(p, 1, py - thick), at(q, 1, qy - thick), at(q, 1, qy + 0.5), at(p, 1, py + 0.5)]);
-      box([at(q, -1, qy - thick), at(p, -1, py - thick), at(p, -1, py + 0.5), at(q, -1, qy + 0.5)]);
+      const box = (...c: Vector3[]): void => b.fan(c, c.map((v) => [v.x * ux + v.z * uz, v.y]));
+      b.small(0, s.road ? [96, 92, 88] : [168, 158, 142]);
+      box(at(p, 1, py), at(q, 1, qy), at(q, -1, qy), at(p, -1, py));
+      const stone = s.width > 9 ? [172, 164, 148] : [132, 134, 136];
+      b.small(0, stone);
+      box(at(p, -1, py - pt), at(q, -1, qy - qt), at(q, 1, qy - qt), at(p, 1, py - pt));
+      for (const i of [1, -1]) {
+        const [f, g, fy, gy, ft, gt] = i > 0 ? [p, q, py, qy, pt, qt] : [q, p, qy, py, qt, pt];
+        const [out, in_] = [i, i * (1 - 0.7 / s.width)];
+        box(at(f, out, fy - ft), at(g, out, gy - gt), at(g, out, gy + 1), at(f, out, fy + 1));
+        box(at(g, in_, gy), at(f, in_, fy), at(f, in_, fy + 1), at(g, in_, gy + 1));
+        box(at(f, out, fy + 1), at(g, out, gy + 1), at(g, in_, gy + 1), at(f, in_, fy + 1));
+      }
+      // a pier where the arches meet
+      const nth = Math.round((p.far + q.far) / 2 / PIER);
+      const foot = Math.abs(p.far - nth * PIER) < Math.abs(q.far - nth * PIER) ? p : q;
+      if (nth > 0 && foot.far < 1e5 && !foot.land && Math.abs(foot.far - nth * PIER) <= d / 2 + 0.01 && !stood.has(foot) && ![...foot.to].some(([k]) => stood.has(k))) {
+        stood.add(foot);
+        b.small(0, stone.map((v) => v * 0.9));
+        const [l, w, h] = [1.7, s.width * 0.47, rise(foot) - thick(foot) + 0.3];
+        const c = ([[l, w], [l, -w], [-l, -w], [-l, w]] as const).map(([i, j]) => [foot.x + ux * i + uz * j, foot.z + uz * i - ux * j]);
+        for (let i = 0; i < 4; i++) {
+          const [[ax, az], [bx, bz]] = [c[i], c[(i + 1) % 4]];
+          b.sheet([new Vector3(ax, -4, az), new Vector3(bx, -4, bz), new Vector3(bx, h, bz), new Vector3(ax, h, az)], [[0, 0], [l * 2, 0], [l * 2, h], [0, h]]);
+        }
+      }
       const ring = new Float32Array([at(p, 1, 0), at(q, 1, 0), at(q, -1, 0), at(p, -1, 0)].flatMap((v) => [v.x, v.z]));
-      this.blocks.add({ rings: [ring], low: Math.max(0.2, y - thick), top: y, kind: 1, roof: 0, roofHeight: 0, wall: 0, cover: 0 }, 0);
+      this.blocks.add({ rings: [ring], low: Math.max(0.2, y - Math.max(pt, qt)), top: y, kind: 1, roof: 0, roofHeight: 0, wall: 0, cover: 0 }, 0);
     }
   }
 
