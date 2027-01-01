@@ -8,7 +8,7 @@ import { noiseVolume } from './noiseTexture';
 /** Houses for the towns you fly over. The streets and plots are the ones that `streets` in earthShaders.ts paints on the ground: both work out
  *  the same numbers for each plot, so every house stands on its own painted roof. Only those near you exist; they rise as you come closer. */
 
-const BLOCK = [104, 68] as const;
+export const BLOCK = [104, 68] as const;
 const LOTS = [6, 4] as const;
 const LOT = [92 / 6, 56 / 4] as const;
 /** a piece that is made and drawn at once: this many blocks */
@@ -17,7 +17,7 @@ const SPAN = [PIECE[0] * BLOCK[0], PIECE[1] * BLOCK[1]] as const;
 const MOST = PIECE[0] * PIECE[1] * LOTS[0] * LOTS[1];
 /** how the streets round a real place lie, 0..1 of a turn */
 export const SUBURB = 0.137;
-export const HOUSES_REACH = 1700;
+export const HOUSES_REACH = 1300;
 /** trees with leaves of their own reach this far, m */
 const TREES = 230;
 /** higher up than this the painted roofs are enough, m */
@@ -54,8 +54,34 @@ const smooth = (a: number, b: number, x: number): number => {
   return t * t * (3 - 2 * t);
 };
 /** How built up a town is at a spot; the same as `townAt` in earthShaders.ts. */
-const density = (x: number, z: number, t: Quarter): number =>
+export const density = (x: number, z: number, t: Quarter): number =>
   1 - smooth(0.62, 1, Math.hypot(x - t.x, z - t.z) / t.radius + 0.75 * (noise(x / (t.radius * 1.1), z / (t.radius * 1.1), t.own) - 0.5));
+
+/** 0..1: how much of a big city it is. */
+export const bigness = (q: Pick<Quarter, 'people'>): number => Math.min(1, Math.max(0, Math.log10(Math.max(1, q.people / 90)) * 0.55));
+
+export interface Flat { u: number; v: number; w: number; h: number; d: number; seed: number; wall: readonly number[]; glass: boolean }
+const GLASS = [[96, 116, 132], [120, 128, 134], [82, 98, 116], [146, 150, 152]] as const;
+/** Blocks of flats and offices, more of them in the middle of big towns: two on a block, or none. Seen from afar (skyline.ts) they are the same. */
+export function flats(bi: number, bj: number, big: number, centre: number, style: Pick<CityStyle, 'tall' | 'houses'>): Flat[] {
+  // the centre of a city of millions has towers everywhere in the world
+  const tall = Math.max(style.tall, 0.6 * big);
+  if (plot(bi, bj, 3) >= big * smooth(0.3, 0.95, centre) * (0.25 + 0.75 * tall) || plot(bi, bj, 2) >= 0.93) return [];
+  return [0, 1].map((k) => {
+    const r = plot(bi * 2 + k, bj, 4);
+    const glass = tall > 0.4 && r > 0.68;
+    return {
+      u: bi * BLOCK[0] + 29 + 46 * k,
+      v: bj * BLOCK[1] + 34,
+      w: 26 + 12 * plot(bi, bj, 7 + k),
+      h: 17 + r * 14 + tall * (r * r * 90 * big * centre + 14 * big + 190 * big * r ** 4 * smooth(0.6, 0.97, centre)),
+      d: 26 + 16 * plot(bi, bj, 9 + k),
+      seed: r,
+      wall: glass ? GLASS[Math.floor(plot(bi, bj, 5 + k) * 4)] : pick(style.houses, plot(bi, bj, 5 + k)),
+      glass,
+    };
+  });
+}
 
 /** A town, or the outskirts of a real place. */
 export interface Quarter {
@@ -126,6 +152,10 @@ export class TownHouses {
     this.rich = houseShapes(style, true);
   }
 
+  /** how far the houses reach now, m; 0: you are too high for them */
+  get reach(): number {
+    return this.low ? (this.walls.uniforms.uReach.value as number) : 0;
+  }
   /** nothing is built this near the middle of the land, m */
   clear = 0;
   /** Whether a spot lies in a town. */
@@ -301,7 +331,7 @@ export class TownHouses {
       lo = Math.min(lo, y);
       hi = Math.max(hi, y + h + Math.max(top, 4));
     };
-    const big = Math.min(1, Math.max(0, Math.log10(Math.max(1, q.people / 90)) * 0.55));
+    const big = bigness(q);
     for (let bi = pi * PIECE[0]; bi < (pi + 1) * PIECE[0]; bi++)
       for (let bj = pj * PIECE[1]; bj < (pj + 1) * PIECE[1]; bj++) {
         const [u0, v0] = [bi * BLOCK[0], bj * BLOCK[1]];
@@ -317,20 +347,13 @@ export class TownHouses {
         };
         const centre = Math.max(0, 1 - Math.hypot(mid[0] - q.x, mid[1] - q.z) / q.radius);
         const park = plot(bi, bj, 2) >= 0.93;
-        // blocks of flats and offices, more of them in the middle of big towns
-        const many = !park && plot(bi, bj, 3) < big * smooth(0.3, 0.95, centre) * (0.25 + 0.75 * style.tall);
-        if (many) {
-          for (let k = 0; k < 2; k++) {
-            const r = plot(bi * 2 + k, bj, 4);
-            const [u, v] = [u0 + 29 + 46 * k, v0 + 34];
-            const spot = land.seen?.(...world(u, v));
-            if (spot && spot[3] !== 1) continue;
-            const tall = 17 + r * 14 + style.tall * (r * r * 90 * big * centre + 14 * big);
-            const glass = style.tall > 0.4 && r > 0.68;
-            const wall = glass ? [[96, 116, 132], [120, 128, 134], [82, 98, 116], [146, 150, 152]][Math.floor(plot(bi, bj, 5 + k) * 4)] : pick(style.houses, plot(bi, bj, 5 + k));
-            put(plot(bi, bj, 13 + k) < 0.55 ? 5 : 6, u, v, ground(u, v), 26 + 12 * plot(bi, bj, 7 + k), tall, 26 + 16 * plot(bi, bj, 9 + k), 3.2, wall, [128, 124, 118], r, glass ? 2 : 48);
-          }
-        }
+        const high = flats(bi, bj, big, centre, style);
+        const many = high.length > 0;
+        high.forEach((t, k) => {
+          const spot = land.seen?.(...world(t.u, t.v));
+          if (spot && spot[3] !== 1) return;
+          put(plot(bi, bj, 13 + k) < 0.55 ? 5 : 6, t.u, t.v, ground(t.u, t.v), t.w, t.h, t.d, 3.2, t.wall, [128, 124, 118], t.seed, t.glass ? 2 : 48);
+        });
         for (let i = 0; i < LOTS[0]; i++)
           for (let j = 0; j < LOTS[1]; j++) {
             const [a, b] = [bi * 8 + i, bj * 8 + j];
@@ -407,8 +430,8 @@ export class TownHouses {
   }
 }
 
-const turn = (own: number): [number, number] => [Math.cos(Math.fround(own) * 6.283), Math.sin(Math.fround(own) * 6.283)];
-const pick = <T>(list: readonly T[], k: number): T => list[Math.min(list.length - 1, Math.floor(k * list.length))];
+export const turn = (own: number): [number, number] => [Math.cos(Math.fround(own) * 6.283), Math.sin(Math.fround(own) * 6.283)];
+export const pick = <T>(list: readonly T[], k: number): T => list[Math.min(list.length - 1, Math.floor(k * list.length))];
 const gone = (m: Mesh): void => {
   m.userData.plain.dispose();
   m.userData.rich?.dispose();

@@ -660,8 +660,10 @@ void main() {
         mirror = max(mirror, much * (tower ? 0.8 : 0.35));
         shine = max(shine, much); gloss = 0.2;
         // windows too small to tell apart still sparkle: a few of them share a light that is as big as a pixel
-        float some = exp2(ceil(log2(max(px.x / cell.x, px.y / cell.y) * 1.5)));
-        float litHere = 0.16 + 2.6 * pow(rnd(floor(at / (cell * max(some, 1.0))) + some), 6.0);
+        // going farther they melt into an even glow, instead of turning into blocks
+        float many_ = max(log2(max(px.x / cell.x, px.y / cell.y) * 1.5), 0.0), some = exp2(floor(many_));
+        float lit_ = mix(pow(rnd(floor(at / (cell * some)) + some), 6.0), pow(rnd(floor(at / (cell * some * 2.0)) + some * 2.0), 6.0), fract(many_));
+        float litHere = 0.16 + 2.6 * mix(lit_, 0.143, clamp(many_ * 0.22, 0.0, 0.85));
         glow += much * dark * litHere * mix(vec3(1.0, 0.7, 0.36), vec3(0.85, 0.9, 1.0), step(0.75, rnd(id + 3.0)) * (tower ? 1.0 : 0.3));
       } else if (kind == 4.0) glow += vec3(1.0, 0.62, 0.28) * much * 0.9 * (1.0 - day);
     }

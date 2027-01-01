@@ -40,6 +40,11 @@ const WARMUP_S = 5;
  *  screen, or a laptop saving power), and the finer picture comes back. */
 const MIN_GAIN = 1.04;
 
+/** A small screen has few dots as it is: below this many, a coarser picture looks bad and is hardly faster. */
+const LEAST_DOTS = 420_000;
+/** Dots per point of the page for a picture of this size. */
+export const pixelRatio = (level: QualityLevel, w: number, h: number, screen: number): number => Math.min(screen, Math.max(level.maxPixelRatio, Math.min(1.5, Math.sqrt(LEAST_DOTS / Math.max(1, w * h)))));
+
 /** The best level for this device: phones and tablets have less memory and slower graphics. */
 export function starCeiling(): number {
   const nav = navigator as Navigator & { deviceMemory?: number; connection?: { saveData?: boolean } };

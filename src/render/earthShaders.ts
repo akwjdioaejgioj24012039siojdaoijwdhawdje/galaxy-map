@@ -4,7 +4,7 @@ export const EARTH_GLSL = /* glsl */ `
 #ifdef EARTH
 uniform sampler2D uEarth;
 uniform vec4 uGeo;       // the middle: turns round the Earth from 180° west, and height on a Mercator map; then what a metre adds to each
-uniform vec4 uTowns[12]; // x, z, radius, a number of its own; radius 0: none
+uniform vec4 uTowns[16]; // x, z, radius, a number of its own; radius 0: none
 vec2 earthUv(vec2 p) { return vec2(uGeo.x + p.x * uGeo.z, 0.5 - atan(sinh(uGeo.y - p.y * uGeo.w)) / 3.14159265); }
 vec3 earthPicture(vec2 p) {
   // edges between the points of the picture wander, so that its grid doesn't show
@@ -38,7 +38,7 @@ vec4 fields(vec2 p, float size) {
 // how built up it is, and which town this is
 vec2 townAt(vec2 p) {
   vec2 best = vec2(0.0);
-  for (int i = 0; i < 12; i++) {
+  for (int i = 0; i < 16; i++) {
     vec4 t = uTowns[i];
     if (t.z <= 0.0) break;
     float r = length(p - t.xy) / t.z;
@@ -89,12 +89,12 @@ vec4 streets(vec2 p, vec2 town, float size) {
   float grain_ = texture(uNoise, vec3(p / 1900.0, 0.3)).r, fine = mix(texture(uNoise, vec3(p / 310.0, 0.6 + 4.0 * grain_)).r, 0.5, smoothstep(9.0, 40.0, size));
   // from far off: roofs and streets run together, with trees between them; block by block, then district by district
   float some = mix(plot(at, 11), 0.5, smoothstep(26.0, 60.0, size)), leaves = smoothstep(0.42, 0.62, 0.7 * fine + 0.3 * some + 0.25 * (grain_ - 0.5));
-  vec3 whole = mix(vec3(0.43, 0.37, 0.31), vec3(0.24, 0.29, 0.16), 0.75 * leaves) * (0.78 + 0.34 * some);
+  vec3 whole = mix(vec3(0.52, 0.45, 0.39), vec3(0.3, 0.33, 0.21), 0.5 * leaves) * (0.78 + 0.34 * some);
   c = mix(c, mix(whole, vec3(0.26, 0.34, 0.16), park * 0.8 * (1.0 - smoothstep(30.0, 60.0, size))), far);
   float lamp = road * 0.55 * (0.5 + 0.5 * smoothstep(0.6, 1.0, sin((in_.x < in_.y ? f.y : f.x) * 0.24)));
   // from far off: single lights, with a glow between them that is stronger in the middle of districts
   float spark = mix(pow(plot(at, 12), 7.0) * 1.5, 0.19, smoothstep(30.0, 75.0, size));
-  lamp = mix(lamp, (0.07 + spark + 0.3 * pow(fine, 3.0)) * (0.55 + 0.9 * grain_), far);
+  lamp = mix(lamp, (0.07 + spark + 0.3 * pow(fine, 3.0)) * (0.38 + 0.6 * grain_), far);
   return vec4(c, lamp);
 }
 #endif

@@ -5,8 +5,8 @@ import type { City } from './city';
 import type { SurfaceView } from './surfaceView';
 
 /** How near a real place its buildings are put up, and how far away they are taken down again, m. */
-const NEAR = 60000;
-const GONE = 85000;
+const NEAR = 110000;
+const GONE = 145000;
 /** A flat piece of land is good for this far around its middle, m. */
 const REACH = 700000;
 /** Low and close: you have found it. */
@@ -69,7 +69,8 @@ export class EarthFlight {
       this.told = true;
       this.onStart?.(14 - this.found.size);
     }
-    const [{ place, far }] = placesNear(at);
+    const places = placesNear(at);
+    const [{ place, far }] = places;
     this.meet(place, far, at.up, s);
     if (s.still) return;
     if (this.next) {
@@ -85,8 +86,9 @@ export class EarthFlight {
     const here = s.placeId;
     // it takes some seconds to put up a city, so start earlier when you come fast
     const lead = Math.max(NEAR, Math.min(400000, at.speed * 14));
-    const ahead = Math.cos(bearing(at, place) - at.heading) > 0.2 || far < 25000;
-    if (far < lead && ahead && here !== place.id && performance.now() > (this.failed.get(place.id) ?? 0)) void this.move(place, place.id);
+    // the one you fly towards comes first, even if another lies nearer behind you
+    const next = places.find((p) => p.far < lead && (p.far < 25000 || Math.cos(bearing(at, p.place) - at.heading) > 0.2));
+    if (next && here !== next.place.id && performance.now() > (this.failed.get(next.place.id) ?? 0)) void this.move(next.place, next.place.id);
     else if ((here && far > GONE) || at.out > REACH) void this.move(this.further(at));
   }
 

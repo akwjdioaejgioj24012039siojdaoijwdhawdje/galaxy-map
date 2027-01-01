@@ -233,11 +233,12 @@ float sunlight(vec3 p, float dist) {
   float slack = 0.0008 + 0.00022 * wide;
   float sum = 0.0;
   // a spiral of looks, turned a little from pixel to pixel: soft edges without steps
-  for (int i = 0; i < 10; i++) {
-    float r = sqrt((float(i) + 0.5) / 10.0) * wide, a = turn + float(i) * 2.39996;
+  int looks = uFine > 0.5 ? 10 : 5;
+  for (int i = 0; i < looks; i++) {
+    float r = sqrt((float(i) + 0.5) / float(looks)) * wide, a = turn + float(i) * 2.39996;
     sum += step(c.z - slack, texture2D(uShadow, c.xy + vec2(cos(a), sin(a)) * r / 2048.0).r);
   }
-  sum /= 10.0;
+  sum /= float(looks);
   float off = smoothstep(65.0 * uSpan, 85.0 * uSpan, dist);
   return cloud * (off > 0.0 ? mix(sum, farShade(p, turn), off) : sum);
 }

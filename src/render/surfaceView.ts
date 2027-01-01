@@ -63,7 +63,8 @@ import type { SysPlanet, SystemModel } from './systemView';
 import { compact, Herd, type Member } from './herd';
 import { styleOf } from './cityStyle';
 import { CITY_F, CITY_V } from './cityShaders';
-import { SUBURB, TownHouses, type Quarter } from './townHouses';
+import { Skyline, SKYLINE_SHADERS } from './skyline';
+import { SUBURB, TownHouses, type Land, type Quarter } from './townHouses';
 import { Sight } from './sight';
 import { HeightField, LEVELS, TileField } from './terrain';
 import { EarthField, earthTerrain } from './earthField';
@@ -116,6 +117,7 @@ export interface Landing {
 export const cityTerrain = (water: boolean): Terrain => ({ hills: 0, mountains: 0, rough: 0, craters: 0, dunes: 0, terraces: 0, cracks: 0, sea: water ? 0 : null, rocks: 0 });
 /** How much farther shadows reach among buildings. */
 const CITY_SPAN = 2.6;
+const OUTSKIRTS: Quarter = { x: 0, z: 0, radius: 16000, own: SUBURB, people: 3000, town: null };
 const FAR_HALF = 1700; // m: the coarse picture of all shadows of a city
 
 const smooth = (a: number, b: number, x: number): number => {
@@ -230,6 +232,7 @@ export class SurfaceView {
   private weather: Weather | null = null;
   private motes: Motes | null = null;
   private share = 1;
+  private turns = 0;
   private landing: Landing | null = null;
   private terrain: Terrain | null = null;
   private materials: ShaderMaterial[] = [];
@@ -364,7 +367,7 @@ export class SurfaceView {
       uBeam: { value: 0 },
       uEarth: { value: null },
       uGeo: { value: new Vector4() },
-      uTowns: { value: Array.from({ length: 12 }, () => new Vector4()) },
+      uTowns: { value: Array.from({ length: 16 }, () => new Vector4()) },
     };
     this.depthMaterial = new ShaderMaterial({ vertexShader: DEPTH_V, fragmentShader: DEPTH_F, uniforms: this.u });
     this.panel = el('aside', 'planet-panel surface-panel');
@@ -451,12 +454,16 @@ export class SurfaceView {
       const uniforms = { ...u, uReach: { value: 1000 }, uWindow: { value: new Vector4(...style.window) }, uShutters: { value: new Vector4(...style.shutters) }, uFrame: { value: new Color(...style.frame) }, uStone: { value: 0 } };
       const walls = mat(CITY_V, CITY_F, { uniforms, defines: { TOWN: '' } });
       this.houses = new TownHouses({ height: (x, z) => this.field!.height(x, z), sea: t.sea ?? -Infinity, seen: null }, style, walls, mat(CITY_V, CITY_F, { uniforms, defines: { TOWN: '', FAR: '' } }));
-      if (city) this.suburbs = new TownHouses({ height: (x, z) => this.field!.height(x, z), sea: t.sea ?? -Infinity, seen: city.outskirts() }, style, walls, this.houses.farWalls);
+      this.outer = city ? { height: (x, z) => this.field!.height(x, z), sea: t.sea ?? -Infinity, seen: city.outskirts() } : null;
+      if (this.outer) this.suburbs = new TownHouses(this.outer, style, walls, this.houses.farWalls);
       if (this.suburbs) {
         this.suburbs.forest(city!.allTrees(), mat(CITY_V, CITY_F, { uniforms: { ...uniforms, uReach: { value: 230 } }, defines: { TOWN: '', FAR: '', BEYOND: '' } }));
         this.scene.add(this.suburbs.group);
       }
       this.scene.add(this.houses.group);
+      const boxes = (): ShaderMaterial => mat(...SKYLINE_SHADERS, { uniforms: { ...u, uRing: { value: new Vector2(0, 1) } } });
+      this.skyline = new Skyline({ height: (x, z) => this.field!.height(x, z), sea: t.sea ?? -Infinity, seen: null }, style, [boxes(), boxes()]);
+      this.scene.add(this.skyline.group);
       this.townsAt = null;
       this.follow(0, 0);
     }
@@ -690,6 +697,8 @@ export class SurfaceView {
     this.lead = this.shipButton = this.shipLine = this.placeList = null;
     this.course_ = '';
     this.houses?.dispose();
+    this.skyline?.dispose();
+    this.skyline = null;
     this.suburbs?.dispose();
     this.houses = this.suburbs = null;
     this.townHeights.clear();
@@ -769,6 +778,7 @@ export class SurfaceView {
     }
     this.follow(eye.x, eye.z);
     for (const h of [this.houses, this.suburbs]) h?.update(eye.x, eye.z, up, this.share);
+    this.skyline?.update(eye.x, eye.z, up, this.share, this.houses!.reach, -(this.aboard ? flight.lookYaw : this.yaw));
     this.liquid?.position.set(eye.x, this.terrain!.sea!, eye.z);
     this.tiles.update(this.pos.x, this.pos.z, this.aboard ? 5 : 3, up);
     // what is small is left out from high up
@@ -780,7 +790,8 @@ export class SurfaceView {
       this.heights!.update(this.pos.x, this.pos.z);
       if (this.plants?.update(this.pos.x, this.pos.z)) this.shadowKey = '';
     }
-    if (this.aboard && up < 150) this.shadowKey = '';
+    // the ship's own shadow moves with it; slower machines draw it every third time
+    if (this.aboard && up < 150 && (this.share > 0.8 || ++this.turns % 3 === 0)) this.shadowKey = '';
     this.breathe(clock, eye.y);
     u.uWave.value = this.calmWave * (1 + 1.1 * (this.weather?.strength ?? 0));
     const s = this.ship!;
@@ -1149,16 +1160,20 @@ export class SurfaceView {
       if (t) v.set(...earth.patch.local(t), t.radius, ((t.lat * 37.7 + t.lon * 91.3) % 1 + 1) % 1);
       else v.set(0, 0, 0, 0);
     });
-    const quarters: Quarter[] = list.slice(0, 12).map(({ town }, i) => {
+    const quarters: Quarter[] = list.slice(0, 16).map(({ town }, i) => {
       const v = (u.uTowns.value as Vector4[])[i];
       return { x: v.x, z: v.y, radius: v.z, own: v.w, people: town.people, town };
     });
     // round a real place the ground shows a picture from space instead of drawn streets
     if (this.city && this.houses) {
       this.houses.clear = 11000;
-      this.suburbs!.towns = [{ x: 0, z: 0, radius: 16000, own: SUBURB, people: 3000, town: null }];
+      this.suburbs!.towns = [OUTSKIRTS];
     }
     if (this.houses) this.houses.towns = quarters;
+    if (this.skyline) {
+      this.skyline.clear = this.houses!.clear;
+      this.skyline.towns(quarters, this.outer && { q: OUTSKIRTS, land: this.outer });
+    }
   }
 
   /** Where you are on the real Earth, or null elsewhere. `up`: m above the ground; `heading`: from north, clockwise; `out`: m from the middle of this land. */
@@ -1412,6 +1427,9 @@ export class SurfaceView {
   /** made-up houses in the towns, and between a real place and the country round it */
   private houses: TownHouses | null = null;
   private suburbs: TownHouses | null = null;
+  /** the towns beyond them, to the horizon */
+  private skyline: Skyline | null = null;
+  private outer: Land | null = null;
   private roofAt(x: number, z: number): number {
     return Math.max(this.houses?.top(x, z) ?? -Infinity, this.suburbs?.top(x, z) ?? -Infinity);
   }
@@ -1785,7 +1803,7 @@ export class SurfaceView {
     if (sun.y < -0.03) return;
     this.castFar(sun);
     const span = this.u.uSpan.value as number;
-    const step = 6 * span;
+    const step = (this.share > 0.8 ? 6 : 12) * span;
     const [x, z] = [Math.round(this.pos.x / step) * step, Math.round(this.pos.z / step) * step];
     const key = `${x},${z},${this.tiles!.version},${this.houses?.version},${this.suburbs?.version}`;
     if (key === this.shadowKey) return;
@@ -1801,6 +1819,8 @@ export class SurfaceView {
     const r = this.renderer;
     const log = this.liquid?.visible;
     if (this.liquid) this.liquid.visible = false;
+    const boxes = this.skyline?.group.visible;
+    if (boxes) this.skyline!.group.visible = false;
     this.tiles!.lookAround(x, z, 360 * span);
     const everyone = (on: boolean): void => {
       for (const h of this.rocks) h.shadows = on;
@@ -1816,6 +1836,7 @@ export class SurfaceView {
     r.setRenderTarget(into);
     this.scene.overrideMaterial = null;
     everyone(false);
+    if (boxes) this.skyline!.group.visible = true;
     if (this.liquid) this.liquid.visible = !!log;
   }
 

@@ -19,7 +19,7 @@ import type { DyingStar } from './deathView';
 import type { MakeShow } from './showView';
 import { Post } from './post';
 import { pickBrightest } from '../core/brightest';
-import { AdaptiveQuality, BRIGHT_SHARE, starCeiling } from './quality';
+import { AdaptiveQuality, BRIGHT_SHARE, pixelRatio, starCeiling } from './quality';
 import { StarField } from './starField';
 import { driftOf, setYears, starAt, storeSpeed } from '../core/time';
 import { genVelocity } from '../gen/sectors';
@@ -743,7 +743,7 @@ export class App {
   private readonly resize = (): void => {
     this.width = window.innerWidth;
     this.height = window.innerHeight;
-    const pr = this.shotRatio || Math.min(window.devicePixelRatio, this.speed.current.maxPixelRatio);
+    const pr = this.shotRatio || pixelRatio(this.speed.current, this.width, this.height, window.devicePixelRatio);
     this.post.level = this.shotRatio ? 2 : this.speed.current.finish;
     if (!this.post.level) this.post.dispose();
     this.renderer.setPixelRatio(pr);

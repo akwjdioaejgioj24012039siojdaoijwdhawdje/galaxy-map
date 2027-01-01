@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AdaptiveQuality, QUALITY_LEVELS } from './quality';
+import { AdaptiveQuality, QUALITY_LEVELS, pixelRatio } from './quality';
 
 /** `fps` may depend on the level the machine is drawing at. */
 const run = (q: AdaptiveQuality, fps: number | ((level: number) => number), seconds: number): number => {
@@ -53,5 +53,14 @@ describe('AdaptiveQuality', () => {
     expect(run(q, 57, 10)).toBe(0);
     for (let i = 0; i < 20; i++) expect(q.tick(30)).toBe(false);
     expect(q.level).toBe(1);
+  });
+});
+
+describe('dots per point', () => {
+  const low = QUALITY_LEVELS[QUALITY_LEVELS.length - 1];
+  it('stay high enough on a small screen, and low on a large one', () => {
+    expect(pixelRatio(low, 924, 284, 3)).toBeGreaterThan(1.2);
+    expect(pixelRatio(low, 1920, 1000, 2)).toBe(0.75);
+    expect(pixelRatio(low, 924, 284, 1)).toBe(1);
   });
 });
