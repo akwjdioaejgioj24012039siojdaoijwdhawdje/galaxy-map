@@ -1,4 +1,4 @@
-import { AdditiveBlending, BufferAttribute, BufferGeometry, Group, Points, ShaderMaterial, Vector2, Vector3, type PerspectiveCamera, type Texture } from 'three';
+import { AdditiveBlending, BufferAttribute, BufferGeometry, Group, Matrix3, Points, ShaderMaterial, Vector2, Vector3, type PerspectiveCamera, type Texture } from 'three';
 import { GALACTIC_CENTER_SCENE } from '../core/coords';
 import { outside } from './galaxyLayer';
 import { armInfo, ARM_PITCH_DEG, ARM_REF_R } from '../gen/galaxyModel';
@@ -58,6 +58,11 @@ uniform float uFill;   // makes up for how thinly stars are spread where the cam
 uniform float uReal;   // opacity of the real-star layers
 uniform sampler2D uThrough; // dust in front of what is far away
 uniform float uPixelRatio;
+uniform mat3 uFrame;  // turns this galaxy's own directions into the scene's
+uniform float uShow;
+#ifdef ARMS
+uniform sampler2D uArms; // the galaxy from above: where the young stars are
+#endif
 varying vec3 vColor;
 varying float vAlpha;
 const float TAU = 6.2831853;
@@ -76,6 +81,9 @@ void main() {
   float s = R * dphi * ${glsl(Math.sin((ARM_PITCH_DEG * Math.PI) / 180))};
   float env = smoothstep(2800.0, 4500.0, R);
   float arm = env * exp(-s * s / (2.0 * sigma * sigma));
+#ifdef ARMS
+  arm = min(1.0, 1.6 * texture2D(uArms, g / ARMS + 0.5).r);
+#endif
   float blue = step(0.8, rnd.y);
   // chance to exist: 0.3 at the Sun's distance from the centre, 1 in the inner galaxy
   float p = 0.3 * exp((8178.0 - R) / 2600.0) * mix(0.75 + 0.7 * arm, 2.2 * arm, blue);
@@ -93,10 +101,10 @@ void main() {
   // they fade rather than blink out
   float keep = 1.0 - smoothstep(0.8 * p, p, rnd.x);
   float big = rnd.z * rnd.z * rnd.z * rnd.z;
-  vAlpha = keep * shell * (0.24 + 0.7 * big);
+  vAlpha = uShow * keep * shell * (0.24 + 0.7 * big);
   vColor = blue > 0.5 ? vec3(0.72, 0.82, 1.0) : mix(vec3(1.0, 0.76, 0.54), vec3(1.0, 0.95, 0.87), rnd.y / 0.8);
   gl_PointSize = (1.35 + 1.6 * big) * uPixelRatio;
-  vec4 mv = vec4(mat3(viewMatrix) * r3, 1.0);
+  vec4 mv = vec4(mat3(viewMatrix) * uFrame * r3, 1.0);
   gl_Position = projectionMatrix * mv;
   if (mv.z < 0.0 && vAlpha > 0.004) {
     float dust = texture2D(uThrough, gl_Position.xy / gl_Position.w * 0.5 + 0.5).a;
@@ -122,8 +130,9 @@ export class StarField {
   readonly group = new Group();
   private readonly levels: { period: number; material: ShaderMaterial; points: Points }[] = [];
 
-  constructor(pixelRatio = 1, through: Texture | null = null) {
-    LEVELS.forEach(({ period, n, whole }, k) => {
+  /** `other`: for a galaxy that isn't ours: its map from above, and that map's width in pc */
+  constructor(pixelRatio = 1, through: Texture | null = null, private readonly other: { map: Texture; width: number } | null = null) {
+    LEVELS.slice(0, other ? 3 : 4).forEach(({ period, n, whole }, k) => {
       const rand = mulberry32(0x57a2 + k);
       const pos = new Float32Array(n * 3);
       const rnd = new Float32Array(n * 3);
@@ -163,7 +172,11 @@ export class StarField {
           uReal: { value: 1 },
           uThrough: { value: through },
           uPixelRatio: { value: pixelRatio },
+          uFrame: { value: new Matrix3() },
+          uShow: { value: 1 },
+          uArms: { value: other?.map ?? null },
         },
+        defines: other ? { ARMS: other.width.toFixed(1) } : {},
         blending: AdditiveBlending,
         transparent: true,
         depthTest: false,
@@ -185,12 +198,20 @@ export class StarField {
     this.levels.forEach(({ points }, i) => points.geometry.setDrawRange(0, Math.round(LEVELS[i].n * k)));
   }
 
+  /** In another galaxy: how it is turned (place), and how much of this is drawn (show). */
+  place(frame: Matrix3): void {
+    for (const { material } of this.levels) (material.uniforms.uFrame.value as Matrix3).copy(frame);
+  }
+  show(k: number): void {
+    for (const { material } of this.levels) material.uniforms.uShow.value = k;
+  }
+
   /** `realFade`: current opacity of the real-star layers. */
   update(camera: PerspectiveCamera, realFade: number): void {
     const p = camera.position;
     const [gx, gy, gz] = GALACTIC_CENTER_SCENE;
     const dGC = Math.hypot(p.x - gx, p.y - gy, p.z - gz);
-    this.group.visible = outside(dGC) < 1;
+    this.group.visible = this.other ? this.levels[0].material.uniforms.uShow.value > 0.01 : outside(dGC) < 1;
     const thin = farThinning(dGC);
     for (const { period, material, points } of this.levels) {
       const u = material.uniforms;

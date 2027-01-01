@@ -1,3 +1,4 @@
+import type { GenPlanet } from './planets';
 import { densityComponents, stellarDensity, type Vec3 } from './galaxyModel';
 import { gaussian, hash3, hashString, mulberry32, poisson } from './rng';
 
@@ -39,10 +40,16 @@ export interface GenStar {
   absMag: number;
   bpRp: number;
   spect: string;
+  /** the few that were made by hand: a name, its planets, the galaxy it's in and a line about it (gen/andromeda.ts) */
+  name?: string;
+  planets?: GenPlanet[];
+  galaxy?: string;
+  about?: string;
 }
 
 /** How an invented star moves (km/s): much like the real ones around the Sun. */
 export function genVelocity(star: GenStar): [number, number, number] {
+  if (star.name) return [0, 0, 0];
   const rand = mulberry32(hashString(star.id) ^ 0x5eed);
   return [35 * gaussian(rand) - 10, 18 * gaussian(rand) - 7, 24 * gaussian(rand) + 15];
 }
@@ -162,15 +169,15 @@ export function generateSector(ix: number, iy: number, iz: number): GenStar[] {
 }
 
 /** Sectors to show for a camera at `cam`: centre > 2000 pc from the Sun and <= 600 pc from the camera,
- *  nearest first, stopping once the expected star count passes `budget`. Always-empty sectors are skipped. */
-export function selectSectors(cam: Vec3, budget = SECTOR_STAR_BUDGET): SectorIndex[] {
+ *  nearest first, stopping once the expected star count passes `budget`. In another galaxy there is no Sun to keep clear of (`minSun` < 0). Always-empty sectors are skipped. */
+export function selectSectors(cam: Vec3, budget = SECTOR_STAR_BUDGET, minSun = MIN_SECTOR_SUN_DIST): SectorIndex[] {
   if (!cam.every(Number.isFinite)) return [];
   const r = MAX_SECTOR_CAMERA_DIST;
-  if (Math.hypot(cam[0], cam[1], cam[2]) + r + SECTOR_SIZE < MIN_SECTOR_SUN_DIST) return [];
+  if (Math.hypot(cam[0], cam[1], cam[2]) + r + SECTOR_SIZE < minSun) return [];
   const lo = cam.map((v) => Math.floor((v - r) / SECTOR_SIZE));
   const hi = cam.map((v) => Math.floor((v + r) / SECTOR_SIZE));
   const cands: { d2: number; i: SectorIndex }[] = [];
-  const minSun2 = MIN_SECTOR_SUN_DIST ** 2;
+  const minSun2 = minSun < 0 ? -1 : minSun ** 2;
   for (let ix = lo[0]; ix <= hi[0]; ix++) {
     const cx = (ix + 0.5) * SECTOR_SIZE;
     for (let iy = lo[1]; iy <= hi[1]; iy++) {

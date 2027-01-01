@@ -1,6 +1,7 @@
 import type { DecodedStars } from './decode';
 import { absMagFromQ } from './decode';
 import type { HygNameEntry } from './hyg';
+import { MIDDLE } from '../gen/andromeda';
 import { SHAPES } from './constellationShapes';
 
 export type Vec = [number, number, number];
@@ -18,6 +19,8 @@ export interface SkyGuide {
   /** the outlines we know from Earth, as they look from here: directions in pairs */
   shapes: { name: string; lines: [Vec, Vec][] }[];
   sun: SkyStar | null;
+  /** where to look first; without it, to the Sun */
+  sight?: Vec;
 }
 
 /** Hipparcos numbers to places in the catalogue. */
@@ -51,7 +54,14 @@ export function nightSky(at: Vec, stars: DecodedStars, names: ReadonlyMap<number
   }
   all.sort((a, b) => a.mag - b.mag);
   const home = seen(0);
-  const sun = home && { name: 'Our Sun', sun: true, ...home };
+  // from another galaxy the whole Milky Way is one small cloud
+  const abroad = Math.hypot(...at) > 200_000;
+  const sun = home && { name: abroad ? 'The Milky Way, our home' : 'Our Sun', sun: true, ...home };
+  if (abroad) {
+    const d = MIDDLE.map((v, k) => v - at[k]);
+    const r = Math.hypot(...d);
+    return { stars: [], shapes: [], sun, sight: d.map((v) => v / r) as Vec };
+  }
   const index = hipIndex(names, new Set(SHAPES.flatMap((s) => s.lines.flat())));
   const shapes = SHAPES.map(({ name, lines }) => ({
     name,

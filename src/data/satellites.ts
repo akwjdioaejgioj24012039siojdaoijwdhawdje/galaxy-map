@@ -1,3 +1,5 @@
+import { fetchTable } from './binary';
+
 /** Satellites round the Earth: where they are, and what is known about them. */
 
 const TAU = Math.PI * 2;
@@ -42,9 +44,7 @@ export const STATIONS = 5;
 export const JUNK = 8;
 
 export async function loadSatellites(): Promise<Satellites> {
-  const res = await fetch('data/satellites.json');
-  if (!res.ok) throw new Error(`satellites.json: HTTP ${res.status}`);
-  const d = (await res.json()) as { epoch: number; owners: string[]; id: number[]; group: number[]; name: string; owner: number[]; launch: number[]; orbit: number[] };
+  const d = await fetchTable<{ epoch: number; owners: string[]; id: number[]; group: number[]; name: string; owner: number[]; launch: number[]; orbit: number[] }>('satellites');
   const el = Float64Array.from(d.orbit, (v, k) => (k % STRIDE === 2 ? v : k % STRIDE === 5 ? v * TAU : v * RAD));
   return { count: d.id.length, epoch: d.epoch * 1000, group: d.group, names: d.name.split('\n').map(plainName), owner: d.owner.map((i) => d.owners[i]), launch: d.launch, id: d.id, el };
 }

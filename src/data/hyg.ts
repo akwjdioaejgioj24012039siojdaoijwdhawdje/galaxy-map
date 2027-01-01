@@ -1,4 +1,4 @@
-import { fetchBinary } from './binary';
+import { fetchBinary, fetchTable } from './binary';
 import { decodeHyg, type DecodedStars } from './decode';
 
 export const HYG_FLAG_PROPER_NAME = 1;
@@ -21,9 +21,7 @@ export async function loadHygMotion(): Promise<Int16Array> {
 
 /** Loads hyg_meta.json (large, load after first render). Returns index -> names. */
 export async function loadHygNames(signal?: AbortSignal): Promise<Map<number, HygNameEntry>> {
-  const res = await fetch('data/hyg_meta.json', { signal });
-  if (!res.ok) throw new Error(`hyg_meta.json: HTTP ${res.status}`);
-  const meta = (await res.json()) as { names: [number, string, string, string][] };
+  const meta = await fetchTable<{ names: [number, string, string, string][] }>('hyg_meta', signal);
   const map = new Map<number, HygNameEntry>();
   for (const [i, name, altNames, spect] of meta.names) map.set(i, { name, altNames, spect });
   return map;

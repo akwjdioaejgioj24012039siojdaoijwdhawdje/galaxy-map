@@ -1,5 +1,5 @@
 import { GALACTIC_CENTER_SCENE } from '../core/coords';
-import { fetchBinary } from './binary';
+import { fetchBinary, fetchTable } from './binary';
 import { decodeNode, NODE_STAR_BYTES, type DecodedStars } from './decode';
 
 /** Real galaxies that can be visited (pipeline/galaxies.py). The first one is ours. */
@@ -53,9 +53,7 @@ export function decodeGalaxies(rows: Row[]): Galaxy[] {
 }
 
 export async function loadGalaxies(): Promise<Galaxy[]> {
-  const res = await fetch('data/galaxies.json');
-  if (!res.ok) throw new Error(`galaxies.json: HTTP ${res.status}`);
-  return decodeGalaxies((await res.json()) as Row[]);
+  return decodeGalaxies(await fetchTable<Row[]>('galaxies'));
 }
 
 /** Half-size (pc) of the cube that holds the far galaxies. */
@@ -77,8 +75,8 @@ export const KIND_WORDS: Record<GalaxyKind, string> = {
 
 /** What makes some of them worth a visit. */
 export const ABOUT: Record<string, string> = {
-  'milky-way': 'Our own galaxy, with 100 to 400 billion stars. All the stars you can select are in it.',
-  'andromeda-galaxy': 'The nearest big galaxy, and the farthest thing most people can see without a telescope. It and the Milky Way may merge billions of years from now.',
+  'milky-way': 'Our own galaxy, with 100 to 400 billion stars. All but two of the stars you can visit are in it.',
+  'andromeda-galaxy': 'The nearest big galaxy, and the farthest thing most people can see without a telescope.',
   'triangulum-galaxy': 'The third-largest galaxy of our group, after Andromeda and the Milky Way. It’s busy making new stars.',
   'large-magellanic-cloud': 'A small companion of the Milky Way, easy to see from the south of Earth. A star exploded here in 1987, the nearest such blast in centuries.',
   'small-magellanic-cloud': 'A small companion of the Milky Way. In 1908 Henrietta Leavitt found in its stars the way to measure distances to other galaxies.',

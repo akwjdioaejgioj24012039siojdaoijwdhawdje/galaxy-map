@@ -28,6 +28,8 @@ import { GalaxyLayer, OUTSIDE_PC } from './galaxyLayer';
 import { loadCosmos, loadGalaxies, type Galaxy } from '../data/galaxies';
 import { nightSky } from '../data/nightSky';
 import { Constellations } from './constellations';
+import { Andromeda, MARKED_PC, MARKS } from './andromeda';
+import { MIDDLE } from '../gen/andromeda';
 import { Warp } from './warp';
 import { SectorLayer } from './sectorLayer';
 import { SystemView, systemModelFor, TOUR_LIFT, type SystemOpts } from './systemView';
@@ -87,8 +89,15 @@ export class App {
   private readonly galaxyLabels: LabelLayer;
   private galaxiesPromise: Promise<GalaxyLayer> | null = null;
   private cosmosAsked = false;
+  /** Andromeda from within, made when you come near */
+  andromeda: Andromeda | null = null;
+  private andromedaAsked = false;
+  /** the marks of the stars there that can be visited */
+  readonly worldMarks: LabelLayer;
   /** far enough out that galaxies, not stars, are what there is to see */
   outside = false;
+  /** inside Andromeda */
+  private abroad = false;
   private readonly warp = new Warp();
   /** nebulae, clusters and the marks of black holes and the like */
   objects: ObjectLayer | null = null;
@@ -140,6 +149,8 @@ export class App {
     this.scene.add(this.objects.group);
     this.labels.objects = OBJECTS;
     this.galaxyLabels = new LabelLayer(el.labels, 'galaxy-label');
+    this.worldMarks = new LabelLayer(el.labels);
+    this.worldMarks.objects = MARKS;
   }
 
   private async loadStars(): Promise<void> {
@@ -222,6 +233,33 @@ export class App {
     this.galaxyLabels.skip = this.galaxies?.all.findIndex((g) => g.id === selected) ?? -1;
   }
 
+  /** Andromeda has a view from within of its own. */
+  private enterAndromeda(at: Vector3): void {
+    if (this.andromedaAsked || Math.hypot(at.x - MIDDLE[0], at.y - MIDDLE[1], at.z - MIDDLE[2]) > 2 * MARKED_PC) return;
+    this.andromedaAsked = true;
+    Andromeda.load(this.renderer.getPixelRatio()).then((a) => {
+      a.setSize(this.width, this.height, this.renderer.getPixelRatio());
+      a.setDensity(this.quality.current.density);
+      a.stars.onChange = () => this.updateStatus();
+      this.andromeda = a;
+      this.scene.add(a.group);
+      this.skySeen = '';
+    }).catch((err) => {
+      this.andromedaAsked = false;
+      console.error('Andromeda failed to load', err);
+    });
+  }
+
+  /** The other galaxies, and Andromeda from within when the camera is there. */
+  private updateGalaxies(camera: PerspectiveCamera, rows: number, haze = 1): void {
+    this.enterAndromeda(camera.position);
+    this.andromeda?.update(camera, haze);
+    if (!this.galaxies) return;
+    this.galaxies.inside = this.andromeda?.share ?? 0;
+    this.galaxies.deep = this.andromeda?.deep ?? 0;
+    this.galaxies.update(camera, rows);
+  }
+
   /** Look out for having left the Milky Way. */
   private leaveOrEnter(): void {
     const p = this.camera.position;
@@ -238,8 +276,10 @@ export class App {
         console.error('far galaxies failed to load', err);
       });
     }
-    if (outside !== this.outside) {
+    const abroad = (this.andromeda?.share ?? 0) > 0.5;
+    if (outside !== this.outside || abroad !== this.abroad) {
       this.outside = outside;
+      this.abroad = abroad;
       this.updateStatus();
     }
     // between galaxies there is nothing for a long way
@@ -389,7 +429,7 @@ export class App {
   }
 
   private updateStatus(): void {
-    this.onCounts?.({ hyg: this.hygCount, gaia: this.gaia.shownStarCount, generated: this.generated.shownStarCount, galaxies: this.outside ? (this.galaxies?.shownCount ?? 0) : 0 });
+    this.onCounts?.({ hyg: this.hygCount, gaia: this.gaia.shownStarCount, generated: this.outside ? (this.abroad ? this.andromeda!.near : 0) : this.generated.shownStarCount, galaxies: this.outside ? ((this.abroad ? this.galaxies?.all.length : this.galaxies?.shownCount) ?? 0) : 0 });
   }
 
   /** Fade the real-star layers out in far views (6..20 kpc from the Sun); the "Sol" label stays. */
@@ -510,12 +550,15 @@ export class App {
     // stars and nebulae have no names out here
     this.labels.off = this.outside;
     this.labels.update(this.camera, this.width, this.height);
-    this.galaxyLabels.limit = this.outside ? 11 : 7.5;
+    this.worldMarks.off = !this.outside || this.camera.position.distanceTo(this.middleOfAndromeda) > MARKED_PC;
+    this.worldMarks.update(this.camera, this.width, this.height);
+    this.galaxyLabels.limit = this.outside ? 11 - 3.5 * (this.andromeda?.share ?? 0) : 7.5;
     this.galaxyLabels.update(this.camera, this.width, this.height);
     if (this.objects) this.objects.shown = this.labels.shownObjects;
     this.onFrame?.(this.camera, this.width, this.height);
   }
 
+  private readonly middleOfAndromeda = new Vector3(...MIDDLE);
   private lift = 0;
   /** Up a little while a tour has its words below. */
   private liftView(dt: number): void {
@@ -626,7 +669,7 @@ export class App {
     this.gaia.update(this.camera, this.height);
     this.generated.group.visible = !this.outside;
     if (!this.outside) this.generated.update(this.camera);
-    this.galaxies?.update(this.camera, this.height);
+    this.updateGalaxies(this.camera, this.height);
     this.glow?.update(this.camera);
     this.field?.update(this.camera, this.realFade);
     if (this.objects) this.objects.group.visible = !this.outside;
@@ -634,6 +677,7 @@ export class App {
     this.constellations?.update(this.camera.position);
     this.post.view('galaxy', () => {
       this.glow?.render(this.renderer, this.camera);
+      this.andromeda?.render(this.renderer);
       this.objects?.render(this.renderer, this.camera);
       this.renderer.render(this.scene, this.camera);
       const c = this.controls;
@@ -662,7 +706,7 @@ export class App {
     this.generated.update(eye);
     const r = this.renderer;
     const { x: w, y: h } = r.getDrawingBufferSize(this.sizeNow);
-    const view = [...eye.position.toArray(), ...eye.quaternion.toArray(), ...eye.projectionMatrix.elements, haze].map((v) => v.toPrecision(6)).join() + [w, h, this.gaia.shownStarCount, this.generated.shownStarCount, this.gaia.group.children.length].join();
+    const view = [...eye.position.toArray(), ...eye.quaternion.toArray(), ...eye.projectionMatrix.elements, haze].map((v) => v.toPrecision(6)).join() + [w, h, this.gaia.shownStarCount, this.generated.shownStarCount, this.andromeda?.stars.shownStarCount ?? 0, this.andromeda?.stars.pendingSectorCount ?? 0, this.gaia.group.children.length].join();
     const pic = (this.skyPicture ??= new SkyPicture());
     if (view !== this.skySeen || pic.width !== w || pic.height !== h) {
       this.skySeen = view;
@@ -671,11 +715,12 @@ export class App {
       const outer = r.getRenderTarget();
       HIDE.value = 0.05;
       try {
-        this.galaxies?.update(eye, this.height);
+        this.updateGalaxies(eye, this.height, haze);
         this.glow?.update(eye, haze);
         this.field?.update(eye, this.realFade);
         this.objects?.update(eye, this.height, true);
         this.glow?.render(r, eye);
+        this.andromeda?.render(r);
         r.setRenderTarget(pic.sized(w, h));
         r.clear();
         r.render(this.scene, eye);
@@ -711,6 +756,7 @@ export class App {
     this.warp.lines.visible = this.nova.mesh.visible = false;
     // the glow is drawn at the size of a face, or its points would come out too big and too bright
     this.glow?.setSize(size, size, 1);
+    this.andromeda?.setSize(size, size, 1);
     try {
       faces.children.forEach((f, i) => {
         cam.position.copy(at);
@@ -724,9 +770,10 @@ export class App {
         }
         this.field?.update(cam, this.realFade);
         this.objects?.update(cam, size, true);
-        this.galaxies?.update(cam, size);
+        this.updateGalaxies(cam, size);
         this.glow?.update(cam);
         this.glow?.render(r, cam);
+        this.andromeda?.render(r);
         r.setRenderTarget(this.skyTarget, i);
         r.clear();
         r.render(this.scene, cam);
@@ -734,6 +781,7 @@ export class App {
     } finally {
       r.setRenderTarget(null);
       this.glow?.setSize(this.width, this.height, r.getPixelRatio());
+      this.andromeda?.setSize(this.width, this.height, r.getPixelRatio());
       if (rings) rings.visible = !this.photo;
     }
     return this.skyTarget.texture;
@@ -760,6 +808,8 @@ export class App {
     this.systemLayer?.setPixelRatio(pr);
     this.field?.setDensity(this.shotRatio ? 1 : this.quality.current.density);
     this.glow?.setSize(this.width, this.height, pr);
+    this.andromeda?.setSize(this.width, this.height, pr);
+    this.andromeda?.setDensity(this.shotRatio ? 1 : this.quality.current.density);
     if (this.hygPoints) (this.hygPoints.material as ShaderMaterial).uniforms.uPixelRatio.value = pr;
   };
 }

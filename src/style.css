@@ -166,6 +166,10 @@ body:has(#note:not([hidden])) #intro { display: none; }
 .object-mark.blackhole i { background: #000; border: 2px solid rgba(241, 239, 234, 0.9); box-shadow: 0 0 6px rgba(241, 239, 234, 0.5); }
 .object-mark.neutron i { border-radius: 0; transform: rotate(20deg); background: radial-gradient(circle, #fff 1.5px, transparent 2px), linear-gradient(transparent 6px, rgba(241, 239, 234, 0.75) 6px 8px, transparent 8px); }
 .object-mark.nebula i { border: 1.5px dashed rgba(241, 239, 234, 0.75); background: radial-gradient(circle, rgba(241, 239, 234, 0.4), transparent 70%); }
+/* a star in Andromeda that can be visited: a ring with its light in the middle */
+.object-mark.world { color: #fff; font-weight: 600; }
+.object-mark.world i { left: -9px; top: -9px; width: 18px; height: 18px; border: 1.5px solid rgba(241, 239, 234, 0.9); background: radial-gradient(circle, #fff 1.8px, transparent 2.6px); box-shadow: 0 0 0 3px rgba(0, 0, 0, 0.35), 0 0 10px rgba(0, 0, 0, 0.5); }
+.object-mark.world span { left: 16px; }
 .object-mark:is(.globular, .cluster) i { background: radial-gradient(circle at 50% 50%, #fff 1.4px, transparent 1.8px), radial-gradient(circle at 22% 38%, #fff 1.1px, transparent 1.5px), radial-gradient(circle at 74% 26%, #fff 1.1px, transparent 1.5px), radial-gradient(circle at 68% 76%, #fff 1.1px, transparent 1.5px), radial-gradient(circle at 30% 78%, #fff 1.1px, transparent 1.5px); }
 .sys-label { font-size: 14px; color: rgba(241, 239, 234, 0.8); }
 .sys-label.hover { color: #fff; }
@@ -258,7 +262,7 @@ body[data-view='surface'] .planet-panel:not(.surface-panel) { display: none; }
   #legend { position: fixed; z-index: 2; left: 0; bottom: 0; border: 0; text-shadow: 0 0 4px #000; }
   .about { text-shadow: none; }
   body:has(#side-body > :not([hidden])) :is(#legend, #intro) { display: none; }
-  #note { flex-wrap: wrap; bottom: calc(40vh + 18px); }
+  #note { flex-wrap: wrap; top: 98px; bottom: auto; height: max-content; }
   #intro { bottom: 36px; width: calc(100vw - 24px); }
   #share-link { top: 98px; left: auto; right: 8px; }
   .stick { bottom: calc(30vh + 24px); }

@@ -50,7 +50,7 @@ export class SkyLabels {
         c.arc(p.x, p.y, 11, 0, 7);
         c.stroke();
         c.fillStyle = '#fff';
-        write('Our Sun', p.x + 17, p.y, 16);
+        write(g!.sun.name, p.x + 17, p.y, 16);
       }
     }
     c.lineWidth = 1;

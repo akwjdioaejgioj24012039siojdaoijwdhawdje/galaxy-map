@@ -41,7 +41,7 @@ const fmt = (n: number): string => n.toLocaleString('en-US');
 
 /** Legend lines: real stars shown / generated stars shown. */
 export function legendCounts(c: StarCounts): { real: string; generated: string } {
-  if (c.galaxies) return { real: `${fmt(c.galaxies)} real galaxies shown`, generated: '' };
+  if (c.galaxies) return { real: `${fmt(c.galaxies)} real galaxies shown`, generated: c.generated > 0 ? `${fmt(c.generated)} invented stars nearby` : '' };
   const real = c.hyg + c.gaia;
   return {
     real: real > 0 ? `${fmt(real)} real stars shown` : 'Loading stars…',

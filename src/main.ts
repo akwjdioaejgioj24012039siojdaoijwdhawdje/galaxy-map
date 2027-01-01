@@ -29,6 +29,8 @@ import { PhotoMode } from './ui/photo';
 import { buttonNames, Gamepads } from './ui/gamepad';
 import type { MakeShow } from './render/showView';
 import { loadSolarMaps } from './render/solarMaps';
+import { galaxyBeside } from './render/andromeda';
+import { ANDROMEDA } from './gen/andromeda';
 import { andromedaShow, bigBangShow, cometShow, constellationShow, holesShow, kilonovaShow, LIGHT_PLANETS, lightShow, radioShow, sizesShow, tornShow, VOYAGE_MAPS, voyageShow } from './render/shows';
 import { TourBar } from './ui/tourBar';
 import type { TourStop } from './data/tours';
@@ -202,6 +204,12 @@ app.controls.onZoom = (factor, x, y) => {
     const ref = picker.pickAt(x, y);
     if (isStar(ref)) select(ref);
   }
+  if ((!selected || (selected.kind === 'galaxy' && selected.id === ANDROMEDA)) && !craftMarks.selected && performance.now() - lookedFor > 250) {
+    // in Andromeda only two stars can be reached: head for the one being pointed at, or deep inside for the nearer one on screen
+    lookedFor = performance.now();
+    const star = picker.worldAt(x, y, app.controls.distance < 4000);
+    if (star) select({ kind: 'gen', star });
+  }
   const ref: StarRef | null = isStar(selected) ? selected : !selected && (atSun || craftMarks.selected) ? SOL : null;
   if (!ref) return;
   app.controls.floor = ENTER_PC;
@@ -222,6 +230,10 @@ const panel = new InfoPanel(document.getElementById('info') as HTMLElement, {
   onFly: (ref) => void flyTo(ref),
   onOpenSystem: (ref, planet) => void openFrom(ref, planet),
   onThrough: (ref) => void through(ref),
+  onVisit: (ref) => {
+    select(ref);
+    void flyTo(ref);
+  },
   onDeath: (ref, info) => void watchEnd(ref, info),
   onClose: () => {
     selected = null;
@@ -256,8 +268,9 @@ function showSelection(): void {
   selectedMarker.radius = radiusOf(selected);
   selectedMarker.set(at, selected ? markerName(selected) : '');
   app.labels.skipObject = selected?.kind === 'object' ? selected.id : '';
+  app.worldMarks.skipObject = selected?.kind === 'gen' ? selected.star.id : '';
   app.labels.skip = selected?.kind === 'hyg' ? selected.index : -1;
-  app.nameGalaxy(selected?.kind === 'galaxy' ? selected.id : '');
+  app.nameGalaxy(selected?.kind === 'galaxy' ? selected.id : selected?.kind === 'gen' && selected.star.galaxy ? ANDROMEDA : '');
   hoverMarker.set(null);
   hoverKey = '';
   app.systemLayer?.setSelected(selected?.kind === 'system' ? selected.index : -1);
@@ -289,7 +302,9 @@ function flyTo(ref: StarRef): Promise<void> {
   const p = app.refPosition(ref);
   if (![p.x, p.y, p.z].every(Number.isFinite)) return Promise.resolve();
   const stop = stopAt(ref);
-  return calm.matches ? app.controls.flyTo(p, stop) : app.controls.warpTo(p, stop);
+  // at a star in Andromeda the galaxy stands beside it
+  const dir = ref.kind === 'gen' && ref.star.galaxy ? galaxyBeside(ref.star) : undefined;
+  return calm.matches ? app.controls.flyTo(p, stop, 2500, dir) : app.controls.warpTo(p, stop, dir);
 }
 
 /** Fly to a nebula and right through it. False when it was stopped on the way. */
@@ -444,6 +459,10 @@ const searchBox = new SearchBox(document.getElementById('search') as HTMLInputEl
     select(r.ref);
     // a planet or moon by name: go straight to it
     const i = r.ref.kind === 'hyg' ? app.hygSystem?.get(r.ref.index) : r.ref.kind === 'system' ? r.ref.index : undefined;
+    if (r.ref.kind === 'gen' && r.match !== r.label) {
+      void openFrom(r.ref, r.match);
+      return;
+    }
     const isBody = i !== undefined && (app.systems?.[i].planets.some((p) => p.name === r.match) || (i === 0 && (MOONS.some((m) => m.name === r.match) || LITTLE_ONES.some((b) => b.name === r.label))));
     if (isBody) {
       void openFrom(r.ref, LITTLE_ONES.some((b) => b.name === r.label) ? r.label : r.match);

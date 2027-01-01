@@ -3,6 +3,7 @@ import { OBJECT_KIND, objectById, OBJECTS, PLACES } from '../data/objects';
 import { EARTH_PLACES } from '../data/places';
 import { SHOWS } from '../data/shows';
 import { LITTLE_ONES } from '../data/smallBodies';
+import { ANDROMEDA_STARS } from '../gen/andromeda';
 import type { GenStar } from '../gen/sectors';
 import type { HygNameEntry } from '../data/hyg';
 import type { SystemRecord } from '../data/systems';
@@ -289,6 +290,7 @@ export function searchEntries(names: Map<number, HygNameEntry>, systems: readonl
   // objects first, so that they win over a star of the same name
   for (const o of OBJECTS) for (const key of [o.name, ...o.alt]) out.push({ key, label: o.name, ref: { kind: 'object', id: o.id }, rank: 0 });
   for (const g of galaxies) for (const key of [g.name, ...g.alt]) out.push({ key, label: g.name, ref: { kind: 'galaxy', id: g.id }, rank: /^(PGC|IC|NGC)/.test(key) ? 1 : 0 });
+  for (const s of ANDROMEDA_STARS) for (const key of [s.name!, ...s.planets!.map((p) => p.name)]) out.push({ key, label: s.name!, ref: { kind: 'gen', star: s }, rank: 0 });
   for (const [i, n] of names) {
     const ref: StarRef = { kind: 'hyg', index: i };
     if (n.name) out.push({ key: n.name, label: n.name, ref, rank: /^(HD|HIP|HR|Gliese) /.test(n.name) ? 1 : 0 });
@@ -313,6 +315,7 @@ export const suggestions = (): Result[] => [
   ...SHOWS.map((s): Result => ({ label: s.name, ref: { kind: 'object', id: `show:${s.id}` }, match: 'Watch it' })),
   ...EARTH_PLACES.map((p): Result => ({ label: p.name, ref: { kind: 'object', id: `place:${p.id}` }, match: 'Real place on Earth' })),
   ...PLACES.map((id) => objectById(id)!).map((o): Result => ({ label: o.name, ref: { kind: 'object', id: o.id }, match: OBJECT_KIND[o.type] })),
+  ...ANDROMEDA_STARS.map((star): Result => ({ label: star.name!, ref: { kind: 'gen', star }, match: 'Star in Andromeda' })),
   ...FAMOUS.map((name): Result => ({ label: name, ref: { kind: 'galaxy', id: galaxyId(name) }, match: 'Galaxy' })),
 ];
 

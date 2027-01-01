@@ -5,9 +5,11 @@ import type { SectorLayer } from '../render/sectorLayer';
 import type { ObjectLayer } from '../render/objectLayer';
 import type { SystemLayer } from '../render/systemLayer';
 import type { GalaxyLayer } from '../render/galaxyLayer';
+import { pickWorld } from '../render/andromeda';
 import { ConePick } from '../render/pickCone';
 import { driftOf } from '../core/time';
 import { DEFAULT_MAG_LIMIT, FALLBACK_ABS_MAG } from '../render/starMaterial';
+import type { GenStar } from '../gen/sectors';
 import type { StarRef } from './search';
 
 /** Pick radius on screen, CSS px. */
@@ -46,6 +48,9 @@ export function pickHyg(stars: DecodedStars, ray: Ray, maxAngle: number): { inde
  *  explicit UI targets), else the visible star that looks brightest (HYG, Gaia, generated). */
 export function pickStar(src: PickSources, ray: Ray, maxAngle: number): StarRef | null {
   if (src.outside) {
+    // the two stars in Andromeda have a mark that is bigger than a star
+    const star = pickWorld(ray, maxAngle * 2.4);
+    if (star) return { kind: 'gen', star };
     const g = src.galaxies?.pick(ray, maxAngle * 1.3);
     return g ? { kind: 'galaxy', id: g.id } : null;
   }
@@ -118,12 +123,23 @@ export class Picker {
 
   /** Pick at client coordinates. */
   pickAt(clientX: number, clientY: number): StarRef | null {
+    const r = this.aim(clientX, clientY);
+    return r && pickStar(this.sources(), this.raycaster.ray, pickAngle(this.camera.fov, r.height));
+  }
+
+  /** The star in Andromeda that is pointed at; `any`: or else the one nearest to where is pointed. */
+  worldAt(clientX: number, clientY: number, any: boolean): GenStar | null {
+    const r = this.aim(clientX, clientY);
+    return r && pickWorld(this.raycaster.ray, any ? Math.PI : pickAngle(this.camera.fov, r.height, 40));
+  }
+
+  private aim(clientX: number, clientY: number): DOMRect | null {
     const r = this.dom.getBoundingClientRect();
     if (r.width <= 0 || r.height <= 0) return null;
     this.ndc.set(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
     this.camera.updateMatrixWorld();
     this.raycaster.setFromCamera(this.ndc, this.camera);
-    return pickStar(this.sources(), this.raycaster.ray, pickAngle(this.camera.fov, r.height));
+    return r;
   }
 
   private readonly onMove = (e: PointerEvent): void => {

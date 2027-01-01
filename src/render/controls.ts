@@ -199,16 +199,18 @@ export class Controls {
     this.apply();
   }
 
+  /** From how the view stands now to looking in direction `dir`. */
+  private turnTo(dir: Vector3): Flight['turn'] {
+    const d = this.tmp.copy(dir).normalize().negate();
+    const dYaw = Math.atan2(d.x, d.z) - this.yaw;
+    return { yaw: this.yaw, pitch: this.pitch, dYaw: Math.atan2(Math.sin(dYaw), Math.cos(dYaw)), dPitch: Math.asin(Math.max(-1, Math.min(1, d.y))) - this.pitch };
+  }
+
   /** `dir`: direction to be looking in on arrival (default: as now). */
   flyTo(target: Vector3, distance: number, ms = 2500, dir?: Vector3): Promise<void> {
     this.cancelFlight();
     this.flying = false;
-    let turn: Flight['turn'] = null;
-    if (dir) {
-      const d = this.tmp.copy(dir).normalize().negate();
-      const dYaw = Math.atan2(d.x, d.z) - this.yaw;
-      turn = { yaw: this.yaw, pitch: this.pitch, dYaw: Math.atan2(Math.sin(dYaw), Math.cos(dYaw)), dPitch: Math.asin(Math.max(-1, Math.min(1, d.y))) - this.pitch };
-    }
+    const turn = dir ? this.turnTo(dir) : null;
     return new Promise((resolve) => {
       this.flight = {
         from: this.focus.clone(),
@@ -239,10 +241,11 @@ export class Controls {
   private arrived: Flight | null = null;
 
   /** A jump: turns to face `target`, then goes there in a straight line, stopping `distance` short of it. */
-  warpTo(target: Vector3, distance: number): Promise<void> {
+  /** `dir` as in flyTo. */
+  warpTo(target: Vector3, distance: number, dir?: Vector3): Promise<void> {
     const off = this.camera.position.clone().sub(target);
     const far = off.length();
-    if (!(far > distance * 4)) return this.flyTo(target, distance);
+    if (!(far > distance * 4)) return this.flyTo(target, distance, 2500, dir);
     this.cancelFlight();
     this.flying = false;
     this.held = 0;
@@ -257,7 +260,7 @@ export class Controls {
     return new Promise((resolve) => {
       this.flight = {
         from: target.clone(), to: target.clone(), d0: this.distance, d1: clampDist(distance),
-        start: performance.now(), ms: 2600 + 1400 * size, turn: null, warp: 0.55 + 0.45 * size, resolve,
+        start: performance.now(), ms: 2600 + 1400 * size, turn: dir ? this.turnTo(dir) : null, warp: 0.55 + 0.45 * size, resolve,
       };
     });
   }

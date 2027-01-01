@@ -1,3 +1,5 @@
+import { fetchTable } from './binary';
+
 /** public/data/systems.json: known planetary systems (index 0 = Solar System). */
 export interface SystemPlanet {
   name: string;
@@ -27,7 +29,5 @@ export interface SystemRecord {
 }
 
 export async function loadSystems(signal?: AbortSignal): Promise<SystemRecord[]> {
-  const res = await fetch('data/systems.json', { signal });
-  if (!res.ok) throw new Error(`systems.json: HTTP ${res.status}`);
-  return (await res.json()) as SystemRecord[];
+  return fetchTable<SystemRecord[]>('systems', signal);
 }

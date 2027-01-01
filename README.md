@@ -30,6 +30,7 @@ Fly a ship down through the clouds to any rocky world, land, walk around and tak
 Things to try:
 
 - **Tours** fly you around by themselves: from Earth to the edge of the map, the most violent places, or through nebulae.
+- **Andromeda** can be entered: fly in, or search for Cassia or Cephea, its two stars with planets you can land on. Its shape comes from a real picture; the two stars and their planets are invented, and the other stars there are scenery.
 - **Things to watch**, also under "Tours": the Big Bang to today, black holes colliding, a star torn apart, neutron stars merging, a total eclipse, the night sky from TRAPPIST-1 e, constellations seen from the side, the Milky Way meeting Andromeda, a ride on Halley's Comet and the three visitors from other stars, our radio bubble, a size line-up, and a ride at light speed. Dates, sizes and masses are measured; the pictures are simple models.
 - **Night sky:** on any world with a clear sky, press "Night sky" to see the real stars from there, with their names and a ring round our Sun.
 - **Zoom:** keep zooming in on a star to enter its system, then a planet, a moon and the ground. Zoom out to come back.
@@ -90,6 +91,8 @@ The real places on Earth: `python3 pipeline/fetch_places.py raw/places`, then `p
 The Earth you fly over: `python3 pipeline/earth.py raw/earth .` (the script lists the files it needs). `src/render/earthFlight.ts` swaps in the next piece of land, or a real place, while you fly.
 
 The satellites come from CelesTrak's catalogue and element sets: `python3 -m pipeline.satellites SATCAT.csv public/data/satellites.json DIR...`
+
+The four biggest tables (stars' names, satellites, systems, galaxies) are zipped the same way, as `.gz.json`.
 
 The build turns each `.bin` data file into base64 `.bin.json` (`scripts/bin_json.mjs`), because one web host
 answered `.bin` requests with HTTP 415 when checked.

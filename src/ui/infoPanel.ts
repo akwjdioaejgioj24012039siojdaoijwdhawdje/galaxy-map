@@ -4,6 +4,7 @@ import { HYG_FLAG_HAS_PLANETS, type HygNameEntry } from '../data/hyg';
 import type { SystemRecord } from '../data/systems';
 import { generatePlanets } from '../gen/planets';
 import { apparentMag, estimateTeff, LY_PER_PC, spectralClassFromTeff } from '../core/starPhysics';
+import { ANDROMEDA, ANDROMEDA_STARS } from '../gen/andromeda';
 import type { StarRef } from './search';
 import { hasCloseUp, OBJECT_KIND, objectById } from '../data/objects';
 import { objectRows } from '../render/objectView';
@@ -31,6 +32,7 @@ export interface InfoRow {
 }
 
 export const INVENTED_STAR = 'This star is invented. Real surveys cannot see most stars this far out, so a model of the Milky Way fills them in.';
+export const INVENTED_WORLD = 'This star and its planets are invented. No planet has been found for certain in another galaxy yet.';
 
 export interface StarInfo {
   title: string;
@@ -54,6 +56,8 @@ export interface StarInfo {
   teff?: number | null;
   /** shown under the facts */
   note?: string;
+  /** other places to go from here */
+  visits?: { title: string; refs: StarRef[] };
 }
 
 export const UNKNOWN = 'unknown';
@@ -129,7 +133,7 @@ export function starName(ref: StarRef, ctx: StarContext): string {
     case 'gaia':
       return ref.id ? `Gaia DR4 ${ref.id}` : 'Gaia star';
     case 'gen':
-      return ref.star.id;
+      return ref.star.name ?? ref.star.id;
     case 'object':
       return objectById(ref.id)?.name ?? ref.id;
     case 'galaxy':
@@ -182,6 +186,7 @@ export function describeStar(ref: StarRef, ctx: StarContext): StarInfo {
     return {
       title, lead: ABOUT[g.id] ?? `${KIND_WORDS[g.kind]}.`, source: home ? '' : 'From the OpenNGC catalogue', generated: false, ids: g.alt.join('; '), rows, planets: empty, pos: g.pos, closeUp: null,
       ...(!home && { note: galaxyNote(g) }),
+      ...(g.id === ANDROMEDA && { visits: { title: 'Stars you can visit', refs: ANDROMEDA_STARS.map((star): StarRef => ({ kind: 'gen', star })) } }),
     };
   }
 
@@ -189,7 +194,8 @@ export function describeStar(ref: StarRef, ctx: StarContext): StarInfo {
     const s = ref.star;
     const d = Math.hypot(...s.pos);
     const ps = generatePlanets(s);
-    row('Distance from Sun (generated)', distanceText(d), true);
+    const word = starColourWord(s.teff);
+    row('Distance from Sun (generated)', s.galaxy ? bigText(d * LY_PER_PC, ' light-years') : distanceText(d), true);
     more('Apparent magnitude (generated)', fmt(apparentMag(s.absMag, d)), true);
     more('Absolute magnitude (generated)', fmt(s.absMag), true);
     row('Spectral type (generated)', s.spect || UNKNOWN, true);
@@ -197,7 +203,7 @@ export function describeStar(ref: StarRef, ctx: StarContext): StarInfo {
     row('Mass (generated)', `${sig(s.massSun)} × Sun`, true);
     return {
       title,
-      lead: leadText(s.teff, d, ps.length, ''),
+      lead: s.galaxy ? `${/^[aeiou]/.test(word ?? '') ? 'An' : 'A'} ${word ? `${word} ` : ''}star in the Andromeda Galaxy, with ${ps.length} planets. ${s.about}` : leadText(s.teff, d, ps.length, ''),
       source: 'Generated star',
       generated: true,
       ids: '',
@@ -284,6 +290,8 @@ export interface InfoPanelHandlers {
   /** `planet`: go straight to this planet */
   onOpenSystem(ref: StarRef, planet?: string): void;
   onThrough(ref: StarRef): void;
+  /** go on to one of the places listed */
+  onVisit(ref: StarRef): void;
   /** watch how the star ends */
   onDeath(ref: StarRef, info: StarInfo): void;
   onClose(): void;
@@ -304,7 +312,7 @@ export class InfoPanel {
     close.setAttribute('aria-label', 'Close');
     close.addEventListener('click', () => this.hide());
     const nodes: HTMLElement[] = [close, nameEl('h2', called(info.title).length > 18 ? 'long' : '', info.title), el('p', 'lead', info.lead)];
-    if (info.generated) nodes.push(el('p', 'invented', INVENTED_STAR));
+    if (info.generated) nodes.push(el('p', 'invented', ref.kind === 'gen' && ref.star.galaxy ? INVENTED_WORLD : INVENTED_STAR));
     const fly = el('button', 'primary', 'Fly here');
     fly.addEventListener('click', () => this.handlers.onFly(ref));
     const actions = el('div', 'actions');
@@ -330,6 +338,18 @@ export class InfoPanel {
       actions.append(end);
     }
     nodes.push(actions);
+    if (info.visits) {
+      nodes.push(el('h3', '', info.visits.title));
+      const ul = el('ul', 'planet-list');
+      for (const r of info.visits.refs) {
+        const b = el('button', '', r.kind === 'gen' ? r.star.name : '');
+        b.addEventListener('click', () => this.handlers.onVisit(r));
+        const li = el('li');
+        li.append(b);
+        ul.append(li);
+      }
+      nodes.push(ul);
+    }
     if (info.planets.names.length) {
       nodes.push(el('h3', '', info.planets.text.replace(' (generated)', '')));
       const ul = el('ul', 'planet-list');

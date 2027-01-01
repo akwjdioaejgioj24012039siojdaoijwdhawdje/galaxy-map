@@ -1,5 +1,6 @@
+import { ANDROMEDA } from '../gen/andromeda';
 import {
-  AdditiveBlending, BufferAttribute, BufferGeometry, DataArrayTexture, Group, InstancedBufferAttribute, InstancedBufferGeometry, LinearFilter, LinearMipmapLinearFilter, Mesh, NormalBlending, Points, ShaderMaterial, Texture, Vector2, Vector3, type PerspectiveCamera, type Ray,
+  AdditiveBlending, BufferAttribute, BufferGeometry, DataArrayTexture, Group, InstancedBufferAttribute, InstancedBufferGeometry, LinearFilter, LinearMipmapLinearFilter, Mesh, NormalBlending, Points, ShaderMaterial, Texture, Vector2, Vector3, Vector4, type PerspectiveCamera, type Ray,
 } from 'three';
 import { GALACTIC_CENTER_SCENE } from '../core/coords';
 import type { DecodedStars } from '../data/decode';
@@ -61,6 +62,7 @@ uniform float uRows;
 uniform float uDim;
 uniform float uFloor; // light of the very smallest
 uniform float uHome;   // how much of our own galaxy is drawn here
+uniform vec2 uLeave;   // the one you are in (by its picture), and how much of it is drawn otherwise
 varying vec3 vRay;
 flat varying vec3 vMid;
 flat varying vec3 vPole;
@@ -84,6 +86,7 @@ void main() {
   // far away a galaxy is a point with the light of its whole disc
   vGain = uDim * iLight * min(1.0, uFloor + px / least);
   if (iShape.w < 0.0) vGain = uHome;
+  if (abs(iTile - uLeave.x) < 0.5) vGain *= 1.0 - uLeave.y;
   if (d < 1.6 * R) {
     // inside, or nearly: all of the view
     vRay = vec3(position.xy * uTan, -1.0);
@@ -402,6 +405,8 @@ const COSMOS_V = /* glsl */ `
 attribute vec2 look; // colour (0 blue .. 1 red; 1 exactly: quasar), brightness
 uniform float uShow;
 uniform float uPixelRatio;
+uniform vec4 uBefore;    // the galaxy you are close to: its middle as the camera sees it, and its radius
+uniform vec3 uBeforePole;
 varying vec4 vColor;
 void main() {
   vec4 mv = modelViewMatrix * vec4(position, 1.0);
@@ -416,6 +421,13 @@ void main() {
   // seen from very far, the well-mapped middle would be one white spot
   float back = length(cameraPosition) * 1e-6;
   a *= mix(1.0, 2.0 * clamp(length(position) * 1e-6 * 1.5 / (back + 1.0), 0.05, 1.0), smoothstep(300.0, 2500.0, back));
+  // its disc hides most of what is behind it
+  if (uBefore.w > 0.0) {
+    vec3 dir = normalize(mv.xyz);
+    float k = dot(dir, uBeforePole);
+    float t = dot(uBefore.xyz, uBeforePole) / (abs(k) < 1e-3 ? 1e-3 : k);
+    if (t > 0.0) a *= mix(0.1, 1.0, smoothstep(0.55, 1.05, length(dir * t - uBefore.xyz) / uBefore.w));
+  }
   // from the measured colour: blue where many young stars shine, red where only old ones are left. Spread out so that
   // each part of the range holds about as many galaxies
   float x = look.x;
@@ -443,7 +455,7 @@ export class GalaxyLayer {
   private readonly cloud: Points;
   private readonly cloudLook: ShaderMaterial;
   private cosmos: Points | null = null;
-  private readonly cosmosLook = new ShaderMaterial({ vertexShader: COSMOS_V, fragmentShader: POINT_F, uniforms: { uShow: { value: 0 }, uPixelRatio: { value: 1 } }, ...additive,
+  private readonly cosmosLook = new ShaderMaterial({ vertexShader: COSMOS_V, fragmentShader: POINT_F, uniforms: { uShow: { value: 0 }, uPixelRatio: { value: 1 }, uBefore: { value: new Vector4() }, uBeforePole: { value: new Vector3() } }, ...additive,
     // laid over each other instead of added up: where they crowd, their colours mix and don't burn out to white
     blending: NormalBlending });
   private density = 1;
@@ -455,6 +467,7 @@ export class GalaxyLayer {
   /** pc, as drawn */
   private readonly radius: Float64Array;
   private readonly tiles: Float32Array;
+  private readonly andromeda: number;
   private quad!: InstancedBufferGeometry;
   private shapes: { all: Shape[]; of: Map<Galaxy, number> } | null = null;
   /** the picture in tNear, or on its way there */
@@ -488,6 +501,7 @@ export class GalaxyLayer {
       pole.set(g.pole, cigar * 3);
     }
     this.tiles = new Float32Array(n).fill(-1);
+    this.andromeda = all.findIndex((g) => g.id === ANDROMEDA);
     all.forEach((g, i) => {
       this.tiles[i] = FEATURES[g.id] ?? -1;
       if (this.tiles[i] < -1) g.shape = 'model';
@@ -503,7 +517,7 @@ export class GalaxyLayer {
     quad.setAttribute('iTile', new InstancedBufferAttribute(this.tiles, 1));
     quad.setAttribute('iRight', new InstancedBufferAttribute(right, 3));
     quad.instanceCount = n;
-    this.discs = new ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, uniforms: { uTan: { value: new Vector2(1, 1) }, uRows: { value: 720 }, uDim: { value: 1 }, uFloor: { value: 0 }, uHome: { value: 0 }, tSheet: { value: null }, uSheet: { value: 0 }, tNear: { value: null }, uNear: { value: -1 }, uNearIn: { value: 0 } }, ...additive });
+    this.discs = new ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, uniforms: { uTan: { value: new Vector2(1, 1) }, uRows: { value: 720 }, uDim: { value: 1 }, uFloor: { value: 0 }, uHome: { value: 0 }, uLeave: { value: new Vector2(-9, 0) }, tSheet: { value: null }, uSheet: { value: 0 }, tNear: { value: null }, uNear: { value: -1 }, uNearIn: { value: 0 } }, ...additive });
     const discs = new Mesh(quad, this.discs);
     discs.frustumCulled = false;
 
@@ -651,6 +665,12 @@ export class GalaxyLayer {
     this.cosmos?.geometry.setDrawRange(0, Math.round(this.cosmos.geometry.attributes.position.count * k));
   }
 
+  /** 0..1: how far inside Andromeda the view is. Its picture gives way, and the galaxies behind it step back as they do
+   *  at home. */
+  inside = 0;
+  /** 0..1: how far into its disc */
+  deep = 0;
+
   /** Galaxies drawn as such or as points. */
   get shownCount(): number {
     return this.all.length + (this.cosmos ? Math.round(this.cosmos.geometry.attributes.position.count * this.density) : 0);
@@ -661,7 +681,7 @@ export class GalaxyLayer {
     const { x, y, z } = camera.position;
     const [gx, gy, gz] = GALACTIC_CENTER_SCENE;
     const home = Math.hypot(x - gx, y - gy, z - gz);
-    const out = outside(home);
+    const out = outside(home) * (1 - this.deep);
     const tan = Math.tan((camera.fov * Math.PI) / 360);
     const u = this.discs.uniforms;
     (u.uTan.value as Vector2).set(tan * camera.aspect, tan);
@@ -682,9 +702,14 @@ export class GalaxyLayer {
     this.nearestPc = least * this.radius[best];
     const px = rows / (2 * tan * least);
     const show = best === 0 ? 0 : smooth(60, 380, px);
+    (u.uLeave.value as Vector2).set(this.inside ? this.tiles[this.andromeda] : -9, this.inside);
     // the crowd steps back behind a galaxy you are visiting
-    this.cosmosLook.uniforms.uShow.value = out * (1 - 0.6 * show);
-    u.uDim.value = 0.34 + 0.66 * Math.max(out, show);
+    this.cosmosLook.uniforms.uShow.value = out * (1 - 0.75 * show) * (1 - 0.7 * this.inside);
+    u.uDim.value = 0.34 + 0.66 * Math.max(out, show * (1 - this.inside));
+    const flat = show && g.kind !== 'elliptical' && g.kind !== 'irregular';
+    const middle = new Vector3(...g.pos).applyMatrix4(camera.matrixWorldInverse);
+    (this.cosmosLook.uniforms.uBefore.value as Vector4).set(middle.x, middle.y, middle.z, flat ? this.radius[best] : 0);
+    (this.cosmosLook.uniforms.uBeforePole.value as Vector3).set(...g.pole).transformDirection(camera.matrixWorldInverse);
     const k = show ? this.shapes?.of.get(g) ?? -1 : -1;
     if (show && k !== this.wanted) this.fetchNear(k);
     u.uNearIn.value = Math.min(1, u.uNearIn.value + 0.03);
@@ -693,7 +718,7 @@ export class GalaxyLayer {
     const c = this.cloudLook.uniforms;
     this.cloud.position.set(...g.pos);
     // stars in front would fill in the dust that these are known for
-    c.uShow.value = show * u.uDim.value * (this.tiles[best] < -1 ? 0.45 : 1);
+    c.uShow.value = show * Math.max(0.75, u.uDim.value) * (this.tiles[best] < -1 ? 0.45 : 1);
     c.uShape.value = [this.radius[best], thickness(g), look(g), seedOf(g)];
     const p = (c.uPole.value as Vector3).set(...g.pole).normalize();
     // as in the disc's shader

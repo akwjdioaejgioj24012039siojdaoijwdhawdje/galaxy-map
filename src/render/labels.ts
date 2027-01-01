@@ -1,6 +1,9 @@
 import { Vector3, type PerspectiveCamera } from 'three';
 import type { SkyObject } from '../data/objects';
 
+/** something with a mark of its own; `type` is its CSS class */
+export type Marked = Pick<SkyObject, 'id' | 'name' | 'pos' | 'radiusPc'> & { type: string };
+
 export interface LabelCandidate {
   index: number;
   name: string;
@@ -47,7 +50,7 @@ export class LabelLayer {
   /** HYG index whose label is hidden (it carries the selection marker's name) */
   skip = -1;
   /** black holes, nebulae... : a mark each, with a name where there is room, most notable first */
-  objects: readonly SkyObject[] = [];
+  objects: readonly Marked[] = [];
   /** id of the object that is selected (it carries the selection marker's name) */
   skipObject = '';
   /** ids of the objects marked in the last frame */

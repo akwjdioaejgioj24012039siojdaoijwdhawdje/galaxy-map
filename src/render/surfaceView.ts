@@ -561,6 +561,12 @@ export class SurfaceView {
     if (earth) this.sky.add(stationInSky(mat(STATION_V, STATION_F, { uniforms: { uSun: u.uSun, uHigh: this.stationHigh, uRight: { value: new Vector3() }, uBack: { value: new Vector3() } }, transparent: true, depthWrite: false, depthTest: false })));
 
     this.pole.set(0, 1, 0).applyQuaternion(l.body.getWorldQuaternion(new Quaternion())).normalize();
+    if (l.guide?.sight) {
+      // an invented world turns so that, when it's night, the galaxy stands over this place
+      const night = new Vector3(...l.guide.sight).multiplyScalar(0.8).addScaledVector(l.toStar.clone().normalize(), -0.6).normalize();
+      const axis = l.up.clone().normalize().cross(night);
+      if (axis.lengthSq() > 0.01) this.pole.copy(axis.normalize());
+    }
     this.hour = 0;
     this.frameOf = this.frameAt(0);
     for (const b of l.sky) {
@@ -1064,7 +1070,8 @@ export class SurfaceView {
     const g = this.landing.guide;
     const orion = g?.shapes.find((s) => s.name === 'Orion')?.lines ?? [];
     const what = new Vector3();
-    if (g?.sun) what.set(...g.sun.dir);
+    if (g?.sight) what.set(...g.sight);
+    else if (g?.sun) what.set(...g.sun.dir);
     else for (const [a, b] of orion) what.add(new Vector3(a[0] + b[0], a[1] + b[1], a[2] + b[2]));
     if (!what.lengthSq()) what.set(1, 0, 0);
     what.normalize();
@@ -1115,7 +1122,7 @@ export class SurfaceView {
     if (this.eclipse >= 0) text = [...ECLIPSE_STAGES].reverse().find((s) => s.at <= this.eclipse)!.text;
     else if (this.night && sun) {
       const far = sun.ly < 100 ? sun.ly.toFixed(sun.ly < 20 ? 1 : 0) : Number(sun.ly.toPrecision(2)).toLocaleString('en-US');
-      text = `The ring marks our Sun, ${far} light-years away. ${sun.mag < 2 ? 'From here it’s one of the brighter stars.' : sun.mag < 4.5 ? 'From here it’s just another star.' : sun.mag < 6.5 ? 'You could only just see it without a telescope.' : 'You’d need a telescope to see it.'}`;
+      text = sun.ly > 1e6 ? 'The ring marks the Milky Way, our home galaxy. Its light left 2.5 million years ago.' : `The ring marks our Sun, ${far} light-years away. ${sun.mag < 2 ? 'From here it’s one of the brighter stars.' : sun.mag < 4.5 ? 'From here it’s just another star.' : sun.mag < 6.5 ? 'You could only just see it without a telescope.' : 'You’d need a telescope to see it.'}`;
     } else if (this.night) text = 'These are the real stars and their names.';
     if (this.skyLine.textContent !== text) this.skyLine.textContent = text;
     this.skyLine.hidden = !text;
@@ -2174,7 +2181,7 @@ export class SurfaceView {
       time,
       ...(matchMedia('(any-pointer: fine)').matches ? [this.mouseChoice()] : []),
       ...(sky ? [sky] : []),
-      place ? el('p', 'note', this.sources()) : this.earth ? el('p', 'note', 'Coasts, mountains, colours and towns are where they really are, to about 10 km. The hills, fields, woods, streets and houses in between are made up. Fly low over one of the 14 real places and its own streets and buildings appear. Map data: Natural Earth, Terrain Tiles, NASA Blue Marble.') : el('p', 'note', `${this.weather?.climate.known ?? ''} ${this.plants ? (solarName ? 'The plants are made up, but look like Earth’s.' : 'The plants are invented: nobody knows if anything lives here.') : ''} ${real ? 'The colour of the ground comes from the real map; its shape is invented.' : 'The ground is invented to fit what is known.'} ${air.clouds >= 1 ? 'Cloud and haze hide the stars.' : 'Nearby stars are where they really are, seen from here.'}${g < 0.045 ? ' Jumps are toned down: for real, you could leap off into space or hang for minutes.' : ''}`),
+      place ? el('p', 'note', this.sources()) : this.earth ? el('p', 'note', 'Coasts, mountains, colours and towns are where they really are, to about 10 km. The hills, fields, woods, streets and houses in between are made up. Fly low over one of the 14 real places and its own streets and buildings appear. Map data: Natural Earth, Terrain Tiles, NASA Blue Marble.') : el('p', 'note', `${this.weather?.climate.known ?? ''} ${this.plants ? (solarName ? 'The plants are made up, but look like Earth’s.' : 'The plants are invented: nobody knows if anything lives here.') : ''} ${real ? 'The colour of the ground comes from the real map; its shape is invented.' : 'The ground is invented to fit what is known.'} ${air.clouds >= 1 ? 'Cloud and haze hide the stars.' : this.landing!.guide?.sight ? 'Andromeda has its real shape and size in this sky; its single stars are invented.' : 'Nearby stars are where they really are, seen from here.'}${g < 0.045 ? ' Jumps are toned down: for real, you could leap off into space or hang for minutes.' : ''}`),
     );
   }
 

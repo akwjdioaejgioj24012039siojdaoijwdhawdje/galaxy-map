@@ -67,6 +67,8 @@ export class SectorLayer {
   constructor(
     private pixelRatio = 1,
     private readonly now: () => number = () => performance.now(),
+    /** which sectors to show from where */
+    private readonly choose: typeof selectSectors = selectSectors,
   ) {
     this.marker = new Sprite(
       new SpriteMaterial({ map: ringTexture(), sizeAttenuation: false, depthTest: false, depthWrite: false, transparent: true }),
@@ -116,7 +118,7 @@ export class SectorLayer {
   private select(p: Vector3, t: number): void {
     this.lastSelect = t;
     this.lastCam.copy(p);
-    this.wanted = selectSectors([p.x, p.y, p.z]);
+    this.wanted = this.choose([p.x, p.y, p.z]);
     this.wantedKeys = new Set(this.wanted.map(key));
     this.pending = [];
     for (let i = this.wanted.length - 1; i >= 0; i--) {

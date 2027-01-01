@@ -14,3 +14,11 @@ export async function fetchBinary(path: string, signal?: AbortSignal): Promise<A
   if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
   return decodeBase64((await res.json()) as string);
 }
+
+/** Fetches one of the big tables: `data/<name>.json`, which is offered zipped (see scripts/bin_json.mjs). */
+export async function fetchTable<T>(name: string, signal?: AbortSignal): Promise<T> {
+  const res = await fetch(`data/${name}.gz.json`, { signal });
+  if (!res.ok) throw new Error(`${name}.json: HTTP ${res.status}`);
+  const zipped = new Blob([decodeBase64((await res.json()) as string)]).stream().pipeThrough(new DecompressionStream('gzip'));
+  return (await new Response(zipped).json()) as T;
+}

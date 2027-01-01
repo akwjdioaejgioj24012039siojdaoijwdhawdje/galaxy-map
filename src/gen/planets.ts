@@ -35,6 +35,7 @@ function pickCount(u: number): number {
 
 /** Deterministic planets for a generated star (seeded by its id). */
 export function generatePlanets(star: GenStar): GenPlanet[] {
+  if (star.planets) return star.planets;
   const rand = mulberry32(hashString(star.id) ^ 0x5bd1e995);
   const n = pickCount(rand());
   const L = 10 ** ((4.74 - star.absMag) / 2.5); // ~luminosity, Lsun

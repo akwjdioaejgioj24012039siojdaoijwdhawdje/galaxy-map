@@ -37,7 +37,7 @@ import { ARM_PITCH_DEG, ARM_REF_R, BAR_ANGLE_DEG } from '../gen/galaxyModel';
 const MAP_HALF = 19_000;
 const MAP_SIZE = 2048;
 
-const glsl = (v: number): string => (Number.isInteger(v) ? `${v}.0` : String(v));
+export const glsl = (v: number): string => (Number.isInteger(v) ? `${v}.0` : String(v));
 const TAN = Math.tan((ARM_PITCH_DEG * Math.PI) / 180);
 const SIN = Math.sin((ARM_PITCH_DEG * Math.PI) / 180);
 const BAR = (BAR_ANGLE_DEG * Math.PI) / 180;
@@ -121,16 +121,46 @@ void main() {
   gl_Position = vec4(position.xy, 0.0, 1.0);
 }
 `;
-const LOOK_F = /* glsl */ `
+/** What is different from one galaxy to the next. */
+export interface GlowKind {
+  /** draws the map: young stars, pink clouds, dust, old stars */
+  map: string;
+  /** a picture the map is made from (tPic) */
+  picture?: Texture;
+  /** half the width of the map, and where the disc ends, pc */
+  half: number;
+  edge: number;
+  /** how far above and below the plane there is light to add up, pc */
+  deep: number;
+  /** the old disc is this much fainter each so many pc */
+  fall: number;
+  /** light of the bar and the bulge at p (pc from the middle), h above the plane: `vec3 middle(vec3 p, float h)` */
+  middle: string;
+  /** how much of it is drawn from a distance to the middle, 0..1 */
+  share: (d: number) => number;
+}
+const MILKY: GlowKind = {
+  map: MAP, half: MAP_HALF, edge: 18500, deep: 1500, fall: 4400, share: (d) => 1 - outside(d),
+  middle: /* glsl */ `
+vec3 middle(vec3 p, float h) {
+  vec2 q = vec2(${glsl(-Math.cos(BAR))} * p.x - ${glsl(Math.sin(BAR))} * p.z, ${glsl(Math.sin(BAR))} * p.x - ${glsl(Math.cos(BAR))} * p.z);
+  float bar = 0.8 * exp(-pow(pow(abs(q.x) / 2500.0, 3.0) + pow(abs(q.y) / 620.0, 3.0) + pow(h / 420.0, 3.0), 0.5));
+  float ball = 2.6 * exp(-length(vec3(q.x / 760.0, p.y / 480.0, q.y / 560.0)));
+  return vec3(1.0, 0.8, 0.58) * bar + vec3(1.0, 0.79, 0.55) * ball;
+}
+`,
+};
+const lookF = (k: GlowKind): string => /* glsl */ `
 precision highp sampler3D;
 uniform sampler3D uNoise;
 uniform sampler2D uMap;
 uniform vec3 uCam;    // camera from the galactic centre, pc
 uniform float uFar;   // 1 from well outside the disc
 varying vec3 vDir;
-const float HALF = 1500.0; // of the slab that is looked through, pc
+const float HALF = ${glsl(k.deep)}; // of the slab that is looked through, pc
 const int N = 28;
 float smoother(float x) { return x * x * (3.0 - 2.0 * x); }
+${k.middle}
 void main() {
   vec3 d = normalize(vDir);
   float dy = abs(d.y) < 1e-5 ? 1e-5 : d.y;
@@ -138,7 +168,7 @@ void main() {
   // and never beyond the edge of the disc
   float mid = -dot(uCam.xz, d.xz) / max(dot(d.xz, d.xz), 1e-6);
   float off = length(uCam.xz + d.xz * mid);
-  float reach = sqrt(max(${glsl(18500 ** 2)} - off * off, 0.0) / max(dot(d.xz, d.xz), 1e-6));
+  float reach = sqrt(max(${glsl(k.edge ** 2)} - off * off, 0.0) / max(dot(d.xz, d.xz), 1e-6));
   float from = max(max(min(a, b), mid - reach), 60.0), to = min(max(a, b), mid + reach);
   gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
   if (to <= from) return;
@@ -159,15 +189,12 @@ void main() {
     before = t;
     float R = length(p.xz);
     float h = abs(p.y);
-    vec4 m = textureLod(uMap, vec2(p.x, -p.z) / ${glsl(2 * MAP_HALF)} + 0.5, clamp(log2(len / 90.0) - 1.0, 0.0, 4.0));
+    vec4 m = textureLod(uMap, vec2(p.x, -p.z) / ${glsl(2 * k.half)} + 0.5, clamp(log2(len / 90.0) - 1.0, 0.0, 4.0));
     vec4 n = texture(uNoise, p / vec3(1700.0, 620.0, 1700.0));
     // the old disc, the bar and the bulge
-    float disc = m.a * 4.0 * exp(-R / 4400.0) * (0.85 * exp(-h / 260.0) + 0.1 * exp(-h / 800.0));
-    vec2 q = vec2(${glsl(-Math.cos(BAR))} * p.x - ${glsl(Math.sin(BAR))} * p.z, ${glsl(Math.sin(BAR))} * p.x - ${glsl(Math.cos(BAR))} * p.z);
-    float bar = 0.8 * exp(-pow(pow(abs(q.x) / 2500.0, 3.0) + pow(abs(q.y) / 620.0, 3.0) + pow(h / 420.0, 3.0), 0.5));
-    float ball = 2.6 * exp(-length(vec3(q.x / 760.0, p.y / 480.0, q.y / 560.0)));
+    float disc = m.a * 4.0 * exp(-R / ${glsl(k.fall)}) * (0.85 * exp(-h / 260.0) + 0.1 * exp(-h / 800.0));
     float thin = exp(-h * h / 26000.0);
-    vec3 glow = vec3(1.0, 0.86, 0.7) * disc + vec3(1.0, 0.8, 0.58) * bar + vec3(1.0, 0.79, 0.55) * ball
+    vec3 glow = vec3(1.0, 0.86, 0.7) * disc + middle(p, h)
       + (vec3(0.6, 0.74, 1.0) * m.r * 4.2 + vec3(1.0, 0.36, 0.46) * m.g * 3.2) * thin;
     // clouds of dust hang above and below the plane
     float layer = (p.y + (n.a - 0.5) * 190.0 + (n.b - 0.5) * 120.0) / (55.0 + 90.0 * n.r);
@@ -227,14 +254,15 @@ export class GalaxyGlow {
   private readonly target = new WebGLRenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false, minFilter: LinearFilter, magFilter: LinearFilter });
   private readonly map = new WebGLRenderTarget(MAP_SIZE, MAP_SIZE, { depthBuffer: false, generateMipmaps: true, minFilter: LinearMipmapLinearFilter, magFilter: LinearFilter });
   private mapped = false;
-  private readonly look = pass(LOOK_V, LOOK_F, { uNoise: { value: noiseVolume() }, uMap: { value: this.map.texture }, uCam: { value: new Vector3() }, uFar: { value: 0 }, uUnproject: { value: new Matrix4() }, uTurn: { value: new Matrix3() } });
+  private readonly look: Mesh<PlaneGeometry, ShaderMaterial>;
   private readonly composite = pass(FULL, COMPOSITE, { tGlow: { value: this.target.texture }, uTexel: { value: new Vector2() }, uExposure: { value: EXPOSURE }, uCeiling: { value: CEILING } }, true);
   /** false while it is too faint to see: nothing is drawn */
   private drawn = true;
   /** the view that is in the target */
   private seen = '';
 
-  constructor() {
+  constructor(private readonly kind: GlowKind = MILKY) {
+    this.look = pass(LOOK_V, lookF(this.kind), { uNoise: { value: noiseVolume() }, uMap: { value: this.map.texture }, uCam: { value: new Vector3() }, uFar: { value: 0 }, uUnproject: { value: new Matrix4() }, uTurn: { value: new Matrix3() } });
     this.lookScene.add(this.look);
     this.composite.renderOrder = -10;
     this.group.add(this.composite);
@@ -243,6 +271,11 @@ export class GalaxyGlow {
   /** Over the screen, in alpha: the share of the light from far away that gets through the dust. */
   get lightThrough(): Texture {
     return this.target.texture;
+  }
+
+  /** The map from above (see MAP), once it has been drawn. */
+  get above(): Texture {
+    return this.map.texture;
   }
 
   /** CSS size and device pixel ratio of the main canvas. */
@@ -260,7 +293,7 @@ export class GalaxyGlow {
     if (!this.mapped) {
       this.mapped = true;
       const scene = new Scene();
-      const draw = pass(FULL, MAP, { uNoise: { value: noiseVolume() } });
+      const draw = pass(FULL, this.kind.map, { uNoise: { value: noiseVolume() }, tPic: { value: this.kind.picture ?? null } });
       scene.add(draw);
       renderer.setRenderTarget(this.map);
       renderer.render(scene, camera);
@@ -284,7 +317,7 @@ export class GalaxyGlow {
     const above = Math.abs(cam.y - GC.y);
     // high above the disc is as good as outside it
     const inside = (1 - smooth(14000, 30000, dGC)) * (1 - smooth(1500, 9000, above));
-    const exposure = EXPOSURE * (1 - (1 - INSIDE_EXPOSURE) * inside) * (1 - outside(dGC)) * haze;
+    const exposure = EXPOSURE * (1 - (1 - INSIDE_EXPOSURE) * inside) * this.kind.share(dGC) * haze;
     this.composite.material.uniforms.uExposure.value = exposure;
     this.composite.material.uniforms.uCeiling.value = CEILING - (CEILING - INSIDE_CEILING) * inside;
     this.drawn = glowDrawn(exposure);

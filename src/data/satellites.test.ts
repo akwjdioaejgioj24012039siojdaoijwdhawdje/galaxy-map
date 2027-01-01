@@ -1,5 +1,7 @@
 // @ts-expect-error the tests run in Node, the page doesn't
 import { readFileSync } from 'node:fs';
+// @ts-expect-error the same
+import { gzipSync } from 'node:zlib';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { EARTH_KM, earthTurn, elementsAt, GROUPS, loadSatellites, placeOn, plainName, sunAt, type Satellites } from './satellites';
 import { smallBodyAt } from './smallBodies';
@@ -7,7 +9,7 @@ import { SPACECRAFT } from './spacecraft';
 
 let s: Satellites;
 beforeAll(async () => {
-  vi.stubGlobal('fetch', async () => new Response(readFileSync('public/data/satellites.json')));
+  vi.stubGlobal('fetch', async () => new Response(JSON.stringify(gzipSync(readFileSync('public/data/satellites.json')).toString('base64'))));
   s = await loadSatellites();
 });
 const height = (i: number, days: number): number => {
