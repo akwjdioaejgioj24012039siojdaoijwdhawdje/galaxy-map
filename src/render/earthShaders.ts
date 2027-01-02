@@ -161,7 +161,7 @@ vec4 streets(vec2 p, vec2 town, float size) {
   float shade = max(roofAt(f + to, at), roofAt(f + 0.5 * to, at)) * (1.0 - park) * (1.0 - roof) * step(0.0, uSun.y);
   c *= 1.0 - 0.42 * shade * (1.0 - smoothstep(2.0, 9.0, size)) * smoothstep(66.0 * uSpan, 84.0 * uSpan, length(p - uEye.xz)); // near you they throw real shadows
   float far = smoothstep(6.0, 26.0, size);
-  float grain_ = texture(uNoise, vec3(p / 1900.0, 0.3)).r, fine = mix(texture(uNoise, vec3(p / 310.0, 0.6 + 4.0 * grain_)).r, 0.5, smoothstep(9.0, 40.0, size));
+  float grain_ = mix(texture(uNoise, vec3(p / 1900.0, 0.3)).r, texture(uNoise, vec3(p.yx / 23000.0, 0.7)).r, smoothstep(20.0, 75.0, size)), fine = mix(texture(uNoise, vec3(p / 310.0, 0.6 + 4.0 * grain_)).r, 0.5, smoothstep(9.0, 40.0, size));
   // from far off: roofs and streets run together, with trees between them; block by block, then district by district
   float some = mix(plot(at, 11), 0.5, smoothstep(26.0, 60.0, size)), leaves = smoothstep(0.42, 0.62, 0.7 * fine + 0.3 * some + 0.25 * (grain_ - 0.5));
   vec3 whole = mix(vec3(0.6, 0.54, 0.48), vec3(0.3, 0.33, 0.21), 0.38 * leaves) * (0.78 + 0.34 * some);

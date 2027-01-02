@@ -664,7 +664,7 @@ export class SystemView {
       await this.warm(this.ship.ready());
       await drawAhead(this.host.renderer, this.ship.ready(), this.camera);
       if (s?.moons.length) await this.nearMoons.show(s.p.name, s.moons, this.lightCol, (n) => this.loadMaps(n), (o) => this.warm(o));
-      if (this.model?.solar) await this.fillSky();
+      if (this.model?.solar) void this.fillSky(); // the satellites may come later: nobody waits for them
       await this.warm(this.scene);
       await drawAhead(this.host.renderer, this.scene, this.camera, () => this.mode === 'surface');
     })().catch((err) => console.error('space is not ready', err)));
@@ -690,10 +690,18 @@ export class SystemView {
   /** The ship has left the air. */
   private skyward(): void {
     if (this.busy || this.queued || this.mode !== 'surface') return;
-    void this.readySpace().then(() => (this.spaceOpen = true));
+    if (!this.spaceAsked) {
+      const at = (this.spaceAsked = performance.now());
+      // the ship waits at the edge of the air for that, but not for long
+      void Promise.race([this.readySpace(), sleep(2500)]).then(() => {
+        if (this.spaceAsked === at) this.spaceOpen = true;
+      });
+    }
     if (this.spaceOpen) this.queued = () => this.rise();
   }
   private spaceOpen = false;
+  private spaceAsked = 0;
+  private lookUp = 0;
 
   /** From the air into space, still flying: the ground melts into the globe below. */
   private rise(): void {
@@ -969,6 +977,7 @@ export class SystemView {
     next.arrive(forward, speed, rolled, holding);
     this.spaceReady = null;
     this.spaceOpen = false;
+    this.spaceAsked = 0;
     this.setMode('surface');
     next.start();
     this.draw(0);
@@ -1826,6 +1835,7 @@ export class SystemView {
       await this.surface.compile();
       this.spaceReady = null;
       this.spaceOpen = false;
+      this.spaceAsked = 0;
       this.setMode('surface');
       this.surface.start();
       this.paused = false;
@@ -1950,7 +1960,9 @@ export class SystemView {
       }
       if (dt > 0 && !this.busy && this.mode === 'surface') {
         this.voyage.update(this.size2.x, this.size2.y);
-        if (this.surface.rising > 0.4) void this.readySpace();
+        // long before you get there: on a phone it takes some seconds
+        this.lookUp = this.surface.flying ? this.lookUp + dt : 0;
+        if (this.surface.rising > 0.25 || this.lookUp > 5) void this.readySpace();
       }
     }
     else this.host.drawGalaxy();
@@ -2992,6 +3004,7 @@ export class SystemView {
     this.dropGround();
     this.spaceReady = null;
     this.spaceOpen = false;
+    this.spaceAsked = 0;
     this.cruise.stop();
     this.battle.stop();
     this.waiting = false;

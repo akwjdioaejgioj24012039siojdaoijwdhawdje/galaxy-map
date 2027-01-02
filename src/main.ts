@@ -571,7 +571,7 @@ menuButton.addEventListener('click', () => {
 window.addEventListener('keydown', (e) => {
   const key = e.key.toLowerCase();
   if (!'hmltgx'.includes(key) || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
-  if (e.target instanceof HTMLInputElement && e.target.type !== 'range') return;
+  if (e.target instanceof HTMLSelectElement || e.target instanceof HTMLInputElement && e.target.type !== 'range') return;
   if ('cruise' in document.body.dataset && key !== 'm' && !(key === 'h' && 'space' in document.body.dataset)) return; // nothing to open while you fly
   if (key === 'h') toggleMenus();
   else if (key === 'g') tours.toggle();
@@ -1028,7 +1028,7 @@ document.getElementById('photo')!.addEventListener('click', (e) => {
   photo.toggle();
 });
 window.addEventListener('keydown', (e) => {
-  if (e.ctrlKey || e.metaKey || e.altKey || (e.target instanceof HTMLInputElement && e.target.type !== 'range')) return;
+  if (e.ctrlKey || e.metaKey || e.altKey || e.target instanceof HTMLSelectElement || (e.target instanceof HTMLInputElement && e.target.type !== 'range')) return;
   if (e.code === 'KeyP' && !e.repeat) photo.toggle();
   if (photo.on && (e.code === 'KeyH' || e.code === 'KeyL' || e.code === 'KeyT' || e.code === 'KeyG' || e.code === 'KeyX')) e.stopImmediatePropagation(); // no panels in the picture
   if (e.code === 'Escape' && photo.on) {

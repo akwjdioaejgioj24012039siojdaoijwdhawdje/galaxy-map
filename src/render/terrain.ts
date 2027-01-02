@@ -452,6 +452,11 @@ export class TileField {
     return this.wanted.length === 0;
   }
 
+  /** tiles that are still to be made for this view */
+  get missing(): number {
+    return this.wanted.length;
+  }
+
   /** The tiles that cover the land now. */
   get squares(): { x: number; z: number; size: number }[] {
     return this.cover.map((t) => ({ x: t.ix * LEAF * 2 ** t.level, z: t.iz * LEAF * 2 ** t.level, size: LEAF * 2 ** t.level }));

@@ -211,11 +211,12 @@ uniform vec4 uUmbra;
 uniform sampler2D uShadowFar;
 uniform mat4 uFarMatrix;
 uniform float uFarOn; // metres to each side, 0: none
+uniform float uLoose; // m by which the land may still differ from that picture, while finer land comes in
 uniform vec3 uDrift;  // shadows of clouds: how far they have gone (x, z), and how dark they are
 float farShade(vec3 p, float turn) {
   if (uFarOn <= 0.0) return 1.0;
   // lifted by a dot and a half of the picture, or level ground would throw shadows on itself when the sun is low
-  vec3 c = (uFarMatrix * vec4(p + uSun * 2.5 + vec3(0.0, uFarOn * 0.0015, 0.0), 1.0)).xyz * 0.5 + 0.5;
+  vec3 c = (uFarMatrix * vec4(p + uSun * 2.5 + vec3(0.0, uFarOn * 0.0015 + uLoose, 0.0), 1.0)).xyz * 0.5 + 0.5;
   vec2 edge = abs(c.xy - 0.5);
   if (max(edge.x, edge.y) > 0.5 || c.z > 1.0) return 1.0;
   float sum = 0.0, slack = uFarOn > 2000.0 ? 0.0004 : 0.0009;
@@ -260,7 +261,12 @@ float sunlight(vec3 p, float dist) {
       gap += (c.z - z) * in_;
       hits += in_;
     }
-    gap = hits > 0.0 ? gap / hits * uGap : 0.0;
+    // nothing in the way, or nothing but shade all round: no need to look closer
+    if (hits < 0.5 || hits > 5.5) {
+      float all = hits < 0.5 ? 1.0 : 0.0, end = smoothstep(65.0 * uSpan, 85.0 * uSpan, dist);
+      return cloud * (end > 0.0 ? mix(all, farShade(p, turn), end) : all);
+    }
+    gap = gap / hits * uGap;
   }
   // metres of soft edge, in dots of the shadow picture
   float wide = clamp(gap * uSunSize * 2.0 * 11.6, 1.5, 16.0);
@@ -352,7 +358,7 @@ vec3 haze(vec3 c, vec3 p, float dist) {
   // toward the edge of the world you look through more and more air
   float edge = dist * dist * uBend / max(uEye.y - uGround, 60.0);
   a = max(a, 0.97 * smoothstep(0.0, 0.75, edge));
-  return mix(c, airColor(normalize(vec3(d.x, max(d.y, 0.0) + 0.01, d.z))), a * min(1.0, uVeil * 1.3) * mix(0.25, 1.0, dayLight()));
+  return mix(c, airColor(normalize(vec3(d.x, max(d.y - dist * uBend, -uDip) + 0.01, d.z))), a * min(1.0, uVeil * 1.3) * mix(0.25, 1.0, dayLight()));
 }
 `;
 
@@ -468,6 +474,8 @@ void main() {
   float size = max(length(dFdx(p.xz)), length(dFdy(p.xz)));
   mid = mix(mid, 0.5, smoothstep(6.0, 22.0, size));
   wide = mix(wide, 0.5, smoothstep(12.0, 60.0, size));
+  big = mix(big, 0.5, smoothstep(110.0, 450.0, size));
+  vast = mix(vast, 0.5, smoothstep(900.0, 3500.0, size));
   #endif
   // the fine sizes end before the simpler tiles farther out begin (FAR, 119 m and more away), which leave them out
   #ifdef FAR
@@ -480,11 +488,17 @@ void main() {
   // turned against each other and slid through the volume from place to place, so that nothing visibly repeats
   vec2 q1 = p.xz / 47.0, q2 = mat2(0.8, 0.6, -0.6, 0.8) * p.xz / 8.3, q3 = mat2(0.28, 0.96, -0.96, 0.28) * p.xz / 1.7;
   float z1 = 0.2 + wide, z2 = 0.5 + 1.7 * mid, z3 = 0.8 + 2.3 * mid;
-  float a1 = grain(q1, z1), a2 = 0.5, a3 = 0.5;
-  #ifdef REAL
-  a1 = mix(a1, 0.5, smoothstep(5.0, 16.0, size));
-  #endif
-  vec2 g1 = vec2(grain(q1 + vec2(e, 0.0), z1) - a1, grain(q1 + vec2(0.0, e), z1) - a1) / e;
+  float a1 = 0.5, a2 = 0.5, a3 = 0.5;
+  vec2 g1 = vec2(0.0);
+  if (dist < 1900.0) {
+    a1 = grain(q1, z1);
+    if (f1 > 0.03) g1 = vec2(grain(q1 + vec2(e, 0.0), z1) - a1, grain(q1 + vec2(0.0, e), z1) - a1) / e * smoothstep(0.03, 0.08, f1);
+    float far1 = smoothstep(1200.0, 1900.0, dist);
+    #ifdef REAL
+    far1 = max(far1, smoothstep(5.0, 16.0, size));
+    #endif
+    a1 = mix(a1, 0.5, far1);
+  }
   vec2 g2 = vec2(0.0), g3 = vec2(0.0);
   if (dist < 420.0) {
     a2 = grain(q2, z2);
@@ -545,8 +559,11 @@ void main() {
   pw.y += 900.0 * big; // so that nothing repeats on level ground
   #endif
   vec3 tilted = vec3(p.x, pw.y + 0.09 * p.x + 60.0 * (wide - 0.5), p.z);
-  float layer = 0.62 * texture(uNoise, tilted / vec3(1300.0, 74.0, 1300.0)).r + 0.38 * texture(uNoise, tilted / vec3(420.0, 17.0, 420.0) + 0.37).b;
-  float gully = texture(uNoise, pw / vec3(120.0, 520.0, 120.0) + 0.11).g;
+  float layer = 0.5, gully = 0.5;
+  if (rock > 0.0) {
+    layer = 0.62 * texture(uNoise, tilted / vec3(1300.0, 74.0, 1300.0)).r + 0.38 * texture(uNoise, tilted / vec3(420.0, 17.0, 420.0) + 0.37).b;
+    gully = texture(uNoise, pw / vec3(120.0, 520.0, 120.0) + 0.11).g;
+  }
   float rough = texture(uNoise, pw / 31.0).r;
   #ifdef REAL
   rough = mix(rough, 0.5, smoothstep(3.0, 11.0, size)); gully = mix(gully, 0.5, smoothstep(14.0, 50.0, size) * 0.8);
@@ -575,9 +592,11 @@ void main() {
   vec4 town = vec4(0.0);
   float known, lamp;
   vec4 real = liveGround(p.xz, known, lamp);
-  vec2 built = townAt(p.xz);
-  built.x *= 1.0 - known;
-  {
+  vec2 built = vec2(0.0);
+  // where the real map lies, all of this would be covered by it
+  if (known < 0.999) {
+    built = townAt(p.xz);
+    built.x *= 1.0 - known;
     // woods, and fields where the land is gentle and not too dry
     // from high up the edges blur, and then it all runs together
     float up = smoothstep(14.0, 120.0, size), blur = 0.03 + 0.12 * up;
@@ -589,6 +608,7 @@ void main() {
     col = mix(col, seen * mix(farm.rgb, vec3(1.05, 1.03, 0.85), 0.3 + 0.6 * up) * (0.93 + 0.14 * rough), tilled * mix(0.45, 1.0, smoothstep(60.0, 400.0, dist)));
     col = mix(col, seen * vec3(0.42, 0.55, 0.42), tilled * farm.a * 0.8);
     float tufts = 0.5 * (grain(mat2(0.8, 0.6, -0.6, 0.8) * p.xz / 71.0, 0.9 + 3.0 * wide) + grain(p.xz / 203.0, 0.1 + 3.0 * big));
+    tufts = mix(tufts, 0.5, smoothstep(9.0, 45.0, size));
     col = mix(col, seen * mix(vec3(0.62, 0.74, 0.58), vec3(0.72, 0.78, 0.68), up) * (0.65 + 0.7 * tufts), leaf * woods * (1.0 - bare) * (1.0 - 0.45 * up) * smoothstep(250.0, 900.0, dist));
     // woods stand up from the land: a bright side and a dark one, and crowns with light and shade between them
     vec3 crowns = slope(p, woods) * 9.0 * (1.0 - smoothstep(30.0, 90.0, size)) + slope(p, tufts) * 14.0 * woods;
@@ -621,7 +641,14 @@ void main() {
   float plough = 0.0;
   #endif
   float white = uWhite * (1.0 - smoothstep(0.25, 0.5, steep)) * (1.0 - plough) * (0.72 + 0.28 * smoothstep(0.25, 0.5, mid + 0.2 * (a2 - 0.5)));
-  float snow = smoothstep(uSnow * 0.9, uSnow * 1.12, p.y + 130.0 * (wide - 0.5) + 30.0 * (mid - 0.5)) * (1.0 - smoothstep(0.3, 0.5, steep));
+  float line = uSnow;
+  #ifdef EARTH
+  // dry highlands such as Tibet stay bare far above the height where wet ones turn white: the picture from space knows which
+  float pale = max(seen.r, max(seen.g, seen.b)), dull = 1.0 - min(seen.r, min(seen.g, seen.b)) / max(pale, 0.02);
+  float iced = smoothstep(0.4, 0.62, pale) * (1.0 - smoothstep(0.12, 0.26, dull));
+  line += (1.0 - iced) * min(1900.0, 0.45 * uSnow);
+  #endif
+  float snow = smoothstep(line * 0.9, line * 1.12, p.y + 130.0 * (wide - 0.5) + 30.0 * (mid - 0.5)) * (1.0 - smoothstep(0.3, 0.5, steep));
   snow = max(snow, white);
   col = mix(col, vec3(0.93, 0.95, 0.98), snow);
   #ifdef EARTH

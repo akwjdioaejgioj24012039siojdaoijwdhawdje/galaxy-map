@@ -234,7 +234,7 @@ export class LiveMap {
     if (!this.texture) {
       this.texture = new DataArrayTexture(null, px, px, this.panes.length + 1);
       const t = this.texture;
-      [t.minFilter, t.magFilter, t.generateMipmaps, t.colorSpace, t.anisotropy] = [LinearMipmapLinearFilter, LinearFilter, true, NoColorSpace, Math.min(8, renderer.capabilities.getMaxAnisotropy())];
+      [t.minFilter, t.magFilter, t.generateMipmaps, t.colorSpace, t.anisotropy] = [LinearMipmapLinearFilter, LinearFilter, true, NoColorSpace, Math.min(3, renderer.capabilities.getMaxAnisotropy())];
       t.format = this.deep === 1 ? RedFormat : RGBAFormat;
       t.needsUpdate = true;
       t.source.dataReady = false; // only room for it: there is nothing to send yet

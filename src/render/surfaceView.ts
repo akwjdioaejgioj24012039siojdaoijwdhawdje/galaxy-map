@@ -311,6 +311,8 @@ export class SurfaceView {
   private pole = new Vector3();
   private bodies: { object: PlanetObject; dir: Vector3; angle: number; fixed: boolean; moon: boolean; odd: boolean; toStar?: Vector3; dist: number }[] = [];
   private shadowKey = '';
+  private shadowAt = 0;
+  private readonly shadowFrom = new Vector2();
   /** lightning struck; the thunder comes this many seconds later */
   onLightning: ((seconds: number) => void) | null = null;
   /** a foot came down */
@@ -400,6 +402,7 @@ export class SurfaceView {
       uShadowFar: { value: this.shadowFar.depthTexture },
       uFarMatrix: { value: new Matrix4() },
       uFarOn: { value: 0 },
+      uLoose: { value: 0 },
       uDrift: { value: new Vector3() },
       uDeck: { value: new Vector4() },
       uTall: { value: null },
@@ -576,7 +579,7 @@ export class SurfaceView {
       this.townsAt = null;
       this.follow(0, 0);
     }
-    this.tiles = new TileField(this.field, city ? city.show(mat, u) : { near: mat(GROUND_V, GROUND_F, { defines: globe }), far: mat(GROUND_V, GROUND_F, { defines: { FAR: '', ...globe } }) }, u.uBend.value, earth || body ? LEVELS + 2 : LEVELS);
+    this.tiles = new TileField(this.field, city ? city.show(mat, u) : { near: mat(GROUND_V, GROUND_F, { defines: globe }), far: mat(GROUND_V, GROUND_F, { defines: { FAR: '', ...globe } }) }, u.uBend.value, earth || body ? LEVELS + 3 : LEVELS);
     this.scene.add(this.tiles.group);
     this.makeRocks(seed, mat(ROCKS_V, ROCKS_F));
     if (this.globe) this.landers = new Landers(this.globe, this.scene, u, mat);
@@ -1088,7 +1091,8 @@ export class SurfaceView {
       }
     }
     this.follow(eye.x, eye.z);
-    u.uDip.value = 0.85 * Math.sqrt(4 * up * (u.uBend.value as number));
+    const fall = Math.sqrt(4 * up * (u.uBend.value as number));
+    u.uDip.value = ((0.85 + 0.14 * smooth(1500, 16000, up)) * fall) / Math.hypot(1, fall);
     this.ask(eye, up);
     for (const h of [this.houses, this.suburbs]) h?.update(eye.x, eye.z, up, this.share);
     this.skyline?.update(eye.x, eye.z, up, this.share, live?.ready && up < 2600 ? FAR_TOWNS : this.houses!.reach, -(this.aboard ? flight.lookYaw : this.yaw));
@@ -1108,7 +1112,7 @@ export class SurfaceView {
       if (this.plants?.update(this.pos.x, this.pos.z)) this.shadowKey = '';
     }
     // the ship's own shadow moves with it; slower machines draw it every third time
-    if (this.aboard && up < 150 && (this.share > 0.8 || ++this.turns % 3 === 0)) this.shadowKey = '';
+    if (this.aboard && up < 70 && ++this.turns % (this.share > 0.8 ? 2 : 4) === 0) this.shadowKey = '';
     this.breathe(clock, eye.y);
     u.uWave.value = this.calmWave * (1 + 1.1 * (this.weather?.strength ?? 0));
     const inside = this.aboard && this.seated && !free && this.glide < 0.45;
@@ -1834,10 +1838,10 @@ export class SurfaceView {
     this.pos.set(x, this.floor(x, z), z);
     this.follow(x, z);
     if (round && this.map) {
-      this.map.update({ ...round.geo(x, z), up: high * this.r, speed: 0, heading: 0 }, this.land, 1024);
+      this.map.update({ ...round.geo(x, z), up: high * this.r, speed: 0, heading: 0 }, this.land, this.share > 0.45 ? 2048 : 1024);
       this.read();
     }
-    this.tiles.update(x, z, 3, high * this.r);
+    this.tiles.update(x, z, 8, high * this.r);
     return true;
   }
   /** Out into space: the ground stays as it is, out of sight, in case you turn round. */
@@ -2073,7 +2077,11 @@ export class SurfaceView {
         this.yaw = Math.atan2(-dx, -dz);
       }
     }
-    else if (f.height > f.ceiling * SPACE_AT && f.pitch > 0 && !this.leaving) this.onSpace?.();
+    else if (f.height > f.ceiling * SPACE_AT && !this.leaving) {
+      if (f.pitch > 0) this.onSpace?.();
+      // this ground is made for heights below the edge of the air: until space is ready the ship glides along it
+      f.y -= Math.max(0, f.height - f.ceiling * SPACE_AT * 1.02);
+    }
     if (this.aboard) this.tellFlight();
     return 1 + 0.2 * Math.min(1, f.speed / 600) + (boost ? 0.08 : 0);
   }
@@ -2563,6 +2571,10 @@ export class SurfaceView {
     const [x, z] = [Math.round(this.pos.x / step) * step, Math.round(this.pos.z / step) * step];
     const key = `hills,${half},${x},${z},${tiles!.version},${sun.toArray().map((v) => Math.round(v * 60)).join()}`;
     const now = performance.now();
+    // land that has just become finer no longer fits the picture, and would be covered in shards of shadow
+    const loose = this.u.uLoose;
+    if (up > 2500 && tiles!.missing > 10) loose.value = 1500;
+    else if (key === this.farKey || up <= 2500) loose.value = loose.value < 5 ? 0 : loose.value * 0.9;
     // new land comes in all the time: a picture twice a second is enough
     if (key === this.farKey || (now - this.reliefAt < 500 && (this.u.uFarOn.value as number) > FAR_HALF)) return;
     this.farKey = key;
@@ -2583,10 +2595,16 @@ export class SurfaceView {
     else this.u.uFarOn.value = 0;
     if (up > 1200) return; // all of it lies beyond the fine picture
     const span = this.u.uSpan.value as number;
-    const step = (this.share > 0.8 ? 6 : 12) * span;
+    const fast = this.aboard ? this.flight!.speed : 0;
+    const step = Math.max((this.share > 0.8 ? 6 : 12) * span, Math.min(30 * span, fast * 0.15));
     const [x, z] = [Math.round(this.pos.x / step) * step, Math.round(this.pos.z / step) * step];
     const key = `${x},${z},${this.tiles!.version},${this.houses?.version},${this.suburbs?.version},${this.liveTowns?.version}`;
     if (key === this.shadowKey) return;
+    // in flight new land comes in with nearly every picture: a few times a second is enough for its shadows
+    const now = performance.now();
+    if (this.shadowKey && fast > 15 && now - this.shadowAt < 250 && Math.hypot(x - this.shadowFrom.x, z - this.shadowFrom.y) < 30 * span) return;
+    this.shadowAt = now;
+    this.shadowFrom.set(x, z);
     this.shadowKey = key;
     const c = this.sunCamera;
     c.position.set(x, this.pos.y, z).addScaledVector(sun, c.far / 2);
