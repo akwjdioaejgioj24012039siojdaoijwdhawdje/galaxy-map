@@ -61,7 +61,7 @@ h3 { margin-top: 12px; font-size: 14px; font-weight: 650; }
 .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .actions button, .back { padding: 5px 10px; border: 0; border-radius: 7px; font-size: 13.5px; background: var(--raised); font-weight: 550; }
 .actions button:hover, .back:hover { background: rgba(255, 255, 255, 0.17); }
-.actions button:disabled { opacity: 0.5; cursor: default; }
+.actions button:disabled, .seats button:disabled { opacity: 0.5; cursor: default; }
 .flight { margin-top: 8px; color: var(--quiet); font-size: 13px; font-variant-numeric: tabular-nums; }
 p.sky-line { margin-top: 8px; }
 .flight:empty { display: none; }

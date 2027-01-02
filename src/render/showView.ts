@@ -24,6 +24,8 @@ export interface Show {
   after?: { label: string; act(): void }[];
   /** seconds into the show at which something bangs */
   bangs?: number[];
+  /** when it flashes, and how long the thunder takes to get here */
+  thunder?: (readonly [at: number, wait: number])[];
   /** which way the camera looks at the start */
   from: Vector3;
   /** camera distance at `t` */
@@ -58,6 +60,7 @@ export type MakeShow = (sky: CubeTexture, renderer: WebGLRenderer, camera: Persp
 export class ShowView implements CloseUp {
   viewDistance = 10;
   onBang: (() => void) | null = null;
+  onThunder: ((wait: number) => void) | null = null;
   onStage: ((title: string, text: string) => void) | null = null;
   /** another version was chosen */
   onChoice: ((id: string) => void) | null = null;
@@ -150,6 +153,7 @@ export class ShowView implements CloseUp {
       const before = this.t;
       this.t = Math.min(s.seconds, this.t + Math.min(dt, 0.1));
       if (s.bangs?.some((b) => before < b && this.t >= b)) this.onBang?.();
+      for (const [at, wait] of s.thunder ?? []) if (before < at && this.t >= at) this.onThunder?.(wait);
       if (this.t >= s.seconds) this.playing = false;
       this.tell();
     }

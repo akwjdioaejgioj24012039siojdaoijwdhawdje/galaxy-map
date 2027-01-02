@@ -71,6 +71,13 @@ export class Tags {
       if (over > 0) [left, mid] = [Math.max(6, left - over), mid - (t.under ? 0 : Math.min(16, over))];
       const gone = t.more && x < 0 ? Math.max(0, 1 + x / 40) : 1;
       if (!gone) continue;
+      if (t.dot) {
+        c.globalAlpha = t.show * this.shown;
+        c.fillStyle = t.color ?? '#fff';
+        c.beginPath();
+        c.arc(x, y, t.dot, 0, 7);
+        c.fill();
+      }
       if (taken.some(([a, b, l]) => Math.abs(b - mid) < size + 4 && left < a + l + 10 && a < left + long + 10)) continue;
       taken.push([left, mid, long]);
       c.globalAlpha = t.show * this.shown * gone;
@@ -88,12 +95,6 @@ export class Tags {
         c.beginPath();
         c.arc(x, y, 9, 0, 7);
         c.stroke();
-      }
-      if (t.dot) {
-        c.fillStyle = t.color ?? '#fff';
-        c.beginPath();
-        c.arc(x, y, t.dot, 0, 7);
-        c.fill();
       }
       c.font = font(size);
       c.fillStyle = (!t.dot && t.color) || 'rgba(236, 238, 242, 0.95)';

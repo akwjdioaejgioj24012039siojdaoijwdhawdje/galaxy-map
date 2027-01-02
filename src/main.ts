@@ -33,7 +33,7 @@ import type { MakeShow } from './render/showView';
 import { loadSolarMaps } from './render/solarMaps';
 import { galaxyBeside } from './render/andromeda';
 import { ANDROMEDA } from './gen/andromeda';
-import { agesShow, andromedaShow, bigBangShow, cometShow, constellationShow, diveShow, holesShow, kilonovaShow, LIGHT_PLANETS, lightShow, radioShow, rocketShow, sizesShow, tornShow, VOYAGE_MAPS, voyageShow } from './render/shows';
+import { agesShow, andromedaShow, bigBangShow, cometShow, constellationShow, diveShow, jupiterShow, holesShow, kilonovaShow, LIGHT_PLANETS, lightShow, radioShow, rocketShow, sizesShow, tornShow, VOYAGE_MAPS, voyageShow } from './render/shows';
 import { TourBar } from './ui/tourBar';
 import type { TourStop } from './data/tours';
 import { loadAges } from './data/ages';
@@ -381,6 +381,7 @@ async function watch(id: string): Promise<void> {
   if (kind === 'constellation' || kind === 'radio') await app.loadNames();
   if (kind === 'sizes') await loadSolarMaps(['Moon', 'Earth', 'Jupiter']);
   if (kind === 'voyager') await loadSolarMaps(VOYAGE_MAPS);
+  if (kind === 'jupiter') await loadSolarMaps(['Jupiter']);
   if (kind === 'light') await loadSolarMaps(LIGHT_PLANETS);
   const ages = kind === 'ages' ? (await Promise.all([loadAges(), loadSolarMaps(['Earth'])]))[0] : null;
   const cape = kind === 'rocket' ? (await Promise.all([loadCape(), loadSolarMaps(['Earth'])]))[0] : null;
@@ -389,6 +390,7 @@ async function watch(id: string): Promise<void> {
   if (mine !== picked) return;
   const makers: Record<string, () => MakeShow> = {
     dive: () => diveShow(under, seaFloor!),
+    jupiter: () => jupiterShow,
     rocket: () => rocketShow(cape!, () => void toApollo()),
     ages: () => agesShow(ages!),
     holes: () => holesShow(version),
@@ -407,10 +409,11 @@ async function watch(id: string): Promise<void> {
     web: () => void visit({ title: '', text: '', place: { kind: 'galaxy', id: 'milky-way', radii: 160_000, dir: [0.2, -0.5, 0.6] } }, () => true),
   });
   const [x, y, z] = sgr.pos;
-  const at = kind === 'torn' ? sgr.pos : kind === 'ages' || kind === 'comet' || kind === 'dive' || kind === 'light' || kind === 'rocket' || kind === 'sizes' || kind === 'voyager' ? ([0, 0, 0] as const) : ([x * 0.72, y * 0.72, z * 0.72] as const);
+  const at = kind === 'torn' ? sgr.pos : kind === 'ages' || kind === 'comet' || kind === 'dive' || kind === 'jupiter' || kind === 'light' || kind === 'rocket' || kind === 'sizes' || kind === 'voyager' ? ([0, 0, 0] as const) : ([x * 0.72, y * 0.72, z * 0.72] as const);
   await app.openShow(make, at);
   const s = app.local!.showView;
   s.onBang = () => sound.boom();
+  s.onThunder = (wait) => sound.thunder(wait);
   s.onStage = (title, text) => tours.say(title, text);
   s.onChoice = (other) => void watch(other);
 }
