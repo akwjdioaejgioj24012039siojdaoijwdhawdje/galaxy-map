@@ -56,6 +56,8 @@ const AU_KM = 149_597_871;
 /** the same for what lies between planets: "225 million km" */
 export const farKm = (km: number): string => (km < 1e6 ? roughKm(km) : km < 1e9 ? `${Number((km / 1e6).toPrecision(3)).toLocaleString('en-GB')} million km` : `${Number((km / 1e9).toPrecision(3))} billion km`);
 /** how far from the star (AU) something really is that is drawn this far from it; the other way round than `orbitDisplayRadius` in systemView.ts */
+/** how far out the ship may go: well past the last planet */
+const EDGE = 48;
 const trueAu = (drawn: number): number => (10 ** (Math.max(0, drawn - 2) / 6) - 1) / 10;
 const TURN_S = 0.65;
 const JUMP_S = 2.3;
@@ -347,6 +349,9 @@ export class StarFlight {
   stop(): void {
     if (!this.on) return;
     this.on = false;
+    // what was said about space is not for the air
+    const line = document.getElementById('hint');
+    if (line?.textContent?.startsWith('You are in space')) line.textContent = '';
     this.ui.hidden = this.panel.hidden = true;
     delete document.body.dataset.cruise;
     delete document.body.dataset.space;
@@ -461,7 +466,7 @@ export class StarFlight {
       const calm = (0.25 + 0.75 * smooth(0.3, 1.2, this.quiet)) * (1 - smooth(-0.1, 0.25, down));
       this.even += (evening(leanOf(this.q, this.up), this.gap) * calm - this.even) * (1 - Math.exp(-dt * 2.5));
       this.q.multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), this.even * dt));
-      const most = this.near?.solid ? steepest(this.gap, this.low) : -1;
+      const most = this.near?.solid ? steepest(this.gap, this.low) : -1 + 0.38 * (1 - smooth(0.35, 1.6, this.gap)); // over a gas giant you glide along, its edge in sight
       if (down < most) {
         const way = this.forward;
         const side = way.clone().cross(this.up);
@@ -485,6 +490,17 @@ export class StarFlight {
       const sink = step.dot(this.up);
       // the ground isn't there yet: fly along above it, and look down at it
       if (w?.solid && !w.barred && !this.landReady && sink < 0) step.addScaledVector(this.up, -sink * (1 - waiting(this.gap, this.low)));
+      // far outside the last planet the ship comes to rest, and you read why
+      const out = this.pos.clone().normalize();
+      const on = step.dot(out);
+      const far = smooth(EDGE - 14, EDGE - 1, this.pos.length());
+      if (on > 0 && far > 0) {
+        step.addScaledVector(out, -on * far);
+        if (far > 0.5 && !this.edged) {
+          this.edged = true;
+          this.host.hint('This is the edge of the system. Turn round, or press “Back to the map” to go to the stars.');
+        }
+      } else if (on < 0) this.edged = false;
       this.pos.add(step);
     }
     this.warp += ((leaping ? 1 : 0) - this.warp) * (1 - Math.exp(-dt * (leaping ? 3 : 4.5)));
@@ -637,13 +653,15 @@ export class StarFlight {
       this.flung.copy(this.pos).sub(w.at).setLength(w.size * 14);
       this.go = this.speed = 0;
       this.host.away();
-    } else if (keep(w.at, w.size * (w.solid ? 1 + this.low * (w === this.near ? 0.94 : 1) : 1.045)) && !w.solid && this.refused !== w.key) {
+    } else if (keep(w.at, w.size * (w.solid ? 1 + this.low * (w === this.near ? 0.94 : 1) : 1.3)) && !w.solid && this.refused !== w.key) {
       this.refused = w.key;
       this.host.hint(`${w.name} is made of gas, so there is no ground to go down to.`);
     }
-    if (this.pos.length() > 90) this.pos.setLength(90);
+    if (this.pos.length() > EDGE) this.pos.setLength(EDGE);
   }
   private refused = '';
+  /** you have been told that this is the edge */
+  private edged = false;
   /** how fast a world is throwing you out */
   private readonly flung = new Vector3();
 

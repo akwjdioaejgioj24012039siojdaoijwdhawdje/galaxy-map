@@ -2365,8 +2365,21 @@ export class SurfaceView {
     if (!this.shipLine || performance.now() < this.saidUntil) return;
     const h = Math.max(0, f.height);
     if (this.placeList && performance.now() - this.listedAt > 2000) this.listPlaces();
+    this.headline();
     const text = f.state === 'landing' ? 'Landing…' : `${h < 1000 ? `${Math.round(h / 10) * 10} m` : `${(h / 1000).toFixed(1)} km`} up, ${(Math.round((f.speed * 3.6) / 10) * 10).toLocaleString('en-US')} km/h${this.whereabouts()}`;
     if (this.shipLine.textContent !== text) this.shipLine.textContent = text;
+  }
+
+  /** Whoever has flown far away from the place they came for reads the name of the world instead. */
+  private headline(): void {
+    const at = this.over;
+    const place = this.city && earthPlace(this.city.id);
+    const name = this.where?.nextSibling as HTMLElement | null | undefined;
+    if (!at || !place || !name) return;
+    const gone = distance(at, place, this.round!.patch.r) > 60_000;
+    const text = gone ? 'Over Earth' : '';
+    if (name.hidden !== gone) name.hidden = gone;
+    if (this.where!.data !== text) this.where!.data = text;
   }
 
   /** Which town or place is near, in words. */

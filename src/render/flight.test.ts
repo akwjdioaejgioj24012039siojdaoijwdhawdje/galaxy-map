@@ -97,6 +97,27 @@ describe('the ship', () => {
     expect(f.y).toBeGreaterThan(25.5);
     expect(f.y).toBeLessThan(29);
   });
+  it('dives from space to the treetops in about 13 seconds, and never hits the ground', () => {
+    for (const [ceiling, fast, rise] of [[30000, 9000, 1.25], [30000, 4200, 1.25], [16000, undefined, undefined]] as const)
+      for (const pitch of [-0.5, -0.78, -1.3]) {
+        const f = new Flight(() => 0, ceiling, null, fast, rise);
+        Object.assign(f, { state: 'flying', x: 0, z: 0, y: ceiling * 1.5, pitch, lookPitch: pitch, speed: ceiling * 0.7 });
+        let t = 0;
+        let worst = 0;
+        for (; f.height > 120 && t < 60; t += 1 / 60) {
+          const was = f.speed;
+          f.step(1 / 60, { ...none, throttle: 1 });
+          worst = Math.max(worst, was / f.speed);
+        }
+        expect(t, `${ceiling} ${pitch}`).toBeGreaterThan(8);
+        expect(t, `${ceiling} ${pitch}`).toBeLessThan(18);
+        expect(worst).toBeLessThan(1.04);
+        for (let i = 0; i < 240; i++) {
+          f.step(1 / 60, { ...none, throttle: 1, boost: true });
+          expect(f.height).toBeGreaterThan(2);
+        }
+      }
+  });
   it('can leave for space within a minute', () => {
     const f = new Flight(() => 0, 16000);
     f.park(0, 0, 0);

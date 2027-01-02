@@ -29,6 +29,10 @@ const CLEAR = 7;
 /** Rolling by hand: once round in a bit over two seconds. */
 const ROLL_RATE = 2.9;
 const LEVEL = { roll: 0, lean: 0, hand: 0, spin: 0, before: null };
+/** the share of its height a diving ship loses every second */
+const DIVE = 0.55;
+/** and the share that it gains on the way up: slower, so that you see the land grow small */
+const RISE = 0.3;
 const CLIMB = Math.PI / 4;
 const wrap = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
 const clamp = (v: number, a: number, b: number): number => Math.min(b, Math.max(a, v));
@@ -66,10 +70,16 @@ export class Flight {
     return this.y - this.ground(this.x, this.z, this.y);
   }
 
-  /** Top speed: slow near the ground, where there is something to look at. */
+  /** Top speed: slow near the ground, where there is something to look at. Nose down or up it is much more, so that a dive from space takes about 13 s: you
+   *  lose the same share of your height every second, and so the ground always comes up fast and never hits you. */
   topSpeed(height = this.height, boost = false): number {
     const k = clamp(height / this.ceiling, 0, 1);
-    return (75 + this.fast * k ** this.rise) * (boost ? 2.2 : 1) * this.ship.speed;
+    const usual = (75 + this.fast * k ** this.rise) * (boost ? 2.2 : 1) * this.ship.speed;
+    const nose = Math.sin(this.pitch);
+    const steep = Math.abs(nose);
+    if (steep < 0.15) return usual;
+    const way = 60 + Math.min(this.ceiling * 0.4, ((nose < 0 ? DIVE : RISE) * Math.max(0, height)) / steep) * (boost ? 1.35 : 1);
+    return Math.max(usual, usual + (way - usual) * clamp((steep - 0.15) / 0.35, 0, 1));
   }
 
   /** Go on from where another ship was, over other land. */
