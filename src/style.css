@@ -223,8 +223,9 @@ body:is([data-view='object'], [data-view='surface']) :is(#top, #info, #labels, #
 .sys-labels > :not(.star, .far) { opacity: var(--near, 1); }
 @keyframes appear { from { opacity: 0; } }
 
-#tools { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; padding: 8px 10px; }
+#tools { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px 2px; padding: 8px 10px; }
 #tools button { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 4px 6px; border: 0; border-radius: 7px; background: none; color: var(--quiet); font-size: 13px; white-space: nowrap; }
+#worlds { grid-column: 1 / -1; }
 #tools svg { width: 16px; height: 16px; }
 #worlds { grid-column: 1 / -1; }
 #install button { padding: 6px 10px; border: 0; border-radius: 7px; background: var(--raised); color: var(--text); font: inherit; }
@@ -457,7 +458,6 @@ body[data-photo] .sky-names { display: none; }
 #tour:has(.tour-list) { left: calc(var(--side) + 8px); top: 8px; bottom: auto; transform: none; width: min(300px, calc(100vw - var(--side) - 16px)); max-height: calc(100vh - 16px); }
 #tour:has(.tour-list) h2 { font-size: 15px; }
 body[data-menus='off'] #tour:has(.tour-list) { top: 48px; max-height: calc(100vh - 56px); }
-body:is([data-view='system'], [data-view='planet'], [data-view='object'], [data-view='surface']) #tools { grid-template-columns: repeat(2, 1fr); }
 @media (max-width: 720px) {
   #tour:has(.tour-list), body[data-menus='off'] #tour:has(.tour-list) { left: 8px; top: 100px; width: calc(100vw - 16px); max-height: calc(100vh - 108px); }
   body:has(#tour:not([hidden])) #side-body { display: none; }
