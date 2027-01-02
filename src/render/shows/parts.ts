@@ -65,10 +65,15 @@ export class Tags {
       const first = c.measureText(t.text).width;
       c.font = font(size - 1);
       const long = first + (t.more ? 7 + c.measureText(t.more).width : 0);
-      const [left, mid] = t.under ? [x - long / 2, y + 20] : [x + (t.ring ? 16 : 10), y];
+      let [left, mid] = t.under ? [x - long / 2, y + 20] : [x + (t.ring ? 16 : 10), y];
+      // whole at the right edge: it slides back over its dot
+      const over = left + long + 6 - w;
+      if (over > 0) [left, mid] = [Math.max(6, left - over), mid - (t.under ? 0 : Math.min(16, over))];
+      const gone = t.more && x < 0 ? Math.max(0, 1 + x / 40) : 1;
+      if (!gone) continue;
       if (taken.some(([a, b, l]) => Math.abs(b - mid) < size + 4 && left < a + l + 10 && a < left + long + 10)) continue;
       taken.push([left, mid, long]);
-      c.globalAlpha = t.show * this.shown;
+      c.globalAlpha = t.show * this.shown * gone;
       // a dark edge, to be read over stars
       const write = (text: string, from: number): void => {
         c.strokeStyle = 'rgba(6, 8, 14, 0.75)';

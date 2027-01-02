@@ -324,6 +324,7 @@ body[data-time] #intro, body:is([data-view='system'], [data-view='planet'], [dat
   .death .actions { margin-top: 8px; }
   .death .show-jumps { flex-wrap: nowrap; overflow-x: auto; margin: 4px 0 10px; }
   .death .show-jumps button { flex: none; }
+  .death .seats { flex-wrap: wrap; overflow: visible; }
 }
 
 /* guided tours */

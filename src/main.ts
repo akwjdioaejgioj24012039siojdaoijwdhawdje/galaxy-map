@@ -33,11 +33,12 @@ import type { MakeShow } from './render/showView';
 import { loadSolarMaps } from './render/solarMaps';
 import { galaxyBeside } from './render/andromeda';
 import { ANDROMEDA } from './gen/andromeda';
-import { agesShow, andromedaShow, bigBangShow, cometShow, constellationShow, holesShow, kilonovaShow, LIGHT_PLANETS, lightShow, radioShow, rocketShow, sizesShow, tornShow, VOYAGE_MAPS, voyageShow } from './render/shows';
+import { agesShow, andromedaShow, bigBangShow, cometShow, constellationShow, diveShow, holesShow, kilonovaShow, LIGHT_PLANETS, lightShow, radioShow, rocketShow, sizesShow, tornShow, VOYAGE_MAPS, voyageShow } from './render/shows';
 import { TourBar } from './ui/tourBar';
 import type { TourStop } from './data/tours';
 import { loadAges } from './data/ages';
 import { loadCape } from './data/cape';
+import { loadSeaFloor } from './data/ocean';
 import { TimePanel } from './ui/timePanel';
 import { galaxyArrival } from './render/galaxyLayer';
 import { KIND_WORDS } from './data/galaxies';
@@ -341,7 +342,10 @@ async function watchEnd(ref: StarRef, info: StarInfo): Promise<void> {
 }
 
 /** Play one of the shows; the part after a colon picks a version of it. */
+/** counts what was picked to watch: something that took long to load must not open over a later pick */
+let picked = 0;
 async function watch(id: string): Promise<void> {
+  const mine = ++picked;
   const sgr = objectById('sgr-a')!;
   await app.ready;
   const [kind, version] = id.split(':');
@@ -380,7 +384,11 @@ async function watch(id: string): Promise<void> {
   if (kind === 'light') await loadSolarMaps(LIGHT_PLANETS);
   const ages = kind === 'ages' ? (await Promise.all([loadAges(), loadSolarMaps(['Earth'])]))[0] : null;
   const cape = kind === 'rocket' ? (await Promise.all([loadCape(), loadSolarMaps(['Earth'])]))[0] : null;
+  const under = version === 'titanic' ? 'titanic' : 'mariana';
+  const seaFloor = kind === 'dive' ? await loadSeaFloor(under) : null;
+  if (mine !== picked) return;
   const makers: Record<string, () => MakeShow> = {
+    dive: () => diveShow(under, seaFloor!),
     rocket: () => rocketShow(cape!, () => void toApollo()),
     ages: () => agesShow(ages!),
     holes: () => holesShow(version),
@@ -399,7 +407,7 @@ async function watch(id: string): Promise<void> {
     web: () => void visit({ title: '', text: '', place: { kind: 'galaxy', id: 'milky-way', radii: 160_000, dir: [0.2, -0.5, 0.6] } }, () => true),
   });
   const [x, y, z] = sgr.pos;
-  const at = kind === 'torn' ? sgr.pos : kind === 'ages' || kind === 'comet' || kind === 'light' || kind === 'rocket' || kind === 'sizes' || kind === 'voyager' ? ([0, 0, 0] as const) : ([x * 0.72, y * 0.72, z * 0.72] as const);
+  const at = kind === 'torn' ? sgr.pos : kind === 'ages' || kind === 'comet' || kind === 'dive' || kind === 'light' || kind === 'rocket' || kind === 'sizes' || kind === 'voyager' ? ([0, 0, 0] as const) : ([x * 0.72, y * 0.72, z * 0.72] as const);
   await app.openShow(make, at);
   const s = app.local!.showView;
   s.onBang = () => sound.boom();
