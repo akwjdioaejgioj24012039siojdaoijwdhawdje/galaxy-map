@@ -34,6 +34,8 @@ import type { MakeShow } from './render/showView';
 import { loadSolarMaps } from './render/solarMaps';
 import { galaxyBeside } from './render/andromeda';
 import { ANDROMEDA } from './gen/andromeda';
+import { HIDDEN_STARS, hiddenStar } from './gen/hidden';
+import type { GenStar } from './gen/sectors';
 import { agesShow, andromedaShow, bigBangShow, cometShow, constellationShow, diveShow, jupiterShow, holesShow, kilonovaShow, LIGHT_PLANETS, lightShow, radioShow, rocketShow, sizesShow, tornShow, VOYAGE_MAPS, voyageShow } from './render/shows';
 import { TourBar } from './ui/tourBar';
 import type { TourStop } from './data/tours';
@@ -148,6 +150,7 @@ app.onLocal = (local) => {
   local.surface.onStep = onStep;
   local.onPick = (craft) => craftMarks.select(craft);
   local.onHint = local.surface.onHint = hint;
+  local.onAway = thrownOut;
   local.onBeam = (on) => sound.beam(on);
   local.onNoise = (what, loud, side) => sound.fight(what, loud, side);
   local.onRumble = (power, near) => sound.rumble(power, near);
@@ -182,6 +185,17 @@ void app.ready.then(() => setTimeout(() => {
 const hint = (text: string, ms = Math.max(2500, 1000 + text.length * 50)): void => {
   tell(document.getElementById('hint')!, text, ms);
 };
+/** A planet has thrown you out: its words, large, for a moment. */
+const thrownOut = (text: string): void => {
+  const old = document.getElementById('away');
+  const el = old ?? document.createElement('div');
+  el.id = 'away';
+  el.setAttribute('role', 'alert');
+  el.textContent = text;
+  el.remove(); // so that it plays from the start
+  document.body.append(el);
+  sound.boom();
+};
 app.onSlow = (text) => (text || document.getElementById('hint')!.textContent!.endsWith('…') ? hint(text, text.endsWith('…') ? 90_000 : 8000) : undefined);
 app.onFrame = (camera, w, h) => {
   document.body.toggleAttribute('data-jump', app.controls.warp > 0.05);
@@ -190,7 +204,7 @@ app.onFrame = (camera, w, h) => {
   selectedMarker.update(camera, w, h);
   craftMarks.update(camera, w, h, app.outside);
   app.labels.blocked = craftMarks.boxes;
-  app.labels.inset = app.galaxyLabels.inset = app.worldMarks.inset = sidebarEdge();
+  app.labels.inset = app.galaxyLabels.inset = app.worldMarks.inset = app.hiddenMarks.inset = sidebarEdge();
   // zoomed right in to a black hole or neutron star
   const o = selected?.kind === 'object' && !opening ? objectById(selected.id) : undefined;
   if (o && hasCloseUp(o) && !app.local?.isOpen && !app.controls.travelling && app.refPosition(selected!, near).distanceTo(camera.position) < 0.006) void app.openSystem(selected!);
@@ -277,12 +291,27 @@ function showSelection(): void {
   selectedMarker.radius = radiusOf(selected);
   selectedMarker.set(at, selected ? markerName(selected) : '');
   app.labels.skipObject = selected?.kind === 'object' ? selected.id : '';
-  app.worldMarks.skipObject = selected?.kind === 'gen' ? selected.star.id : '';
+  app.hiddenMarks.skipObject = app.worldMarks.skipObject = selected?.kind === 'gen' ? selected.star.id : '';
   app.labels.skip = selected?.kind === 'hyg' ? selected.index : -1;
   app.nameGalaxy(selected?.kind === 'galaxy' ? selected.id : selected?.kind === 'gen' && selected.star.galaxy ? ANDROMEDA : '');
   hoverMarker.set(null);
   hoverKey = '';
   app.systemLayer?.setSelected(selected?.kind === 'system' ? selected.index : -1);
+}
+
+/** Hidden stars that were come across, kept for the next visit where that is allowed. */
+const FOUND = 'hidden-found';
+const foundStars = new Set<string>();
+try {
+  for (const id of (localStorage.getItem(FOUND) ?? '').split(',')) if (hiddenStar(id)) foundStars.add(id);
+} catch { /* storage is not allowed here */ }
+function foundHidden(star: GenStar): void {
+  if (foundStars.has(star.id)) return;
+  foundStars.add(star.id);
+  try {
+    localStorage.setItem(FOUND, [...foundStars].join());
+  } catch { /* storage is not allowed here */ }
+  hint(`You found a hidden star: ${star.name}. ${foundStars.size} of ${HIDDEN_STARS.length}.`, 6000);
 }
 
 function select(ref: StarRef, keepCraft = false): void {
@@ -292,6 +321,7 @@ function select(ref: StarRef, keepCraft = false): void {
   if (!keepCraft && refKey(ref) !== refKey(SOL)) craftMarks.select('');
   panel.show(ref, describeStar(ref, app.starContext));
   showSelection();
+  if (ref.kind === 'gen' && ref.star.hidden) foundHidden(ref.star);
   if (ref.kind === 'gaia' && !ref.id && ref.node !== undefined) {
     app.gaia.idOf(ref.node, ref.index!).then((id) => {
       ref.id = id.toString();

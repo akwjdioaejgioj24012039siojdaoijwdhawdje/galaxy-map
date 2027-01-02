@@ -71,6 +71,7 @@ import { liveGlobe } from '../live/liveMap';
 import { earthMap, loadEarth, Patch, type Geo } from '../data/earth';
 import { live } from '../live/liveMap';
 import { EarthFlight } from './earthFlight';
+import { GO_AWAY, isBarred } from '../gen/hidden';
 import { canLand, cityTerrain, moonSite, mousePulls, SurfaceView, type Landing } from './surfaceView';
 
 // --- model (pure) -------------------------------------------------------------------------------
@@ -403,6 +404,8 @@ export class SystemView {
   onModeChange: ((mode: LocalMode) => void) | null = null;
   /** a line to show for a moment */
   onHint: ((text: string) => void) | null = null;
+  /** a planet has thrown you out */
+  onAway: ((text: string) => void) | null = null;
 
   /** where the open system is in the galaxy (pc) */
   readonly site = new Vector3();
@@ -546,6 +549,7 @@ export class SystemView {
       leave: () => this.endShip(),
       hint: (t) => this.onHint?.(t),
       worlds: () => this.worlds_,
+      away: () => this.onAway?.(GO_AWAY),
       light: () => this.lightCol,
       warm: (o) => this.warm(o),
       mirror: () => mirrorSpace(host.renderer, () => host.skyFrom(this.site)),
@@ -758,7 +762,7 @@ export class SystemView {
     const up = away.clone().negate().applyAxisAngle(new Vector3(0, 1, 0), -0.75).setY(0.3).normalize();
     const way = new Vector3(0, 1, 0).cross(up).normalize().addScaledVector(up, -0.2).normalize();
     this.survey();
-    this.ship.start(at.clone().addScaledVector(up, s.size * 1.35), facing(way, up), 0.35);
+    this.ship.start(at.clone().addScaledVector(up, s.size * (isBarred(s.p) ? 2.6 : 1.35)), facing(way, up), 0.35);
     this.shift.w = 0;
     this.draw(0);
     this.fade.release(1, 900);
@@ -801,7 +805,7 @@ export class SystemView {
       return {
         key: `${t.slot}/${t.moon}`, name: t.name, at: t.obj.group.position, size: t.size,
         km: moon?.radiusKm ?? (s.p.small ? smallKm(s.p.small) : 6371 * drawSizeE(s.p)),
-        solid: canLand(s.p, moon, solar ? s.p.name : undefined), tint: t.obj instanceof PlanetObject ? t.obj.tint : GREY, air: t.obj instanceof PlanetObject && t.obj.look.atmStrength > 0.05,
+        barred: isBarred(s.p), solid: canLand(s.p, moon, solar ? s.p.name : undefined), tint: t.obj instanceof PlanetObject ? t.obj.tint : GREY, air: t.obj instanceof PlanetObject && t.obj.look.atmStrength > 0.05,
       };
     });
   }
@@ -1028,6 +1032,11 @@ export class SystemView {
     if (s && solid(next)) void this.prepareBody(next.slot, next.moon);
     if (!into) {
       this.touched = '';
+      return;
+    }
+    if (isBarred(this.slots[into.slot].p)) {
+      cruise.shove(into.obj.group.position, into.size * 9);
+      this.onAway?.(GO_AWAY);
       return;
     }
     if (!solid(into)) {
@@ -1659,6 +1668,20 @@ export class SystemView {
     return { earth, globe, sky };
   }
 
+  /** Nobody lands here: the view is flung back into space. */
+  private async throwOut(c: Controls): Promise<void> {
+    this.busy = true;
+    try {
+      // a moment too close, and out
+      if (c.distance > this.planetView.minDistance * 1.5) await c.flyTo(new Vector3(), this.planetView.minDistance * 1.25, 900);
+      this.onAway?.(GO_AWAY);
+      await c.flyTo(new Vector3(), this.planetView.viewDistance * 1.42, 750);
+    } finally {
+      this.busy = false;
+      this.push = { what: '', by: 0, at: 0 };
+    }
+  }
+
   /** Come down on the planet or moon being visited, on foot or flying the ship: on the side facing you, or where a moon's planet stands in the sky. */
   async land(byShip = false, place = '', from?: Geo, toward?: Geo & Pick<WorldPlace, 'from'>, beside?: Landing['beside']): Promise<void> {
     const c = this.controls;
@@ -1666,6 +1689,7 @@ export class SystemView {
     const seen = this.planetView.visited;
     const fromGround = this.mode === 'surface' && !!(place || from);
     if (this.busy || (this.mode !== 'planet' && !fromGround) || !c || !s || !seen || !this.model) return;
+    if (isBarred(s.p)) return this.throwOut(c);
     this.busy = true;
     try {
       const { p } = s;

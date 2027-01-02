@@ -5,6 +5,7 @@ import { WORLD_PLACES } from '../data/worldPlaces';
 import { SHOWS } from '../data/shows';
 import { LITTLE_ONES } from '../data/smallBodies';
 import { ANDROMEDA_STARS } from '../gen/andromeda';
+import { hiddenNamed } from '../gen/hidden';
 import type { GenStar } from '../gen/sectors';
 import type { HygNameEntry } from '../data/hyg';
 import type { SystemRecord } from '../data/systems';
@@ -471,6 +472,8 @@ export class SearchBox {
     } else if (index) {
       results = search(index, q);
     }
+    const secret = gaiaId === null && hiddenNamed(q);
+    if (secret) results.unshift({ label: secret.body ?? secret.star.name!, ref: { kind: 'gen', star: secret.star }, match: 'Hidden star', ...(secret.body && { body: secret.body }) });
     this.results = results;
     this.active = results.length && q.trim() ? 0 : -1;
     this.render(q, gaiaId !== null ? this.gaia.result !== undefined : index !== null, gaiaId !== null);

@@ -106,6 +106,12 @@ export class Cruise {
   private readonly close = new Scene();
   private readonly lens = new PerspectiveCamera();
   readonly pos = new Vector3();
+  private readonly flung = new Vector3();
+  /** Throw it away from a place, this fast. */
+  shove(from: Vector3, speed: number): void {
+    this.flung.copy(this.pos).sub(from).setLength(speed);
+    this.speed = this.throttle = 0;
+  }
   yaw = 0;
   pitch = 0;
   on = false;
@@ -321,6 +327,10 @@ export class Cruise {
       this.pos.copy(at).addScaledVector(out.divideScalar(Math.max(d, 1e-9)), r);
       return true;
     };
+    if (this.flung.lengthSq() > 1e-8) {
+      this.pos.addScaledVector(this.flung, dt);
+      this.flung.multiplyScalar(Math.exp(-2.4 * dt));
+    }
     keep(out.set(0, 0, 0).clone(), sun * 1.5 + this.size);
     for (const t of targets) {
       if (this.smash.gone(t.name) || t.size < this.size * 0.25) continue;

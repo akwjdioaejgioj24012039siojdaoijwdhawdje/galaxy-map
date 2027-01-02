@@ -19,6 +19,7 @@ import { CRAFT_DAY, CRAFT_M, lowOrbit, SITES, SPACECRAFT } from '../data/spacecr
 import { WORLD_PLACES } from '../data/worldPlaces';
 import { LandingSites } from './landingSites';
 import { solarMap } from './solarMaps';
+import { isBarred } from '../gen/hidden';
 import { canLand } from './surfaceView';
 import type { SysPlanet, SystemModel } from './systemView';
 
@@ -415,7 +416,7 @@ export class PlanetView {
     this.info = {
       panel: small ? describeSmall(small, planet.mapped) : moon ? describeMoon(moon, planet.mapped) : describePlanet(p, model, planet.mapped),
       moons: this.spots.some((s) => s.orbit) && !moon && !small,
-      land: canLand(p, moon, model.solar ? p.name : undefined),
+      land: isBarred(p) || canLand(p, moon, model.solar ? p.name : undefined), // trying is free
     };
     if (this.name === 'Earth' && model.solar && (this.wantSatellites || this.satellitesOn)) void this.putUpSatellites();
     if (this.name === 'Earth' && model.solar && this.wantPlanes) void this.showPlanes();

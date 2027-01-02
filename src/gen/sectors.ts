@@ -45,6 +45,8 @@ export interface GenStar {
   planets?: GenPlanet[];
   galaxy?: string;
   about?: string;
+  /** one of those that are there to be found (gen/hidden.ts) */
+  hidden?: boolean;
 }
 
 /** How an invented star moves (km/s): much like the real ones around the Sun. */

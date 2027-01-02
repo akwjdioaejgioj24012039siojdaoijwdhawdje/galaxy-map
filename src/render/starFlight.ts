@@ -18,11 +18,13 @@ import { trimSheet } from './trimSheet';
  *  measured in metres around it and drawn over the system with its own depth, like the battle. */
 
 /** A world or moon as it stands now. `at`: in the system; `km`: its true radius. */
-export interface World { key: string; name: string; at: Vector3; size: number; km: number; solid: boolean; /** too small or too odd to go down to */ tint: Vector3; air: boolean }
+export interface World { key: string; name: string; at: Vector3; size: number; km: number; /** throws everyone out */ barred?: boolean; solid: boolean; /** too small or too odd to go down to */ tint: Vector3; air: boolean }
 export interface StarHost {
   canvas: HTMLCanvasElement;
   leave(): void;
   hint(text: string): void;
+  /** you were thrown out of a world */
+  away(): void;
   worlds(): readonly World[];
   light(): Color;
   /** get a scene ready out of sight */
@@ -401,6 +403,10 @@ export class StarFlight {
     const before = this.pos.clone();
     if (this.sinking) this.sink(dt);
     else this.pos.addScaledVector(this.forward, this.speed * dt);
+    if (this.flung.lengthSq() > 1e-8) {
+      this.pos.addScaledVector(this.flung, dt);
+      this.flung.multiplyScalar(Math.exp(-2.4 * dt));
+    }
     this.solid(worlds, sun);
     this.sense(worlds, before, sun);
     this.local(dt, share);
@@ -449,13 +455,20 @@ export class StarFlight {
       return true;
     };
     keep(new Vector3(), sun * 1.5);
-    for (const w of worlds) if (keep(w.at, w.size * (this.sinking ? 1.001 : w.solid ? 1.014 : 1.045)) && !w.solid && this.refused !== w.key) {
+    for (const w of worlds) if (w.barred && keep(w.at, w.size * 1.35)) {
+      if (this.flung.length() > w.size) continue;
+      this.flung.copy(this.pos).sub(w.at).setLength(w.size * 14);
+      this.go = this.speed = 0;
+      this.host.away();
+    } else if (keep(w.at, w.size * (this.sinking ? 1.001 : w.solid ? 1.014 : 1.045)) && !w.solid && this.refused !== w.key) {
       this.refused = w.key;
       this.host.hint(`${w.name} is made of gas, so there is no ground to go down to.`);
     }
     if (this.pos.length() > 90) this.pos.setLength(90);
   }
   private refused = '';
+  /** how fast a world is throwing you out */
+  private readonly flung = new Vector3();
 
   // --- down into the air ------------------------------------------------------------------------------
 

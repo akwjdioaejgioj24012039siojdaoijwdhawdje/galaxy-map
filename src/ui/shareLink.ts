@@ -1,4 +1,5 @@
 import { andromedaStar } from '../gen/andromeda';
+import { hiddenStar } from '../gen/hidden';
 import { hashString } from '../gen/rng';
 import { generateSector, MIN_SECTOR_SUN_DIST, sectorCenter } from '../gen/sectors';
 import { objectById } from '../data/objects';
@@ -71,7 +72,7 @@ export function placeToHash(p: Place, name: string, systems: readonly SystemReco
 function starFrom(s: string, systems: readonly SystemRecord[]): StarRef | null {
   const hyg = /^h(\d{1,7})(-|$)/.exec(s);
   if (hyg) return { kind: 'hyg', index: Number(hyg[1]) };
-  const named = andromedaStar(s.replace(/^m31/, 'M31'));
+  const named = hiddenStar(s) ?? andromedaStar(s.replace(/^m31/, 'M31'));
   if (named) return { kind: 'gen', star: named };
   const [kind, ...rest] = s.split('-');
   if (kind === 'sys') {
@@ -100,7 +101,7 @@ function starFrom(s: string, systems: readonly SystemRecord[]): StarRef | null {
   return null;
 }
 
-export const looksLikePlace = (hash: string): boolean => /^(h\d|(sys|gaia|gen|o|g|m31)-)/.test(hash);
+export const looksLikePlace = (hash: string): boolean => /^(h\d|(sys|gaia|gen|o|g|m31|hid)-)/.test(hash);
 
 /** The place a link points to, or null. `bodies`: names of the planets, moons and asteroids of a star. */
 export function placeFromHash(hash: string, systems: readonly SystemRecord[], bodies: (ref: StarRef) => string[]): Place | null {

@@ -1,3 +1,5 @@
+import { isBarred } from '../gen/hidden';
+import { warFrag, WAR_LOOK } from './warWorld';
 import {
   AdditiveBlending,
   BackSide,
@@ -108,6 +110,7 @@ export function planetLook(cls: PlanetClass, seed: number, solarName?: string): 
     warp: 1.2 + r() * 0.8,
     freq: 1.4 + r() * 0.8,
   };
+  if (isBarred({ seed })) return Object.assign(L, WAR_LOOK);
   const j = (c: RGB, amt = 0.25): RGB => jitter(c, r, amt);
   switch (cls) {
     case 'lava':
@@ -452,7 +455,7 @@ const LOGDEPTH_VERT_HEAD = /* glsl */ `
 #include <common>
 #include <logdepthbuf_pars_vertex>
 `;
-const LOGDEPTH_FRAG_HEAD = /* glsl */ `
+export const LOGDEPTH_FRAG_HEAD = /* glsl */ `
 #include <common>
 #include <logdepthbuf_pars_fragment>
 `;
@@ -1157,7 +1160,7 @@ export function planetMaterial(
   const shared = opts.shared ?? lightUniforms(seed);
   return new ShaderMaterial({
     vertexShader: SPHERE_VERT,
-    fragmentShader: SURFACE_FRAG,
+    fragmentShader: isBarred({ seed }) ? warFrag() : SURFACE_FRAG,
     uniforms: {
       ...shared,
       ...mapUniforms(opts.map),

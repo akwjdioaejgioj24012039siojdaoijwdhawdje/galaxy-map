@@ -2,7 +2,7 @@ import { Vector3, type PerspectiveCamera } from 'three';
 import type { SkyObject } from '../data/objects';
 
 /** something with a mark of its own; `type` is its CSS class */
-export type Marked = Pick<SkyObject, 'id' | 'name' | 'pos' | 'radiusPc'> & { type: string };
+export type Marked = Pick<SkyObject, 'id' | 'name' | 'pos' | 'radiusPc'> & { type: string; /** shown only from this near, pc */ within?: number };
 
 export interface LabelCandidate {
   index: number;
@@ -133,7 +133,7 @@ export class LabelLayer {
       this.v.project(camera);
       const px = ((this.v.x + 1) / 2) * width;
       const py = ((1 - this.v.y) / 2) * height;
-      const off = px < this.inset || this.v.z > 1 || this.v.z < -1 || Math.abs(this.v.x) > 1 || Math.abs(this.v.y) > 1;
+      const off = dist > (o.within ?? Infinity) || px < this.inset || this.v.z > 1 || this.v.z < -1 || Math.abs(this.v.x) > 1 || Math.abs(this.v.y) > 1;
       // from close by you see the thing itself; and marks never pile up
       if (off || near < 9 || covers.some((c) => dist > c.d && Math.hypot(c.x - px, c.y - py) < c.r) || icons.some(([x, y]) => Math.hypot(x - px, y - py) < 17)) {
         if (m) m.style.display = 'none';

@@ -30,6 +30,7 @@ import { loadCosmos, loadGalaxies, type Galaxy } from '../data/galaxies';
 import { nightSky } from '../data/nightSky';
 import { Constellations } from './constellations';
 import { Andromeda, MARKED_PC, MARKS } from './andromeda';
+import { HIDDEN_MARKS, hiddenPoints } from './hiddenStars';
 import { MIDDLE } from '../gen/andromeda';
 import { Warp } from './warp';
 import { SectorLayer } from './sectorLayer';
@@ -107,6 +108,9 @@ export class App {
   private andromedaAsked = false;
   /** the marks of the stars there that can be visited */
   readonly worldMarks: LabelLayer;
+  /** the stars that are there to be found, and their names from close by */
+  readonly hiddenMarks: LabelLayer;
+  private readonly hidden: Points;
   /** far enough out that galaxies, not stars, are what there is to see */
   outside = false;
   /** inside Andromeda */
@@ -164,6 +168,10 @@ export class App {
     this.galaxyLabels = new LabelLayer(el.labels, 'galaxy-label');
     this.worldMarks = new LabelLayer(el.labels);
     this.worldMarks.objects = MARKS;
+    this.hiddenMarks = new LabelLayer(el.labels);
+    this.hiddenMarks.objects = HIDDEN_MARKS;
+    this.hidden = hiddenPoints(this.renderer.getPixelRatio());
+    this.scene.add(this.hidden);
   }
 
   private async loadStars(): Promise<void> {
@@ -599,6 +607,8 @@ export class App {
     this.labels.update(this.camera, this.width, this.height);
     this.worldMarks.off = !this.outside || this.camera.position.distanceTo(this.middleOfAndromeda) > MARKED_PC;
     this.worldMarks.update(this.camera, this.width, this.height);
+    this.hiddenMarks.off = this.outside;
+    this.hiddenMarks.update(this.camera, this.width, this.height);
     this.galaxyLabels.limit = this.outside ? 11 - 3.5 * (this.andromeda?.share ?? 0) : 7.5;
     this.galaxyLabels.update(this.camera, this.width, this.height);
     if (this.objects) this.objects.shown = this.labels.shownObjects;
@@ -817,7 +827,7 @@ export class App {
     const grain = Math.max(0.9, Math.min(this.renderer.getPixelRatio(), (size * tall) / this.height));
     const points = (pr: number): void => {
       for (const o of [this.gaia, this.generated, this.field, this.objects, this.galaxies]) o?.setPixelRatio(pr);
-      if (this.hygPoints) (this.hygPoints.material as ShaderMaterial).uniforms.uPixelRatio.value = pr;
+      for (const o of [this.hygPoints, this.hidden]) if (o) (o.material as ShaderMaterial).uniforms.uPixelRatio.value = pr;
     };
     points(grain);
     try {
@@ -874,6 +884,6 @@ export class App {
     this.glow?.setSize(this.width, this.height, pr);
     this.andromeda?.setSize(this.width, this.height, pr);
     this.andromeda?.setDensity(this.shotRatio ? 1 : this.quality.current.density);
-    if (this.hygPoints) (this.hygPoints.material as ShaderMaterial).uniforms.uPixelRatio.value = pr;
+    for (const o of [this.hygPoints, this.hidden]) if (o) (o.material as ShaderMaterial).uniforms.uPixelRatio.value = pr;
   };
 }

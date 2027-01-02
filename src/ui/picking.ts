@@ -6,6 +6,7 @@ import type { ObjectLayer } from '../render/objectLayer';
 import type { SystemLayer } from '../render/systemLayer';
 import type { GalaxyLayer } from '../render/galaxyLayer';
 import { pickWorld } from '../render/andromeda';
+import { pickHidden } from '../render/hiddenStars';
 import { ConePick } from '../render/pickCone';
 import { driftOf } from '../core/time';
 import { DEFAULT_MAG_LIMIT, FALLBACK_ABS_MAG } from '../render/starMaterial';
@@ -54,16 +55,19 @@ export function pickStar(src: PickSources, ray: Ray, maxAngle: number): StarRef 
     const g = src.galaxies?.pick(ray, maxAngle * 1.3);
     return g ? { kind: 'galaxy', id: g.id } : null;
   }
+  const cone = new ConePick(ray, maxAngle);
+  const secret = pickHidden(ray, maxAngle, cone);
+  if (secret?.marked) return { kind: 'gen', star: secret.star };
   // the marks of objects are bigger than a star
   const object = src.objects?.pick(ray, maxAngle * 1.6);
   if (object) return { kind: 'object', id: object.id };
   const sys = src.systems?.pick(ray, maxAngle) ?? -1;
   if (sys >= 0) return { kind: 'system', index: sys };
-  let best: StarRef | null = null;
-  let bestMag = Infinity;
+  let best: StarRef | null = secret && { kind: 'gen', star: secret.star };
+  let bestMag = cone.bestMag;
   if (src.hyg) {
     const h = pickHyg(src.hyg, ray, maxAngle);
-    if (h) {
+    if (h && h.mag < bestMag) {
       best = { kind: 'hyg', index: h.index };
       bestMag = h.mag;
     }

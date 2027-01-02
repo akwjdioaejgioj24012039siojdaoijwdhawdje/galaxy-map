@@ -535,3 +535,8 @@ body[data-battle] .sys-label { display: none !important; }
   .surface-panel > .actions { order: 2; }
   body[data-view='surface']:not([data-flight], [data-cruise], [data-battle]) #hint { top: 54px; }
 }
+
+/* thrown out of a planet */
+#away { position: fixed; inset: 0; z-index: 9; display: grid; place-items: center; padding: 24px; text-align: center; pointer-events: none; font-size: clamp(30px, 7vw, 68px); font-weight: 700; line-height: 1.1; color: #fff; text-shadow: 0 0 24px rgba(0, 0, 0, 0.9), 0 2px 4px #000; background: radial-gradient(circle, rgba(20, 0, 0, 0.15) 20%, rgba(90, 6, 2, 0.75)); opacity: 0; animation: away 3.6s ease-out; }
+@keyframes away { 0% { opacity: 0; } 4% { opacity: 1; transform: scale(1.05); } 9% { transform: none; } 72% { opacity: 1; } 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { @keyframes away { 0%, 100% { opacity: 0; } 20%, 80% { opacity: 1; } } }

@@ -33,6 +33,7 @@ export interface InfoRow {
 }
 
 export const INVENTED_STAR = 'This star is invented. Real surveys cannot see most stars this far out, so a model of the Milky Way fills them in.';
+export const INVENTED_HIDDEN = 'This star is not real. It was hidden on this map for somebody to find.';
 export const INVENTED_WORLD = 'This star and its planets are invented. No planet has been found for certain in another galaxy yet.';
 
 export interface StarInfo {
@@ -210,8 +211,8 @@ export function describeStar(ref: StarRef, ctx: StarContext): StarInfo {
     row('Mass (generated)', `${sig(s.massSun)} × Sun`, true);
     return {
       title,
-      lead: s.galaxy ? `${/^[aeiou]/.test(word ?? '') ? 'An' : 'A'} ${word ? `${word} ` : ''}star in the Andromeda Galaxy, with ${ps.length} planets. ${s.about}` : leadText(s.teff, d, ps.length, ''),
-      source: 'Generated star',
+      lead: s.galaxy ? `${/^[aeiou]/.test(word ?? '') ? 'An' : 'A'} ${word ? `${word} ` : ''}star in the Andromeda Galaxy, with ${ps.length} planets. ${s.about}` : leadText(s.teff, d, ps.length, '') + (s.hidden ? ` ${s.about}` : ''),
+      source: s.hidden ? 'Hidden star' : 'Generated star',
       generated: true,
       ids: '',
       rows,
@@ -319,7 +320,7 @@ export class InfoPanel {
     close.setAttribute('aria-label', 'Close');
     close.addEventListener('click', () => this.hide());
     const nodes: HTMLElement[] = [close, nameEl('h2', called(info.title).length > 18 ? 'long' : '', info.title), el('p', 'lead', info.lead)];
-    if (info.generated) nodes.push(el('p', 'invented', ref.kind === 'gen' && ref.star.galaxy ? INVENTED_WORLD : INVENTED_STAR));
+    if (info.generated) nodes.push(el('p', 'invented', ref.kind !== 'gen' ? INVENTED_STAR : ref.star.hidden ? INVENTED_HIDDEN : ref.star.galaxy ? INVENTED_WORLD : INVENTED_STAR));
     const fly = el('button', 'primary', 'Fly here');
     fly.addEventListener('click', () => this.handlers.onFly(ref));
     const actions = el('div', 'actions');
