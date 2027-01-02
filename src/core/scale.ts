@@ -12,6 +12,8 @@ const LOW = 1.3;
 const TIGHT = 1.6;
 /** The same for satellites, so that the far ones stay inside the Moon's path, never beyond LOW + TIGHT; low ones are where they belong. */
 export const craftWay = (real: number): number => (real <= LOW ? real : LOW + (TIGHT * (real - LOW)) / (real - LOW + TIGHT));
+/** And back: how far off something drawn at `way` really is. */
+export const trueWay = (way: number): number => (way <= LOW ? way : LOW + (TIGHT * Math.min(way - LOW, TIGHT * 0.97)) / (TIGHT - Math.min(way - LOW, TIGHT * 0.97)));
 /** the same for the graphics card */
 export const CRAFT_WAY = `float craftWay(float r) { return r <= ${LOW.toFixed(2)} ? r : ${LOW.toFixed(2)} + ${TIGHT.toFixed(2)} * (r - ${LOW.toFixed(2)}) / (r - ${LOW.toFixed(2)} + ${TIGHT.toFixed(2)}); }`;
 

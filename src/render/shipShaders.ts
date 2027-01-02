@@ -333,7 +333,7 @@ varying vec3 vTrail;
 varying vec3 vP;
 void main() {
   float s = 1.0 - vSide * vSide;
-  float left = sq(1.0 - vTrail.x) * smoothstep(0.0, 0.006, vTrail.x) * smoothstep(2.0, 11.0, length(vP - uEye));
+  float left = sq(1.0 - vTrail.x) * smoothstep(0.0, 0.006, vTrail.x) * smoothstep(4.0, 17.0, length(vP - uEye));
   // engine light first, then what is left of it: mist lit by the sky
   float glow = s * s * s * left * sq(1.0 - vTrail.x) * vTrail.y;
   float puff = texture(uNoise, vP * 0.03).r;

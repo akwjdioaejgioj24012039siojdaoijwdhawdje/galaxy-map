@@ -1,6 +1,6 @@
 import {
   BoxGeometry, BufferGeometry, CanvasTexture, Color, CylinderGeometry, DirectionalLight, DoubleSide, Float32BufferAttribute, Group, HemisphereLight, IcosahedronGeometry, LatheGeometry, Mesh, MeshBasicMaterial,
-  MeshStandardMaterial, PCFShadowMap, PMREMGenerator, RepeatWrapping, Scene, SphereGeometry, SRGBColorSpace, TorusGeometry, Vector2, Vector3, type Material, type Texture, type WebGLRenderer,
+  MeshStandardMaterial, type Object3D, PCFShadowMap, PMREMGenerator, RepeatWrapping, Scene, SphereGeometry, SRGBColorSpace, TorusGeometry, Vector2, Vector3, type Material, type Texture, type WebGLRenderer,
 } from 'three';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { SmallBody } from '../data/smallBodies';
@@ -488,6 +488,166 @@ const BUILD: Record<CraftModel, (k: Kit) => void> = {
       m.lookAt(d.multiplyScalar(5));
     }
   },
+  // the next ones stand for their kind: satellites of one sort look alike, but not exactly so
+  gps(k) {
+    k.box([0.3, 0.36, 0.3], k.gold);
+    k.box([0.31, 0.02, 0.31], k.silver, [0, 0.19, 0]);
+    k.box([0.31, 0.02, 0.31], k.dark, [0, -0.19, 0]);
+    // the face toward the Earth: a dozen spiral aerials that send the time
+    for (const [n, r] of [[4, 0.05], [8, 0.115]] as const) for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 + 0.3;
+      k.tube(0.018, 0.13, k.white, [r * Math.cos(a), -0.26, r * Math.sin(a)], [0, 0, 0], 0.013, 16);
+      k.tube(0.022, 0.014, k.grey, [r * Math.cos(a), -0.2, r * Math.sin(a)], [0, 0, 0], 0.022, 16);
+    }
+    k.tube(0.012, 0.3, k.grey, [0.11, 0.33, 0.1], [0.2, 0, -0.1]);
+    k.tube(0.045, 0.06, k.white, [-0.08, 0.23, -0.06]);
+    k.tube(0.05, 0.1, k.black, [0, 0.24, 0.05], [0, 0, 0], 0.03); // the small engine
+    for (const z of [-0.155, 0.155]) k.box([0.2, 0.24, 0.008], k.mat(0xe4e6ea, 0.1, 0.5), [0, 0, z]); // lets out the heat
+    for (const s of [-1, 1]) {
+      k.rod([s * 0.15, 0, 0], [s * 0.3, 0, 0], 0.014, k.grey);
+      k.rod([s * 0.3, 0, -0.13], [s * 0.3, 0, 0.13], 0.01, k.grey);
+      for (let i = 0; i < 3; i++) {
+        k.box([0.215, 0.008, 0.34], k.cells('blue', 4, 6), [s * (0.415 + i * 0.228), 0, 0]);
+        k.rod([s * (0.3 + i * 0.228), 0.008, 0], [s * (0.528 + i * 0.228), 0.008, 0], 0.006, k.grey);
+      }
+    }
+  },
+  comsat(k) {
+    k.box([0.17, 0.24, 0.17], k.gold);
+    for (const z of [-0.09, 0.09]) k.box([0.13, 0.2, 0.01], k.mat(0xe4e6ea, 0.1, 0.5), [0, 0, z]);
+    k.box([0.172, 0.014, 0.172], k.dark, [0, -0.125, 0]);
+    // big bowls folded out on both sides, and their feeds on the deck that looks at the Earth
+    for (const s of [-1, 1]) {
+      k.rod([0, -0.1, s * 0.09], [0, -0.06, s * 0.2], 0.008, k.grey);
+      k.dish(0.135, k.white, [0, -0.03, s * 0.24], [Math.PI / 2 + s * 0.35, 0, 0], 0.2);
+      k.add(new CylinderGeometry(0.03, 0.012, 0.06, 20), k.grey, [0.03, -0.16, s * 0.05], [0, 0, 0]);
+    }
+    k.dish(0.07, k.white, [0, -0.15, 0], [Math.PI / 2, 0, 0], 0.25);
+    k.tube(0.02, 0.07, k.black, [0, 0.15, 0], [0, 0, 0], 0.03);
+    for (const [x, z] of [[-0.07, -0.07], [0.07, 0.07]]) k.tube(0.006, 0.12, k.white, [x, -0.18, z]);
+    for (const s of [-1, 1]) {
+      k.rod([s * 0.085, 0, 0], [s * 0.2, 0, 0], 0.007, k.grey);
+      for (let i = 0; i < 5; i++) {
+        k.box([0.152, 0.005, 0.2], k.cells('blue', 4, 5), [s * (0.28 + i * 0.158), (i % 2) * 0.004, 0]);
+        k.rod([s * (0.204 + i * 0.158), 0, -0.098], [s * (0.204 + i * 0.158), 0, 0.098], 0.004, k.grey);
+      }
+    }
+  },
+  watcher(k) {
+    // long body, the cameras and radar below, one wing of cells to the side
+    k.tube(0.17, 0.9, k.gold, [0, 0, 0], [Math.PI / 2, 0, 0], 0.17, 6);
+    k.tube(0.175, 0.05, k.grey, [0, 0, 0.3], [Math.PI / 2, 0, 0], 0.175, 6);
+    k.tube(0.175, 0.05, k.grey, [0, 0, -0.25], [Math.PI / 2, 0, 0], 0.175, 6);
+    k.tube(0.12, 0.08, k.silver, [0, 0, -0.49], [Math.PI / 2, 0, 0], 0.17, 6);
+    k.box([0.2, 0.014, 1.15], k.white, [-0.02, -0.25, 0.02], [0, 0, 0.1]);
+    for (let i = -4; i <= 4; i++) k.box([0.19, 0.01, 0.1], k.mat(0xb9bdc4, 0.2, 0.6), [-0.02, -0.262, 0.02 + i * 0.124], [0, 0, 0.1]);
+    for (const z of [-0.4, 0.42]) k.rod([0, -0.14, z * 0.8], [0, -0.25, z], 0.01, k.grey);
+    k.tube(0.075, 0.2, k.black, [0.13, -0.16, 0.27], [0, 0, 0], 0.075, 32);
+    k.tube(0.055, 0.02, k.mat(0x1b2c4c, 0.6, 0.08), [0.13, -0.262, 0.27], [0, 0, 0], 0.055, 32);
+    k.tube(0.045, 0.13, k.white, [0.14, -0.15, 0.05]);
+    k.box([0.12, 0.1, 0.16], k.silver, [0.08, 0.17, 0.2]);
+    k.dish(0.1, k.white, [0.02, -0.17, 0.66], [Math.PI / 2, 0, 0], 0.25);
+    k.rod([0, -0.02, 0.45], [0.02, -0.15, 0.65], 0.01, k.grey);
+    k.tube(0.006, 0.34, k.white, [-0.1, 0.28, -0.3], [0.3, 0, 0.2]);
+    k.rod([0.14, 0.04, -0.3], [0.3, 0.09, -0.3], 0.014, k.grey);
+    for (let i = 0; i < 4; i++) k.box([0.2, 0.008, 0.56], k.cells('black', 3, 8), [0.4 + i * 0.207, 0.12 + (i % 2) * 0.006, -0.3], [0, 0, 0.1]);
+    k.rod([0.3, 0.085, -0.3], [1.1, 0.15, -0.3], 0.009, k.grey);
+  },
+  relay(k) {
+    k.box([0.5, 0.34, 0.4], k.silver);
+    k.box([0.51, 0.03, 0.41], k.dark, [0, 0.12, 0]);
+    k.box([0.36, 0.2, 0.012], k.mat(0xe4e6ea, 0.1, 0.5), [0, -0.02, 0.205]);
+    k.box([0.3, 0.18, 0.012], k.gold, [0.02, -0.02, -0.205]);
+    // flat aerials on the side of the Earth
+    for (const x of [-0.13, 0.13]) for (const z of [-0.1, 0.1]) {
+      k.box([0.2, 0.02, 0.16], k.white, [x, -0.185, z]);
+      k.box([0.17, 0.008, 0.13], k.mat(0xc08a4a, 0.3, 0.5), [x, -0.198, z]);
+    }
+    k.tube(0.05, 0.1, k.black, [0.15, 0.2, 0.08], [0.4, 0, 0], 0.065, 28);
+    k.tube(0.035, 0.07, k.black, [0.02, 0.2, 0.1], [0.4, 0, 0], 0.045, 28);
+    k.tube(0.007, 0.5, k.white, [-0.2, 0.4, -0.15], [0.1, 0, 0.15]);
+    k.tube(0.007, 0.4, k.white, [-0.2, 0.34, 0.15], [-0.3, 0, 0.2]);
+    k.tube(0.03, 0.05, k.grey, [0.27, -0.02, 0], [0, 0, 1.57], 0.05);
+    for (const s of [-1, 1]) {
+      k.rod([s * 0.25, 0.08, 0], [s * 0.37, 0.1, 0], 0.016, k.grey);
+      for (let i = 0; i < 2; i++) k.box([0.28, 0.012, 0.42], k.cells(i ? 'blue' : 'blue', 4, 6), [s * (0.52 + i * 0.295), 0.1, 0]);
+      for (const z of [-0.16, 0.16]) k.rod([s * 0.37, 0.088, z], [s * 0.95, 0.088, z], 0.008, k.grey);
+    }
+  },
+  stage(k) {
+    // the empty upper stage of a rocket
+    k.tube(0.28, 1.0, k.white, [0, 0.08, 0], [0, 0, 0], 0.28, 48);
+    k.add(new SphereGeometry(0.28, 48, 20, 0, Math.PI * 2, 0, Math.PI / 2), k.silver, [0, 0.58, 0]).scale.set(1, 0.42, 1);
+    k.tube(0.284, 0.05, k.dark, [0, 0.46, 0], [0, 0, 0], 0.284, 48);
+    k.tube(0.284, 0.03, k.grey, [0, -0.1, 0], [0, 0, 0], 0.284, 48);
+    k.tube(0.285, 0.1, k.dark, [0, -0.37, 0], [0, 0, 0], 0.285, 48);
+    k.tube(0.2, 0.16, k.grey, [0, 0.72, 0], [0, 0, 0], 0.16, 32);
+    k.tube(0.165, 0.02, k.black, [0, 0.805, 0], [0, 0, 0], 0.165, 32);
+    k.add(new SphereGeometry(0.25, 40, 16, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), k.grey, [0, -0.42, 0]).scale.set(1, 0.45, 1);
+    // the bell, seen from inside as well
+    const bell = Array.from({ length: 18 }, (_, i) => new Vector2(0.05 + 0.17 * (i / 17) ** 0.62, -0.52 - 0.42 * (i / 17)));
+    k.add(new LatheGeometry(bell, 56), k.mat(0x3c3836, 0.85, 0.42, { side: DoubleSide }));
+    k.add(new TorusGeometry(0.218, 0.007, 8, 56), k.grey, [0, -0.935, 0], [Math.PI / 2, 0, 0]);
+    k.tube(0.05, 0.14, k.silver, [0, -0.5, 0]);
+    for (let i = 0; i < 4; i++) {
+      const a = i * 1.571 + 0.5;
+      k.rod([0.2 * Math.cos(a), -0.44, 0.2 * Math.sin(a)], [0.1 * Math.cos(a), -0.63, 0.1 * Math.sin(a)], 0.009, k.grey);
+      k.add(new SphereGeometry(0.06, 24, 16), k.gold, [0.19 * Math.cos(a + 0.8), -0.52, 0.19 * Math.sin(a + 0.8)]);
+    }
+    k.box([0.05, 0.9, 0.05], k.grey, [0.285, 0.05, 0]);
+    k.box([0.045, 0.7, 0.03], k.grey, [-0.2, 0.05, -0.2], [0, 0.78, 0]);
+  },
+  capsule(k) {
+    // a round ship with a nose, its trunk, and two wings of cells
+    k.tube(0.2, 0.05, k.dark, [0, 0.06, 0], [0, 0, 0], 0.25, 48);
+    k.add(new CylinderGeometry(0.13, 0.25, 0.36, 48), k.white, [0, 0.26, 0]);
+    k.add(new SphereGeometry(0.13, 40, 16, 0, Math.PI * 2, 0, Math.PI / 2), k.white, [0, 0.44, 0]).scale.set(1, 0.6, 1);
+    k.tube(0.07, 0.03, k.grey, [0, 0.52, 0], [0, 0, 0], 0.05, 32);
+    for (let i = 0; i < 4; i++) {
+      const a = i * 1.571 + 0.78;
+      const [c, s] = [Math.cos(a), Math.sin(a)];
+      k.box([0.07, 0.09, 0.02], k.mat(0x10131a, 0.5, 0.08), [0.197 * c, 0.3, 0.197 * s], [0, Math.PI / 2 - a, 0]).rotateX(-0.32); // windows
+      k.tube(0.022, 0.03, k.black, [0.255 * Math.cos(a + 0.78), 0.14, 0.255 * Math.sin(a + 0.78)], [0, 0, 0], 0.03, 16);
+    }
+    k.tube(0.245, 0.4, k.white, [0, -0.17, 0], [0, 0, 0], 0.245, 48);
+    k.tube(0.248, 0.02, k.grey, [0, 0.02, 0], [0, 0, 0], 0.248, 48);
+    k.tube(0.248, 0.03, k.grey, [0, -0.36, 0], [0, 0, 0], 0.248, 48);
+    k.tube(0.1, 0.1, k.black, [0, -0.41, 0], [0, 0, 0], 0.07, 32);
+    k.box([0.16, 0.22, 0.01], k.gold, [0, -0.17, 0.245]);
+    k.rod([0.02, -0.1, -0.24], [0.06, -0.05, -0.4], 0.008, k.grey);
+    k.dish(0.07, k.white, [0.06, -0.05, -0.42], [0, Math.PI, 0]);
+    for (const s of [-1, 1]) {
+      k.rod([s * 0.24, -0.2, 0], [s * 0.34, -0.2, 0], 0.014, k.grey);
+      for (let i = 0; i < 3; i++) k.box([0.2, 0.2, 0.01], k.cells('blue', 4, 4), [s * (0.44 + i * 0.208), -0.2, (i % 2) * 0.006]);
+    }
+  },
+  shard(k) {
+    // torn off something bigger: a bent plate, wrinkled foil and a stump of a truss
+    const g = new SphereGeometry(0.8, 26, 14, 0.2, 1.5, 0.9, 0.9);
+    const p = g.getAttribute('position');
+    const r = mulberry32(17);
+    const edge = Array.from({ length: 27 }, () => 0.82 + 0.3 * r());
+    for (let i = 0; i < p.count; i++) {
+      const [x, y] = [i % 27, Math.floor(i / 27)];
+      const out = y === 0 || y === 14 || x === 0 || x === 26 ? edge[(x * 7 + y) % 27] : 1;
+      p.setXYZ(i, p.getX(i) * out + 0.05 * Math.sin(y * 1.1), p.getY(i) * out + 0.04 * Math.sin(x * 0.8), p.getZ(i) * (0.97 + 0.06 * Math.sin(x * 0.9 + y)));
+    }
+    g.computeVertexNormals();
+    g.translate(-0.25, -0.1, -0.5);
+    k.add(g, k.mat(0xa9acb2, 0.8, 0.42, { side: DoubleSide }));
+    for (let i = 0; i < 3; i++) k.rod([-0.45 + i * 0.3, -0.35, 0.02], [-0.3 + i * 0.27, 0.42, -0.08 - i * 0.05], 0.02, k.grey);
+    k.truss([-0.1, 0, -0.1], [0.55, 0.15, -0.5], 0.05, k.grey, 4);
+    const foil = new SphereGeometry(0.3, 20, 12);
+    const q = foil.getAttribute('position');
+    for (let i = 0; i < q.count; i++) {
+      const w = 0.6 + 0.4 * Math.sin(q.getX(i) * 31) * Math.sin(q.getY(i) * 27 + 1) + 0.25 * Math.sin(q.getZ(i) * 41);
+      q.setXYZ(i, q.getX(i) * w * 1.5, q.getY(i) * w, q.getZ(i) * w * 0.7);
+    }
+    foil.computeVertexNormals();
+    k.add(foil, k.gold, [-0.35, -0.3, -0.2]);
+    k.rod([0.5, 0.14, -0.48], [0.75, -0.3, -0.5], 0.008, k.black);
+    k.rod([0.5, 0.1, -0.5], [0.66, 0.5, -0.66], 0.008, k.mat(0x8a2a20, 0.1, 0.6));
+  },
   station(k) {
     k.add(plating(), k.plates());
     k.add(blocks(), k.plates());
@@ -510,6 +670,7 @@ const BUILD: Record<CraftModel, (k: Kit) => void> = {
 /** How it is held when you arrive, so that its best side shows. */
 const POSE: Partial<Record<CraftModel, P>> = {
   voyager: [0.15, -0.5, 0.1], pioneer: [0.1, -0.6, 0.15], horizons: [-0.25, -0.55, 0], parker: [0, 0.3, 0.12], webb: [0.25, -0.5, 0], roadster: [0.12, 0.6, 0.06], hubble: [0.5, 0.3, 0.75], iss: [0.15, 0.35, 0], tiangong: [0.3, 0.4, 0], starlink: [0.35, 0.5, 0.1],
+  gps: [0.3, 0.5, 0.1], comsat: [0.3, 0.45, 0.1], watcher: [0.2, 0.9, 0.1], relay: [0.3, 0.6, 0.1], stage: [0.5, 0, 1.0], capsule: [0.5, 0.3, 0.7], shard: [0.3, 0.4, 0.2],
 };
 
 /** A spacecraft; same handling as PlanetObject. From far away it is only a dot. */
@@ -604,6 +765,15 @@ export class CraftObject {
     this.toSun.copy(dir).normalize();
     this.aimSun();
     this.sun.color.copy(color).lerp(new Color(1, 1, 1), 0.5);
+  }
+
+  /** How much of the sun's light gets here: none of it behind a world. */
+  shade(light: number): void {
+    this.sun.intensity = 2.4 * light;
+  }
+  /** What it is built of, to be made ready out of sight. */
+  get parts(): Object3D {
+    return this.group;
   }
 
   private pointing(): void {

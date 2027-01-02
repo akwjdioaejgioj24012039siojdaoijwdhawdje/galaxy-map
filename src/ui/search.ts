@@ -522,7 +522,7 @@ export class SearchBox {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       if (!n) return;
-      this.active = (this.active + (e.key === 'ArrowDown' ? 1 : n - 1)) % n;
+      this.active = e.key === 'ArrowDown' ? (this.active + 1) % n : (Math.max(this.active, 0) + n - 1) % n;
       this.list.querySelectorAll('li').forEach((li, k) => {
         li.classList.toggle('active', k === this.active);
         if (k === this.active) li.scrollIntoView({ block: 'nearest' });

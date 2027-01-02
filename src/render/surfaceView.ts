@@ -80,6 +80,7 @@ import { LiveTowns } from '../live/liveTowns';
 import { lookOf } from '../live/lands';
 import { bearing, distance, type EarthMap, type Geo, placesNear, type Patch } from '../data/earth';
 import { far, type Seen } from '../ui/flightHud';
+import { aimOf } from '../core/spaceFlight';
 import { covered, ECLIPSE_S, ECLIPSE_STAGES, MOON_SIZE, moonPath } from '../core/eclipse';
 import type { SkyGuide } from '../data/nightSky';
 import { SkyLabels } from '../ui/skyLabels';
@@ -146,6 +147,8 @@ export interface Landing {
   high?: number;
   /** fly beside this flight, at this time */
   beside?: { flights: Flights; i: number; ms: number };
+  /** straight in from space over this very spot: the way the ship flies (scene), and its speed as a share of the fastest */
+  enter?: { way: Vector3; go: number };
 }
 
 /** the flights, once they are there */
@@ -161,6 +164,8 @@ const MOST_SPAN = 11;
 /** how high the sky goes over the real Moon and Mars, m, and how fast you get up there, m/s: smaller worlds, so about as many minutes round each */
 const GLOBE_FLIGHT = { Moon: { ceiling: 30000, fast: 4200 }, Mars: { ceiling: 30000, fast: 6500 } };
 const OUTSKIRTS: Quarter = { x: 0, z: 0, radius: 16000, own: SUBURB, people: 3000, town: null };
+/** How much of the air's haze lies between someone `y` metres up and the ground, as a share of what it is down there. */
+const thinned = (y: number): number => (y > 1 ? (3200 / y) * (1 - Math.exp(-y / 3200)) : 1);
 const FAR_HALF = 1700; // m: the coarse picture of all shadows of a city
 
 const smooth = (a: number, b: number, x: number): number => {
@@ -224,6 +229,9 @@ const stored = (key: string): boolean => {
     return false; // storage is not allowed here
   }
 };
+
+/** Does dragging with the mouse pull the view along, instead of pointing where to look? */
+export const mousePulls = (): boolean => stored(PULL_KEY);
 
 let panels = 0;
 
@@ -385,6 +393,7 @@ export class SurfaceView {
       uFarMatrix: { value: new Matrix4() },
       uFarOn: { value: 0 },
       uDrift: { value: new Vector3() },
+      uDeck: { value: new Vector4() },
       uTall: { value: null },
       uTallOn: { value: 0 },
       uSky: { value: null },
@@ -702,7 +711,13 @@ export class SurfaceView {
     this.leaving = false;
     this.glide = 0;
     if (l.byShip) {
-      if (l.toward && this.round) {
+      if (l.enter) {
+        const { yaw, pitch } = aimOf(this.toLocal(l.enter.way));
+        this.yaw = yaw;
+        this.flight.arrive(0, 0, yaw, Math.max(body ? -1e5 : 0, this.floor(0, 0)) + ceiling * 0.9, Math.min(-0.1, Math.max(-0.6, pitch)));
+        this.flight.x = this.flight.z = 0;
+        this.flight.speed = this.flight.topSpeed() * Math.min(1, Math.max(0.3, l.enter.go));
+      } else if (l.toward && this.round) {
         // low over the country, with the place on the horizon
         const to = bearing(this.round.patch.at, l.toward);
         this.yaw = -to;
@@ -732,7 +747,7 @@ export class SurfaceView {
         this.yaw = -to;
       }
     }
-    if (big) big.dir.copy(this.raised(this.hour, this.yaw, this.aboard ? -0.03 : this.pitch, big.angle));
+    if (big && !l.enter) big.dir.copy(this.raised(this.hour, this.yaw, this.aboard ? -0.03 : this.pitch, big.angle));
     this.turnSky();
     // enough ground to stand on before anything is shown
     this.read();
@@ -1124,7 +1139,7 @@ export class SurfaceView {
       this.city?.closeup.sort(this.sight, eye, hidden, anew);
     }
     this.widen(up);
-    this.castShadows();
+    this.castShadows(up);
     s.group.visible = !inside; // its shadow stays on the ground
     this.drawMirror(up);
     this.tiles.look(this.sight.look(this.camera, eye, u.uBend.value as number), hills);
@@ -1287,7 +1302,7 @@ export class SurfaceView {
     const f = this.flight!;
     const fast = this.aboard ? smooth(0.3, 1, f.speed / Math.max(1, f.topSpeed())) : 0;
     if (this.aboard && this.seated && !this.still) post.motion = null; // it would smear the cockpit too
-    else post.motion = { camera, turn: 0.4, rush: this.still ? 0 : 0.4 * fast, keep: this.aboard ? 0.55 : 0 };
+    else post.motion = { camera, turn: 0.4, rush: this.still ? 0 : 0.4 * fast * (1 - 0.85 * smooth(900, 5000, f.height)), keep: this.aboard ? 0.55 : 0 };
     // shade takes a little of the sky's colour, sunlit parts a little of a low sun's
     const hue = (c: Color, k: number): RGB => {
       const l = Math.max(0.05, luma(c.toArray() as RGB));
@@ -1758,6 +1773,33 @@ export class SurfaceView {
     const [x, z] = this.aboard ? [f.x, f.z] : [this.pos.x, this.pos.z];
     return { ...earth.geo(x, z), up: this.aboard ? f.height : 0, heading: -(this.aboard ? f.lookYaw : this.yaw), speed: this.aboard ? f.speed : 0, out: Math.hypot(x, z) };
   }
+  /** How the ship goes on once the ground is gone: where it is (straight up from the middle of the world) and how it points, in the
+   *  directions of the scene, which side is up for it, and where that is on a real globe. */
+  get outbound(): { up: Vector3; way: Vector3; top: Vector3; north: Vector3; go: number; at: Geo | null; high: number; keys: readonly string[] } | null {
+    const f = this.flight;
+    const l = this.landing;
+    if (!f || !l) return null;
+    const back = this.frameOf.clone().transpose();
+    const r = this.round?.patch.r ?? 0.5 / (this.u.uBend.value as number);
+    const up = new Vector3(f.x / r, 1, f.z / r).normalize();
+    const turn = new Quaternion().setFromEuler(new Euler(f.lookPitch, f.lookYaw, f.roll, 'YXZ'));
+    const out = (v: Vector3): Vector3 => v.transformDirection(back);
+    return { up: out(up.clone()), way: out(new Vector3(0, 0, -1).applyQuaternion(turn)), top: out(new Vector3(0, 1, 0).applyQuaternion(turn)), north: out(new Vector3(0, 0, -1).addScaledVector(up, up.z).normalize()), go: f.speed / f.topSpeed(f.ceiling), at: this.round?.geo(f.x, f.z) ?? null, high: f.height / r, keys: [...this.keys] };
+  }
+  /** In from space this moment: the ship points as it did out there, and goes on as fast. */
+  arrive(way: Vector3, go: number, keys: Iterable<string>): void {
+    const f = this.flight!;
+    const { yaw, pitch } = aimOf(this.toLocal(way));
+    Object.assign(f, { yaw, lookYaw: yaw, pitch: Math.min(-0.1, Math.max(-0.6, pitch)) });
+    f.lookPitch = f.pitch;
+    f.speed = f.topSpeed() * Math.min(1, Math.max(0.3, go));
+    for (const k of keys) this.keys.add(k);
+  }
+  /** how far up the ship is, as a share of the air */
+  get rising(): number {
+    const f = this.flight;
+    return this.aboard && f?.state === 'flying' ? f.height / f.ceiling : 0;
+  }
   /** What this land was made from. */
   get landed(): Landing | null {
     return this.landing;
@@ -1844,9 +1886,10 @@ export class SurfaceView {
       const inside = Math.exp(-(((y - deck.height) / 150) ** 2)) * Math.min(1, cover * 1.4) ** 1.5;
       u.uFog.value = Math.max(u.uFog.value * Math.exp(-Math.max(0, y) / (0.9 * H)), inside / 80);
     } else u.uFog.value *= Math.exp(-Math.max(0, y) / (0.9 * H));
-    if (this.round) u.uFog.value *= (this.globe ? 0.45 : 1) * Math.exp(-Math.max(0, y) / 4000);
+    if (this.round) u.uFog.value *= (this.globe ? 0.45 : 1) * thinned(y);
     if (this.eclipse >= 0) u.uClouds.value *= 0.3;
-    (u.uDrift.value as Vector3).set(u.uSway.value * 9, u.uSway.value * 4, this.earth && this.eclipse < 0 ? 0.42 * smooth(0.1, 0.4, air!.clouds) * (1 - smooth(0.7, 0.95, u.uClouds.value)) : 0);
+    (u.uDrift.value as Vector3).set(u.uSway.value * 9, u.uSway.value * 4, this.earth && this.eclipse < 0 ? (0.42 + 0.2 * above) * smooth(0.1, 0.4, air!.clouds) * (1 - smooth(0.7, 0.95, u.uClouds.value)) : 0);
+    (u.uDeck.value as Vector4).set(((u.uTime.value as number) * 0.0006) % 1e4, ((u.uTime.value as number) * 0.0002) % 1e4, deck?.height ?? 2500, weather ? weather.cover : air!.clouds);
     u.uVeil.value = u.uDensity.value;
     u.uDensity.value *= 1 - 0.97 * smooth(0.22 * H, 0.95 * H, y);
   }
@@ -1981,10 +2024,7 @@ export class SurfaceView {
         this.yaw = Math.atan2(-dx, -dz);
       }
     }
-    else if (f.height > f.ceiling && !this.leaving) {
-      this.leaving = true;
-      queueMicrotask(this.onBack); // leaving clears everything this frame still needs
-    }
+    else if (f.height > f.ceiling && !this.leaving) this.onSpace?.();
     if (this.aboard) this.tellFlight();
     return 1 + 0.2 * Math.min(1, f.speed / 600) + (boost ? 0.08 : 0);
   }
@@ -2432,22 +2472,28 @@ export class SurfaceView {
 
   /** Shadows of everything in a city, out to where haze takes over. */
   private castFar(sun: Vector3): void {
-    const { city, renderer: r, farCamera: c } = this;
+    const { city, farCamera: c } = this;
     if (!city) return;
     const near = Math.hypot(this.pos.x, this.pos.z) < 6000; // the ground there has all its detail by then
     const [x, z] = [this.pos.x, this.pos.z].map((v) => Math.max(-800, Math.min(800, Math.round(v / 400) * 400)));
     const key = `${near},${x},${z},${sun.toArray().map((v) => Math.round(v * 120)).join()}`;
     if (key === this.farKey) return;
     this.farKey = key;
+    this.farSize(FAR_HALF, 6000);
     c.position.set(x, 0, z).addScaledVector(sun, 3000);
+    this.drawFar(x, z, FAR_HALF);
+  }
+  private drawFar(x: number, z: number, half: number): void {
+    const { city, renderer: r, farCamera: c } = this;
     c.up.set(0, 1, 0);
+    if (Math.abs((this.u.uSun.value as Vector3).y) > 0.99) c.up.set(1, 0, 0);
     c.lookAt(x, 0, z);
     c.updateMatrixWorld();
     c.updateProjectionMatrix();
     (this.u.uFarMatrix.value as Matrix4).multiplyMatrices(c.projectionMatrix, c.matrixWorldInverse);
-    this.u.uFarOn.value = FAR_HALF;
-    this.tiles!.lookAround(x, z, FAR_HALF * 1.3);
-    const all = this.scene.children.filter((o) => o.visible && o !== city.group && o !== this.tiles!.group);
+    this.u.uFarOn.value = half;
+    this.tiles!.lookAround(x, z, half * 1.3);
+    const all = this.scene.children.filter((o) => o.visible && o !== city?.group && o !== this.tiles!.group);
     for (const o of all) o.visible = false;
     this.scene.overrideMaterial = this.depthMaterial;
     const into = r.getRenderTarget();
@@ -2459,10 +2505,34 @@ export class SurfaceView {
     for (const o of all) o.visible = true;
   }
 
-  private castShadows(): void {
+  private reliefAt = 0;
+  /** Shadows of hills and mountains from high up: one coarse picture of all the land you look down on. */
+  private castRelief(sun: Vector3, up: number): void {
+    const { renderer: r, farCamera: c, tiles } = this;
+    const half = Math.min(48000, 3000 * 1.5 ** Math.ceil(Math.log(Math.max(1, (up * 6) / 3000)) / Math.log(1.5)));
+    const step = half / 8;
+    const [x, z] = [Math.round(this.pos.x / step) * step, Math.round(this.pos.z / step) * step];
+    const key = `hills,${half},${x},${z},${tiles!.version},${sun.toArray().map((v) => Math.round(v * 60)).join()}`;
+    const now = performance.now();
+    // new land comes in all the time: a picture twice a second is enough
+    if (key === this.farKey || (now - this.reliefAt < 500 && (this.u.uFarOn.value as number) > FAR_HALF)) return;
+    this.farKey = key;
+    this.reliefAt = now;
+    this.farSize(half, half * 3);
+    c.position.set(x, 0, z).addScaledVector(sun, half * 1.5);
+    this.drawFar(x, z, half);
+  }
+  private farSize(half: number, far: number): void {
+    Object.assign(this.farCamera, { left: -half, right: half, top: half, bottom: -half, far });
+  }
+
+  private castShadows(up = 0): void {
     const sun = this.u.uSun.value as Vector3;
     if (sun.y < -0.03) return;
-    this.castFar(sun);
+    if (up > (this.city ? 1400 : 300)) this.castRelief(sun, up);
+    else if (this.city) this.castFar(sun);
+    else this.u.uFarOn.value = 0;
+    if (up > 1200) return; // all of it lies beyond the fine picture
     const span = this.u.uSpan.value as number;
     const step = (this.share > 0.8 ? 6 : 12) * span;
     const [x, z] = [Math.round(this.pos.x / step) * step, Math.round(this.pos.z / step) * step];
@@ -2518,6 +2588,23 @@ export class SurfaceView {
     pos.z += dz;
   }
 
+  private stood = { y: NaN, x: 0, z: 0, hold: 0, version: -1 };
+  /** Finer heights can arrive while you stand there. The ground then changes under your feet: you stay up until it is drawn anew too,
+   *  and are put down on it instead of falling through the old one. */
+  private firm(ground: number, dt: number): number {
+    const s = this.stood;
+    const near = Math.hypot(this.pos.x - s.x, this.pos.z - s.z) < 0.6;
+    if (this.onGround && near && s.y - ground > 1.5) {
+      if (!s.hold) [s.hold, s.version] = [4, this.tiles!.version];
+      else if (s.version !== this.tiles!.version) [s.hold, s.version] = [0.5, this.tiles!.version];
+      s.hold -= dt;
+      if (s.hold > 0) return s.y;
+      this.pos.y = ground;
+    }
+    Object.assign(s, { y: ground, x: this.pos.x, z: this.pos.z, hold: 0 });
+    return ground;
+  }
+
   private walk(dt: number): void {
     if (this.drop > 0) this.drop = Math.max(0, this.drop - dt / 2.2);
     const k = this.keys;
@@ -2558,6 +2645,7 @@ export class SurfaceView {
     let ground = f.height(this.pos.x, this.pos.z);
     if (this.city) ground = Math.max(ground, this.city.blocks.under(this.pos.x, this.pos.z, this.pos.y));
     if (this.terrain!.sea !== null) ground = Math.max(ground, this.terrain!.sea - (this.u.uLava.value ? -0.05 : 0.9)); // wade, or stay on top of lava
+    ground = this.firm(ground, dt);
     if (this.onGround) {
       if (k.has('Space')) {
         this.vel.y = 3.2;
@@ -2664,6 +2752,8 @@ export class SurfaceView {
   private outBy = 0;
   private outAt = 0;
   onHint: ((text: string) => void) | null = null;
+  /** the ship has flown out of the air; called until it is taken over */
+  onSpace: (() => void) | null = null;
   /** another real place was chosen */
   private backOff = 14.5;
 

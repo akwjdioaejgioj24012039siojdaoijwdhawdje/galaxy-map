@@ -885,7 +885,13 @@ void main() {
     float grainy = uDetail > 0.5 ? closeUp(o.yzx, 190.0, px).w : 0.0;
     float late = 1.0 - smoothstep(-0.14, 0.04, ndl0);
     lit += col * vec3(0.022, 0.03, 0.05) * late; // by the light of the Moon
-    emis += vec3(1.0, 0.72, 0.4) * town * (0.25 + town) * (4.5 + 3.5 * grainy) * late;
+    // from low down a town is not one bright patch: streets and districts with the dark land between them
+    float towns = 1.0, low = (1.0 - smoothstep(0.00008, 0.0006, px)) * step(0.01, town * late);
+    if (low > 0.0) {
+      float net = pow(1.0 - abs(snoise(o * 700.0)), 7.0) + 0.9 * pow(1.0 - abs(snoise(o.zxy * 2100.0)), 6.0) * (0.5 + 0.5 * snoise(o * 320.0)) + 0.25 * sq(max(snoise(o.yzx * 5200.0), 0.0));
+      towns = mix(1.0, 0.03 + 0.5 * net * smoothstep(0.05, 0.5, town), low);
+    }
+    emis += vec3(1.0, 0.72, 0.4) * town * (0.25 + town) * (4.5 + 3.5 * grainy) * late * towns * mix(0.3, 1.0, smoothstep(0.02, 0.5, length(cameraPosition - vPosW) / vSize));
   }
   // water glint
   if (wet > 0.0) {
@@ -955,6 +961,7 @@ uniform sampler2D uCloudsWater;
 varying vec2 vMapUv;
 uniform vec3 uCloudColor;
 uniform float uDetail;
+uniform mat4 modelMatrix;
 varying vec3 vObj;
 varying vec3 vNormalW;
 varying vec3 vPosW;
@@ -999,6 +1006,10 @@ void main() {
   vec3 col = uCloudColor * uLightColor * min(diff * 1.25, 0.94) * shade;
   col *= mix(vec3(1.0), vec3(1.0, 0.6, 0.4), exp(-sq(ndl / 0.15)) * 0.6);
   float edge = smoothstep(0.0, 0.25, dot(N, V));
+  // from close above they are as white as over the ground
+  float high = length(cameraPosition - modelMatrix[3].xyz) / length(modelMatrix[0].xyz) - 1.0;
+  float here = 1.0 - smoothstep(0.02, 0.25, high);
+  col = mix(col, vec3(0.95, 0.98, 1.03) * dot(col, vec3(0.3, 0.59, 0.11)) * 1.25, 0.8 * here);
   gl_FragColor = vec4(col, a * edge * 0.95);
   #include <logdepthbuf_fragment>
 }
@@ -1011,6 +1022,8 @@ uniform vec3 uLightColor;
 uniform vec3 uAtm;
 uniform float uAtmStrength;
 uniform float uK;
+uniform float uShell;
+uniform mat4 modelMatrix;
 varying vec3 vObj;
 varying vec3 vNormalW;
 varying vec3 vPosW;
@@ -1019,6 +1032,16 @@ void main() {
   vec3 V = normalize(cameraPosition - vPosW);
   float k = smoothstep(0.0, uK, -dot(V, N));
   float glow = pow(max(k, 0.0), 2.2);
+  // close by, the air is a thin bright line on the horizon: how low does this line of sight pass over the ground?
+  vec3 eye = (cameraPosition - modelMatrix[3].xyz) * uShell / length(modelMatrix[0].xyz);
+  float high = length(eye) - 1.0;
+  float close = 1.0 - smoothstep(0.1, 0.9, high);
+  if (close > 0.0) {
+    float down = dot(eye, V);
+    float low = down > 0.0 ? sqrt(max(dot(eye, eye) - down * down, 0.0)) - 1.0 : high;
+    float thin = 0.75 * exp(-max(low, 0.0) / 0.0045) + 0.3 * exp(-max(low, 0.0) / 0.012) * smoothstep(0.0, 0.03, high);
+    glow = mix(glow, thin, close);
+  }
   float day = smoothstep(-0.35, 0.45, dot(N, normalize(uLightDir)));
   vec3 col = uAtm * uLightColor * glow * day * uAtmStrength;
   gl_FragColor = vec4(col, 1.0);
@@ -1285,6 +1308,7 @@ export class PlanetObject {
             uAtm: { value: v3(L.atmosphere) },
             uAtmStrength: { value: Math.min(1.4, L.atmStrength * 1.2) },
             uK: { value: Math.sqrt(1 - 1 / (ATM_RADIUS * ATM_RADIUS)) },
+            uShell: { value: ATM_RADIUS },
           },
           side: BackSide,
           blending: AdditiveBlending,

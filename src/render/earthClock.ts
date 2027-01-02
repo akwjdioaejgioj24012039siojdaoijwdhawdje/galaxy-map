@@ -7,6 +7,15 @@ import type { PlanetObject } from './planetMaterial';
 export const orbitSpeed = (v: number): number => 10 ** (v / 25);
 export const orbitSpeedText = (x: number): string => (x < 1.05 ? 'Real time' : x < 60 ? `${Math.round(x)} times faster` : x < 3600 ? `${Math.round(x / 60)} min / s` : `${Number((x / 3600).toPrecision(2))} hours / s`);
 
+/** How the sky's axes lie in a view where the Sun stands toward `toStar`. `sun`: toward it in the sky's axes. */
+export function sunFrame(toStar: Vector3, sun: Vector3, out: Quaternion): Quaternion {
+  const basis = (d: Vector3): Matrix4 => {
+    const side = new Vector3().crossVectors(new Vector3(0, 1, 0), d).normalize();
+    return new Matrix4().makeBasis(d.clone().normalize(), side, new Vector3().crossVectors(d, side).normalize());
+  };
+  return out.setFromRotationMatrix(basis(toStar).multiply(basis(sun).transpose()));
+}
+
 /** The time over the Earth, and the Earth turned as it is at that time. What circles it and what flies over it go by the same one. */
 export class EarthClock {
   ms = Date.now();
@@ -37,11 +46,7 @@ export class EarthClock {
   /** Hold the Earth as it stands at this moment, turned as a whole so that the Sun stays where the view has it. */
   private turn(): void {
     this.sun.set(...sunAt(this.ms));
-    const basis = (d: Vector3): Matrix4 => {
-      const side = new Vector3().crossVectors(new Vector3(0, 1, 0), d).normalize();
-      return new Matrix4().makeBasis(d.clone().normalize(), side, new Vector3().crossVectors(d, side).normalize());
-    };
-    this.frameQ.setFromRotationMatrix(basis(this.toStar).multiply(basis(this.sun).transpose()));
+    sunFrame(this.toStar, this.sun, this.frameQ);
     this.earth.hold(this.frameQ, earthTurn(this.ms));
   }
 

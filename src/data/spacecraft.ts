@@ -1,6 +1,6 @@
 import type { SmallBody } from './smallBodies';
 
-export type CraftModel = 'voyager' | 'pioneer' | 'horizons' | 'parker' | 'webb' | 'roadster' | 'iss' | 'tiangong' | 'hubble' | 'starlink' | 'vanguard' | 'station';
+export type CraftModel = 'voyager' | 'pioneer' | 'horizons' | 'parker' | 'webb' | 'roadster' | 'iss' | 'tiangong' | 'hubble' | 'starlink' | 'vanguard' | 'station' | 'gps' | 'comsat' | 'watcher' | 'relay' | 'stage' | 'capsule' | 'shard';
 
 /** What is known about a spacecraft besides its path. */
 export interface CraftFacts {
@@ -24,7 +24,7 @@ export interface CraftFacts {
 export const lowOrbit = (c?: CraftFacts): boolean => !!c?.nearEarthKm && c.nearEarthKm < 1e5 && !c.invented;
 
 /** Half the width of each, with its booms and panels, m */
-export const CRAFT_M: Record<CraftModel, number> = { voyager: 8, pioneer: 3.5, horizons: 1.6, parker: 1.6, webb: 10.6, roadster: 2, iss: 54.5, tiangong: 27.5, hubble: 6.6, starlink: 15, vanguard: 0.45, station: 80_000 };
+export const CRAFT_M: Record<CraftModel, number> = { voyager: 8, pioneer: 3.5, horizons: 1.6, parker: 1.6, webb: 10.6, roadster: 2, iss: 54.5, tiangong: 27.5, hubble: 6.6, starlink: 15, vanguard: 0.45, station: 80_000, gps: 8.5, comsat: 18, watcher: 7.5, relay: 3.6, stage: 5.6, capsule: 5.2, shard: 1.1 };
 
 /** The day the positions of the far ones are for. */
 export const CRAFT_DAY = '26 December 2026';

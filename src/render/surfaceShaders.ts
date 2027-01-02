@@ -184,7 +184,22 @@ void main() {
 }
 `;
 
+/** The clouds you fly over, for their own picture and for the shadows they throw on the land. */
+const CLOUDS = /* glsl */ `
+uniform vec4 uDeck; // how far they have drifted (x, z), how high they are, and how many there are
+// xy: the place, in cloud sizes; z: a cut through the noise, so that no cloud comes twice; w: how cloudy it is there. Clear skies here, fields of cloud there
+vec4 cloudBase(vec2 p) {
+  vec2 q = p / 5200.0 + uDeck.xy;
+  float weather = texture(uNoise, vec3(q / 13.0, 0.35)).r + 0.4 * (texture(uNoise, vec3(q / 4.7, 0.7)).r - 0.5), z = 0.2 + 2.3 * texture(uNoise, vec3(q / 7.3, 0.6)).r;
+  return vec4(mat2(0.8, 0.6, -0.6, 0.8) * q + 0.7 * vec2(weather, z), z, 0.62 * (weather - 0.5) * (1.0 - step(0.99, uDeck.w)));
+}
+float cloudBody(vec2 q, vec2 z) {
+  return z.y + 0.6 * texture(uNoise, vec3(q, z.x)).r + 0.28 * texture(uNoise, vec3(q * 3.1, z.x + 0.35)).b;
+}
+`;
+
 export const SHADOW_F = /* glsl */ `
+${CLOUDS}
 uniform sampler2D uShadow;
 uniform float uFine; // 1: soft shadows, 0: plain ones for slower machines
 uniform mat4 uShadowMatrix;
@@ -203,20 +218,23 @@ float farShade(vec3 p, float turn) {
   vec3 c = (uFarMatrix * vec4(p + uSun * 2.5 + vec3(0.0, uFarOn * 0.0015, 0.0), 1.0)).xyz * 0.5 + 0.5;
   vec2 edge = abs(c.xy - 0.5);
   if (max(edge.x, edge.y) > 0.5 || c.z > 1.0) return 1.0;
-  float sum = 0.0;
+  float sum = 0.0, slack = uFarOn > 2000.0 ? 0.0004 : 0.0009;
   vec2 w = vec2(cos(turn), sin(turn)) * 1.1 / 2048.0;
-  sum += step(c.z - 0.0009, texture2D(uShadowFar, c.xy + w).r) + step(c.z - 0.0009, texture2D(uShadowFar, c.xy - w).r);
+  sum += step(c.z - slack, texture2D(uShadowFar, c.xy + w).r) + step(c.z - slack, texture2D(uShadowFar, c.xy - w).r);
   if (uFine > 0.5) {
     w = vec2(-w.y, w.x) * 1.4;
-    sum = 0.5 * (sum + step(c.z - 0.0009, texture2D(uShadowFar, c.xy + w).r) + step(c.z - 0.0009, texture2D(uShadowFar, c.xy - w).r));
+    sum = 0.5 * (sum + step(c.z - slack, texture2D(uShadowFar, c.xy + w).r) + step(c.z - slack, texture2D(uShadowFar, c.xy - w).r));
   }
   return mix(0.5 * sum, 1.0, smoothstep(0.44, 0.5, max(edge.x, edge.y)));
 }
 float cloudShade(vec3 p) {
   if (uDrift.z <= 0.0) return 1.0;
-  vec2 q = p.xz + uDrift.xy - uSun.xz / max(uSun.y, 0.2) * p.y;
-  float c = texture(uNoise, vec3(q / 5200.0, 0.31)).r * 0.7 + texture(uNoise, vec3(q / 1500.0, 0.77)).r * 0.3;
-  return 1.0 - uDrift.z * smoothstep(0.54, 0.66, c);
+  // right under the clouds you see from above
+  float up = uDeck.z - p.y;
+  if (up < 0.0) return 1.0;
+  vec4 at = cloudBase(p.xz + uSun.xz / max(uSun.y, 0.2) * up);
+  float edge = 0.78 - 0.45 * uDeck.w;
+  return 1.0 - uDrift.z * smoothstep(edge, edge + 0.26, cloudBody(at.xy, at.zw) + 0.08);
 }
 float sunlight(vec3 p, float dist) {
   float cloud = cloudShade(p);
@@ -571,7 +589,11 @@ void main() {
     col = mix(col, seen * mix(farm.rgb, vec3(1.05, 1.03, 0.85), 0.3 + 0.6 * up) * (0.93 + 0.14 * rough), tilled * mix(0.45, 1.0, smoothstep(60.0, 400.0, dist)));
     col = mix(col, seen * vec3(0.42, 0.55, 0.42), tilled * farm.a * 0.8);
     float tufts = 0.5 * (grain(mat2(0.8, 0.6, -0.6, 0.8) * p.xz / 71.0, 0.9 + 3.0 * wide) + grain(p.xz / 203.0, 0.1 + 3.0 * big));
-    col = mix(col, seen * mix(vec3(0.62, 0.74, 0.58), vec3(0.72, 0.78, 0.68), up) * (0.65 + 0.7 * tufts), leaf * woods * (1.0 - bare) * smoothstep(250.0, 900.0, dist));
+    col = mix(col, seen * mix(vec3(0.62, 0.74, 0.58), vec3(0.72, 0.78, 0.68), up) * (0.65 + 0.7 * tufts), leaf * woods * (1.0 - bare) * (1.0 - 0.45 * up) * smoothstep(250.0, 900.0, dist));
+    // woods stand up from the land: a bright side and a dark one, and crowns with light and shade between them
+    vec3 crowns = slope(p, woods) * 9.0 * (1.0 - smoothstep(30.0, 90.0, size)) + slope(p, tufts) * 14.0 * woods;
+    float tall_ = length(crowns);
+    n = normalize(n - leaf * (1.0 - known) * (1.0 - bare) * smoothstep(250.0, 900.0, dist) * crowns * min(1.0, 0.6 / max(tall_, 1e-6)));
     if (built.x > 0.0) {
       town = streets(p.xz, built, size);
       built.x *= 1.0 - smoothstep(0.12, 0.25, steep);
@@ -580,6 +602,10 @@ void main() {
   }
   float pool = 0.0;
   if (known > 0.0) {
+    // a single field is lost from high up: the land takes the colour it has from space
+    float grown = smoothstep(0.1, 0.3, (max(real.r, max(real.g, real.b)) - min(real.r, min(real.g, real.b))) / max(max(real.r, real.g), 0.02)) * (1.0 - smoothstep(0.1, 0.2, real.b - real.r));
+    real.rgb = mix(real.rgb, seen * (0.84 + 0.32 * wide) * max(real.a, 0.01), 0.85 * smoothstep(5.0, 24.0, size) * grown);
+    real.rgb = mix(vec3(dot(real.rgb, vec3(0.3, 0.59, 0.11))), real.rgb, 1.0 - 0.3 * smoothstep(1.0, 8.0, size));
     float hold = known > 0.0 ? 1.0 - 0.55 * smoothstep(0.35, 0.6, steep) : 1.0;
     pool = smoothstep(0.12, 0.2, real.b - real.r);
     // asphalt and concrete are even: no bumps, only fine grains
@@ -1182,19 +1208,38 @@ void main() {
 /** The clouds from above, or as you go through them. */
 export const DECK_F = /* glsl */ `
 ${HEAD_F}
-uniform float uTime, uCover, uShow;
+${CLOUDS}
+uniform float uCover, uShow, uFine;
 varying vec3 vP;
 void main() {
   float dist = length(vP - uEye);
-  vec2 q = vP.xz / 5200.0 + uTime * vec2(0.0006, 0.0002);
-  // clear skies here, fields of cloud there; and never the same cloud twice
-  float weather = texture(uNoise, vec3(q / 13.0, 0.35)).r + 0.4 * (texture(uNoise, vec3(q / 4.7, 0.7)).r - 0.5), z = 0.2 + 2.3 * texture(uNoise, vec3(q / 7.3, 0.6)).r;
-  q = mat2(0.8, 0.6, -0.6, 0.8) * q + 0.7 * vec2(weather, z);
-  float n = 0.62 * (weather - 0.5) * (1.0 - step(0.99, uCover)) + 0.6 * texture(uNoise, vec3(q, z)).r + 0.28 * texture(uNoise, vec3(q * 3.1, z + 0.35)).b + 0.16 * texture(uNoise, vec3(q * 9.7, z * 2.0)).r;
-  float a = smoothstep(0.7 - 0.45 * uCover, 0.95 - 0.35 * uCover, n);
-  a = mix(a, 1.0, step(0.99, uCover));
-  float relief = 0.6 * (texture(uNoise, vec3(q + uSun.xz * 0.006, z)).r - texture(uNoise, vec3(q, z)).r) + 0.25 * (texture(uNoise, vec3(q * 3.1 + uSun.xz * 0.012, z + 0.35)).b - texture(uNoise, vec3(q * 3.1, z + 0.35)).b);
-  vec3 c = uCloudColor * dayLight() * clamp(0.86 - relief * 1.6, 0.35, 1.1);
+  vec3 v = (uEye - vP) / dist;
+  vec4 where = cloudBase(vP.xz);
+  // they have thickness: the view goes down through them in steps, and the first thing it meets hides the rest
+  float thick = 800.0 * smoothstep(300.0, 1800.0, uEye.y - vP.y), full = step(0.99, uCover);
+  vec2 lean = v.xz / max(v.y, 0.42) * thick / 5200.0, sun = uSun.xz / max(uSun.y, 0.35) * 420.0 / 5200.0;
+  float edge = 0.7 - 0.45 * uCover, a = 0.0;
+  vec3 c = vec3(0.0);
+  float fine = 0.16 * texture(uNoise, vec3(where.xy * 9.7, where.z * 2.0)).r + 0.07 * (texture(uNoise, vec3(where.xy * 23.0, where.z)).r - 0.5);
+  int steps = uFine > 0.5 ? 7 : 3;
+  float jump = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+  if (full < 0.5 && cloudBody(where.xy + 0.5 * lean, where.zw) + fine < edge - 0.16) discard; // clear sky: nothing to go through
+  for (int i = 0; i < steps; i++) {
+    float h = 1.0 - (float(i) + jump) / float(steps);
+    vec2 q = where.xy + lean * h;
+    float n = cloudBody(q, where.zw) + fine, here = smoothstep(edge + 0.2 * h, edge + 0.2 * h + 0.2, n);
+    here = max(here, full);
+    if (here > 0.01) {
+      // what stands between this place and the sun
+      float over = smoothstep(edge + 0.2 * h, edge + 0.2 * h + 0.34, cloudBody(q + sun * (1.0 - 0.4 * h), where.zw) + fine);
+      float lit = (0.35 + 0.65 * h) * (1.0 - 0.75 * over * (1.0 - full)) + 0.25 * (fine - 0.08) / 0.1;
+      vec3 one = uCloudColor * dayLight() * mix(vec3(0.42, 0.48, 0.6), vec3(1.05, 1.02, 0.97), clamp(lit, 0.0, 1.0));
+      c += (1.0 - a) * here * one;
+      a += (1.0 - a) * here;
+      if (a > 0.97) break;
+    }
+  }
+  c /= max(a, 1e-3);
   float far = 1.0 - exp(-dist / 90000.0);
   c = mix(c, uHorizon * dayLight(), far * 0.6);
   gl_FragColor = vec4(shoulder(c), a * uShow * 0.94 * smoothstep(40.0, 500.0, dist) * (1.0 - smoothstep(60000.0, 190000.0, dist)));

@@ -197,7 +197,7 @@ void main() {
   // at night: light from the cabin, lamps that shine on the tail and along the body, and a little moonlight
   float dark = 1.0 - dayLight();
   float tail = step(20.5, kind) * step(kind, 21.5);
-  c += vec3(1.0, 0.82, 0.55) * lamp * 1.25 + col * (1.0 - metal) * dark * (vec3(0.07, 0.085, 0.12) * (0.55 + 0.45 * n.y) + vec3(0.62, 0.56, 0.46) * tail * smoothstep(0.0, 6.0, vO.y));
+  c += vec3(1.0, 0.82, 0.55) * lamp * 1.25 + col * (1.0 - metal) * dark * (vec3(0.17, 0.2, 0.27) * (0.55 + 0.45 * n.y) + vec3(0.62, 0.56, 0.46) * tail * smoothstep(0.0, 6.0, vO.y));
   gl_FragColor = vec4(shoulder(haze(c, vP, dist)), 1.0);
   #include <logdepthbuf_fragment>
 }
