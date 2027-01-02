@@ -46,8 +46,8 @@ uniform samplerCube tSky;
 uniform float uGain;
 varying vec3 vWay;
 void main() {
-  vec3 c = textureCube(tSky, vWay).rgb;
-  gl_FragColor = vec4(c * mix(uGain, 1.0, 0.4 * smoothstep(0.8, 1.0, min(c.r, min(c.g, c.b)))), 1.0);
+  // all dimmed alike, as over the ground: kept bright, the far stars of the Milky Way would turn into grey dots
+  gl_FragColor = vec4(textureCube(tSky, vWay).rgb * uGain, 1.0);
 }
 `,
     uniforms: { tSky: { value: null }, uGain: { value: 1 }, uWay: { value: this.way } },

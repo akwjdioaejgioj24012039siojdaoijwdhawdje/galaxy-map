@@ -199,6 +199,8 @@ ${SHEET_GLSL}void main() {
     float fc = (0.04 + 0.96 * pow(1.0 - nv, 5.0)) * coat;
     c = c * (1.0 - fc) + fc * surroundings(r, 0.12) * open_ + uSunColor * min(0.04 * ggx(n, v, 0.16) * 1.5, 3.0) * coat * shade * high;
   }
+  // by night a little light of its own along the edges, or it would be lost before the black
+  c += (col * 0.05 + vec3(0.1, 0.12, 0.155) * pow(1.0 - nv, 2.5)) * open_ * (1.0 - 0.7 * high);
   c += vec3(0.25, 0.75, 1.0) * strip * mix(1.6, 0.55, dayLight());
   // the light of the cockpit, and of the engines on what is near them
   vec3 to = vO - vec3(eng.xy, eng.z + 0.35);

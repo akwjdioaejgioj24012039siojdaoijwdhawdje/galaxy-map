@@ -1,6 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
-import type { WebGLRenderer } from 'three';
-import { glowSizes, Post, STEPS } from './post';
+import { describe, expect, it } from 'vitest';
+import { blend, glowSizes, LOOKS, STEPS } from './post';
 
 describe('finishing touches', () => {
   it('halves the glow pictures from a quarter down, never below one pixel', () => {
@@ -10,13 +9,10 @@ describe('finishing touches', () => {
     expect(s[1]).toEqual([240, 135]);
     expect(glowSizes(3, 3).flat().every((v) => v === 1)).toBe(true);
   });
-  it('draws straight to the canvas when switched off', () => {
-    const r = { getRenderTarget: () => null, setRenderTarget: vi.fn() } as unknown as WebGLRenderer;
-    const post = new Post(r);
-    post.level = 0;
-    const draw = vi.fn();
-    post.view('galaxy', draw);
-    expect(draw).toHaveBeenCalledTimes(1);
-    expect(r.setRenderTarget).not.toHaveBeenCalled();
+  it('meets the look of space where the air ends', () => {
+    expect(blend(LOOKS.earth, LOOKS.space, 0)).toEqual(LOOKS.earth);
+    const top = blend(LOOKS.ground, LOOKS.space, 1);
+    expect(top.deep).toBeCloseTo(LOOKS.space.deep);
+    expect(top.contrast).toBeCloseTo(LOOKS.space.contrast);
   });
 });

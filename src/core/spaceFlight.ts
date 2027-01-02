@@ -14,7 +14,11 @@ const smooth = (a: number, b: number, v: number): number => {
  *  each second, less and less near the ground, so that it grows all the time and nothing ever stops you. `way`: -1 straight down .. 1 straight up;
  *  `miss`: how far past its middle you are heading, in its radii. */
 /** the fastest it goes by itself, far from everything; for long ways there is the jump */
-export const CRUISE = 1.3;
+export const CRUISE = 0.8;
+/** The fastest it ever goes without a jump, however long you boost: you can still steer, and see every world coming. */
+export const FASTEST = 1.25;
+/** How many times faster a boost (0..1) makes it: much near a world, for the way out and the dive, less in the open. `gap` in radii. */
+export const boosted = (boost: number, gap: number): number => 1 + boost * (0.5 + (1 - smooth(1.5, 4, gap)));
 export function shipSpeed(gap: number, size: number, way = -1, miss = 0): number {
   const g = Math.max(0, gap / size);
   const share = way < 0 ? 0.42 / Math.max(0.6, -way) : 0.34;
@@ -26,6 +30,10 @@ export function shipSpeed(gap: number, size: number, way = -1, miss = 0): number
 export const pullOf = (gap: number): number => 1 - smooth(0.06, 0.7, gap);
 /** How much the view levels itself with the world below: not out in space, all of it just above the air. */
 export const levelling = (gap: number): number => 1 - smooth(0.06, 0.6, gap);
+/** How much of its way sideways the ship loses on the way out: the place you leave stays in sight below you. `low`: where space begins, in radii. */
+export const straightUp = (gap: number, low: number): number => 0.96 * smooth(low * 0.9, low * 1.8, gap) * (1 - smooth(0.8, 1.6, gap));
+/** How bright the stars look from a ship above the air; `day`: 0 by night, 1 over sunlit ground, which blinds the eye to them. The same just below and just above the edge of space. */
+export const starsSeen = (day: number): number => 0.42 - 0.2 * day;
 /** The steepest way down, as the sine of the angle: the horizon comes into the picture before the ground does. `low`: where the ground takes over, in radii. */
 export const steepest = (gap: number, low: number): number => -1 + 0.28 * (1 - smooth(low * 1.5, low * 8, gap));
 /** How much of its way down the ship may go on with while the ground below isn't ready: less and less, so that it glides along above it, nose down. */
@@ -67,6 +75,12 @@ export function landfall(at: Vector3, dir: Vector3, size: number): Vector3 | nul
 export function turnFor(frame: Quaternion, out: Vector3, lon: number): number {
   const v = out.clone().applyQuaternion(frame.clone().invert());
   return Math.atan2(-v.z, v.x) - (lon * Math.PI) / 180;
+}
+
+/** The way from the middle of a globe to a place on it. */
+export function outOf(lat: number, lon: number, body: Quaternion): Vector3 {
+  const [a, o] = [(lat * Math.PI) / 180, (lon * Math.PI) / 180];
+  return new Vector3(Math.cos(a) * Math.cos(o), Math.sin(a), -Math.cos(a) * Math.sin(o)).applyQuaternion(body);
 }
 
 /** How a globe has to stand so that the place at `lat`, `lon` (degrees) points to `up`, with `north` to its north: the ground you leave then lies right below you. */

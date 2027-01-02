@@ -105,6 +105,8 @@ void main() {
   float spot = a2 / (3.1416 * sq(nh * nh * (a2 - 1.0) + 1.0)) * nl;
   vec3 f0 = mix(vec3(0.04), col, metal), f = f0 + (max(vec3(1.0 - rough), f0) - f0) * fr;
   vec3 c = col * (1.0 - metal) * lightOn(n_, vOpen) + f * (mirrored(r, rough) * vOpen + uSunColor * min(spot, 5.0));
+  // a little light of its own along the edges, or it would be lost before the black
+  c += (col * 0.05 + vec3(0.1, 0.12, 0.155) * pow(1.0 - nv, 2.5)) * vOpen;
   c += lacquer * (0.04 + 0.5 * fr) * (mirrored(r, 0.1) + uSunColor * smoothstep(0.985, 0.999, dot(r, uSun)) * 4.0);
   // engine light on what is near it
   vec3 to = (vO - vec3(eng.xy, eng.z + 0.6 * eng.w)) / max(eng.w / 0.37, 0.5);

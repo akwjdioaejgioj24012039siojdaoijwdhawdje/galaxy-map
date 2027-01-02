@@ -1056,8 +1056,11 @@ void main() {
     float low = down > 0.0 ? sqrt(max(dot(eye, eye) - down * down, 0.0)) - 1.0 : high;
     // white where it is thick, blue above, and soon black
     float thin = 0.85 * exp(-max(low, 0.0) / 0.0042) + 0.28 * exp(-max(low, 0.0) / mix(0.009, 0.013, smoothstep(0.01, 0.08, high)));
+    // from just above it, up into the black there is hardly any left: the same fall as in the sky over the ground
+    float up = exp(-13.0 * max(0.0, -down / length(eye)));
+    thin *= up;
     glow = mix(glow, thin, close);
-    white = 0.6 * close * exp(-max(low, 0.0) / 0.003);
+    white = 0.6 * close * up * exp(-max(low, 0.0) / 0.003);
   }
   float day = smoothstep(-0.35, 0.45, dot(N, normalize(uLightDir)));
   vec3 col = mix(uAtm, vec3(max(uAtm.r, max(uAtm.g, uAtm.b))), white) * uLightColor * glow * day * uAtmStrength;

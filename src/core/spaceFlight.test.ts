@@ -1,7 +1,15 @@
 import { Quaternion, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
-import { aimOf, dirOf, evening, facing, flyingTime, inLight, landfall, leanOf, levelling, moonAt, pullOf, shipSpeed, standing, steepest, turnFor, waiting, wayRound } from './spaceFlight';
+import { aimOf, boosted, dirOf, evening, facing, flyingTime, inLight, landfall, leanOf, levelling, moonAt, pullOf, shipSpeed, standing, steepest, turnFor, waiting, wayRound } from './spaceFlight';
 import { craftWay, trueWay } from './scale';
+
+describe('boost', () => {
+  it('helps a lot near a world, less in the open, and never less than nothing', () => {
+    expect(boosted(0, 1)).toBe(1);
+    expect(boosted(1, 0.1)).toBeCloseTo(2.5);
+    expect(boosted(1, 30)).toBeCloseTo(1.5);
+  });
+});
 
 describe('flying between the ground and space', () => {
   it('goes slowly close to a world and fast far from it', () => {

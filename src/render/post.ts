@@ -14,6 +14,8 @@ export interface Look {
   points: boolean;
   /** 0..1: how much stronger the contrast is */
   contrast: number;
+  /** 0..1: how far faint things sink into black; bright ones stay as they are */
+  deep: number;
   /** smooth the edges of solid things (points of light don't need it) */
   smooth: boolean;
   /** what dark and bright parts are multiplied by */
@@ -59,13 +61,19 @@ export interface Motion {
   keep: number;
 }
 export const LOOKS = {
-  galaxy: { glow: 1.1, from: 0.2, points: true, contrast: 0.06, smooth: false, shade: [0.95, 0.99, 1.08], light: [1.01, 1, 0.98], vivid: 0.24, calm: 0 },
-  space: { glow: 0.8, from: 0.62, points: false, contrast: 0.2, smooth: true, shade: [0.92, 0.99, 1.1], light: [1.04, 1.01, 0.96], vivid: 0.18, calm: 0 },
+  galaxy: { glow: 1.1, from: 0.2, points: true, contrast: 0.06, deep: 0.7, smooth: false, shade: [0.95, 0.99, 1.08], light: [1.01, 1, 0.98], vivid: 0.24, calm: 0 },
+  space: { glow: 0.8, from: 0.62, points: false, contrast: 0.2, deep: 0.5, smooth: true, shade: [0.92, 0.99, 1.1], light: [1.04, 1.01, 0.96], vivid: 0.18, calm: 0 },
   /** Earth: closer to a photograph, without a tint of its own */
-  earth: { glow: 0.45, from: 0.85, points: false, contrast: 0.2, smooth: true, shade: [0.97, 0.995, 1.035], light: [1.005, 1, 0.985], vivid: -0.1, calm: 0.3 },
-  ground: { glow: 0.5, from: 0.8, points: false, contrast: 0.3, smooth: true, shade: [0.9, 0.99, 1.14], light: [1.06, 1.01, 0.93], vivid: 0.08, calm: 0.45 },
+  earth: { glow: 0.45, from: 0.85, points: false, contrast: 0.2, deep: 0, smooth: true, shade: [0.97, 0.995, 1.035], light: [1.005, 1, 0.985], vivid: -0.1, calm: 0.3 },
+  ground: { glow: 0.5, from: 0.8, points: false, contrast: 0.3, deep: 0, smooth: true, shade: [0.9, 0.99, 1.14], light: [1.06, 1.01, 0.93], vivid: 0.08, calm: 0.45 },
 } as const satisfies Record<string, Look>;
 export type LookName = keyof typeof LOOKS;
+/** A look on its way to another one, so that nothing changes where one place meets the next. */
+export function blend(a: Look, b: Look, k: number): Look {
+  const m = (x: number, y: number): number => x + (y - x) * k;
+  const m3 = (x: Look['shade'], y: Look['shade']): Look['shade'] => [m(x[0], y[0]), m(x[1], y[1]), m(x[2], y[2])];
+  return { glow: m(a.glow, b.glow), from: m(a.from, b.from), points: a.points, contrast: m(a.contrast, b.contrast), deep: m(a.deep, b.deep), smooth: a.smooth, shade: m3(a.shade, b.shade), light: m3(a.light, b.light), vivid: m(a.vivid, b.vivid), calm: m(a.calm, b.calm) };
+}
 
 /** Smallest picture of the glow: each is half the size of the one before, starting at a quarter. */
 export const STEPS = 5;
@@ -215,6 +223,7 @@ uniform sampler2D tMap;
 uniform sampler2D tGlow;
 uniform float uGlow;
 uniform float uContrast;
+uniform float uDeep;
 uniform vec3 uShade;
 uniform vec3 uLight;
 uniform float uVivid;
@@ -255,7 +264,7 @@ vec2 smear() {
 void main() {
   float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
   vec3 c = min(texture2D(tMap, vUv).rgb, 1.0);
-  if (uEdges > 0.0) c = min(even(c), 1.0);
+  if (uEdges > 0.0) c = mix(c, min(even(c), 1.0), uEdges);
   if (uSmear > 0.0) {
     vec2 v = smear();
     if (dot(v, v) > 4e-7) {
@@ -278,6 +287,9 @@ void main() {
   c = min(c, 1.0);
   // a film curve: dark parts sink a little, bright ones roll off softly
   c = mix(c, c * c * (3.0 - 2.0 * c), uContrast);
+  // like the eye on a clear night: what is faint sinks into black, what is bright stays. By the strongest colour, so that none turns into another
+  high = max(c.r, max(c.g, c.b));
+  c *= mix(1.0, (high + 0.004) / (high + 0.13 * (1.0 - high) + 0.004), uDeep);
   vec2 p = vUv - 0.5;
   c *= 1.0 - 0.32 * uContrast * smoothstep(0.12, 0.5, dot(p, p));
   gl_FragColor = vec4(c + (n - 0.5) / 255.0, 1.0);
@@ -314,7 +326,7 @@ export class Post {
   private readonly bright = pass(BRIGHT, { uFrom: { value: 1 }, uPoints: { value: 0 } });
   private readonly down = pass(DOWN);
   private readonly up = pass(UP, { uGain: { value: 1 } }, true);
-  private readonly finish = pass(FINISH, { tGlow: { value: null }, uGlow: { value: 1 }, uContrast: { value: 0 }, uShade: { value: null }, uLight: { value: null }, uVivid: { value: 0 }, uCalm: { value: 0 }, tShafts: { value: null }, uShafts: { value: 0 }, uSmear: { value: 0 }, uBack: { value: new Matrix3() }, uLens: { value: [1, 1, 0, 0] }, uRush: { value: 0 }, uKeep: { value: 0 }, uEdges: { value: 0 } });
+  private readonly finish = pass(FINISH, { tGlow: { value: null }, uGlow: { value: 1 }, uContrast: { value: 0 }, uDeep: { value: 0 }, uShade: { value: null }, uLight: { value: null }, uVivid: { value: 0 }, uCalm: { value: 0 }, tShafts: { value: null }, uShafts: { value: 0 }, uSmear: { value: 0 }, uBack: { value: new Matrix3() }, uLens: { value: [1, 1, 0, 0] }, uRush: { value: 0 }, uKeep: { value: 0 }, uEdges: { value: 0 } });
   private readonly shafts = pass(SHAFTS, { uSunAt: { value: new Vector2() }, uWide: { value: 1 }, uFade: { value: 1 } });
   private readonly focus = pass(FOCUS_F, { tDepth: { value: null }, uFocus: { value: new Vector2() }, uFar: { value: 1 }, uMost: { value: 0 }, uTaps: { value: 30 } }, false, FOCUS_V);
   private readonly size = new Vector2();
@@ -325,13 +337,13 @@ export class Post {
     this.scene.add(this.quad);
   }
 
-  /** Everything `draw` puts on the canvas, finished as `look` says. */
-  view(name: LookName, draw: () => void): void {
+  /** Everything `draw` puts on the canvas, finished as `look` says. `up`: 0..1, how near the edge of space it is seen from. */
+  view(name: LookName, draw: () => void, up = 0): void {
     const r = this.renderer;
     const lens = (name === 'ground' || name === 'earth') && this.lens && this.lens.blur > 0 ? this.lens : null;
-    const look: Look = LOOKS[name];
+    const look: Look = up > 0 ? blend(LOOKS[name], LOOKS.space, up) : LOOKS[name];
     const plain = this.level < 1 && !lens && !this.onRaw;
-    if ((plain && (!look.smooth || name === 'space')) || this.busy || r.getRenderTarget()) return draw();
+    if (this.busy || r.getRenderTarget()) return draw();
     this.sun = this.motion = this.mood = null;
     r.getDrawingBufferSize(this.size);
     this.fit(this.size.x, this.size.y, look.smooth && this.level > 1, !!lens);
@@ -356,8 +368,9 @@ export class Post {
     const u = this.finish.uniforms;
     u.tGlow.value = this.chain[0].texture;
     u.uGlow.value = plain ? 0 : look.glow;
-    u.uEdges.value = look.smooth && !this.smooth && name !== 'space' ? 1 : 0;
+    u.uEdges.value = look.smooth && !this.smooth && name !== 'space' ? 1 - up : 0;
     u.uContrast.value = look.contrast;
+    u.uDeep.value = look.deep;
     const mood = this.mood as Post['mood'];
     u.uShade.value = mood ? look.shade.map((v, i) => v * mood.shade[i]) : look.shade;
     u.uLight.value = mood ? look.light.map((v, i) => v * mood.light[i]) : look.light;

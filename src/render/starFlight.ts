@@ -1,5 +1,5 @@
 import { AdditiveBlending, BufferAttribute, DoubleSide, DynamicDrawUsage, InstancedBufferAttribute, InstancedBufferGeometry, InstancedMesh, Matrix4, Mesh, PerspectiveCamera, Quaternion, Scene, ShaderMaterial, Vector3, Vector4, type Color, type IUniform, type Object3D, type WebGLRenderer } from 'three';
-import { facing, FAMOUS, flyingTime, inLight, KINDS, leanOf, landfall, levelling, Lookout, looksLike, pullOf, evening, shipSpeed, steepest, waiting, wayRound } from '../core/spaceFlight';
+import { boosted, facing, FAMOUS, FASTEST, flyingTime, inLight, KINDS, leanOf, landfall, levelling, Lookout, looksLike, pullOf, evening, shipSpeed, starsSeen, steepest, straightUp, waiting, wayRound } from '../core/spaceFlight';
 import { trueWay } from '../core/scale';
 import { elementsAt, EARTH_KM, ownerName, placeOn, semiMajorKm, type Satellites } from '../data/satellites';
 import { CRAFT_M, type CraftModel } from '../data/spacecraft';
@@ -26,6 +26,8 @@ export interface StarHost {
   /** you were thrown out of a world */
   away(): void;
   worlds(): readonly World[];
+  /** the place on this world that you flew away from: the way to it from the middle, and its name */
+  left(key: string): { out: Vector3; name: string } | null;
   light(): Color;
   /** get a scene ready out of sight */
   warm(s: Scene): Promise<void>;
@@ -228,7 +230,7 @@ export class StarFlight {
     this.slip.append(this.word, ...this.lines, this.stopBtn);
     this.stick.append(el('i'));
     this.mark.append(el('span'));
-    this.ui.append(this.glow, ...this.worldSigns.map((s) => s.box), ...this.signs, this.mark, this.slip, this.fastBtn, this.stick);
+    this.ui.append(this.glow, this.leftSign, ...this.worldSigns.map((s) => s.box), ...this.signs, this.mark, this.slip, this.fastBtn, this.stick);
     this.ui.hidden = true;
     document.body.append(this.ui);
     this.fastBtn.addEventListener('pointerdown', (e) => {
@@ -326,7 +328,7 @@ export class StarFlight {
     this.q.copy(q).normalize();
     this.head.copy(this.q);
     this.coarse = matchMedia('(pointer: coarse)').matches;
-    Object.assign(this, { go: clamp(go, 0.25, 1), speed, lean: 0, jump: null, lock: null, warp: 0, even: 0, rolled, landReady: false, on: true, boost: 0, visit: 0, visiting: false, heat: 0, calm: 2, held: null, fast: false });
+    Object.assign(this, { go: clamp(go, 0.25, 1), speed, lean: 0, jump: null, lock: null, warp: 0, even: 0, rolled, landReady: false, on: true, boost: 0, visit: 0, visiting: false, rising: true, heat: 0, calm: 2, held: null, fast: false });
     this.rate.set(0, 0, 0);
     this.drag.x = this.drag.y = 0;
     this.drop();
@@ -494,11 +496,11 @@ export class StarFlight {
     this.lean += (swing - this.lean) * (1 - Math.exp(-dt * 4));
     // --- the way ---
     const meet = this.met && !this.visiting ? 0.1 + 0.9 * smooth(260, 1000, this.met.at.length()) : this.visiting ? 0 : 1;
-    const goal = this.go * this.top(worlds, sun) * (1 + 1.5 * this.boost) * (0.7 + 0.3 * ship.speed) * meet;
+    const goal = Math.min(FASTEST, this.go * this.top(worlds, sun) * boosted(this.boost, this.gap) * (0.7 + 0.3 * ship.speed)) * meet;
     const was = this.speed;
     this.speed += (goal - this.speed) * (1 - Math.exp(-dt * (goal < this.speed ? 9 : 2.2)));
     // close to a world the ship gathers speed little by little, so that you see it grow small below you
-    if (this.near) this.speed = Math.min(this.speed, Math.max(was, this.near.size * 0.003) * Math.exp(dt * (0.6 * ship.pull * (1 + 0.8 * this.boost) + 2.5 * smooth(1.5, 6, this.gap))));
+    if (this.near) this.speed = Math.min(this.speed, Math.max(was, this.near.size * 0.003) * Math.exp(dt * (0.6 * ship.pull * (1 + 0.8 * this.boost) + 1.7 * smooth(1.5, 6, this.gap))));
     const before = this.pos.clone();
     const leaping = this.leaping(dt, worlds, sun);
     if (!leaping) {
@@ -507,6 +509,10 @@ export class StarFlight {
       const sink = step.dot(this.up);
       // the ground isn't there yet: fly along above it, and look down at it
       if (w?.solid && !w.barred && !this.landReady && sink < 0) step.addScaledVector(this.up, -sink * (1 - waiting(this.gap, this.low)));
+      // on the way out it goes up more than along, so that the place you leave doesn't slip away behind you
+      const rise = step.dot(this.up);
+      if (this.held && (rise < 0 || this.gap > 1.6)) this.rising = false; // in the first picture nothing is known about the world below yet
+      if (this.rising && this.held) step.addScaledVector(step.clone().addScaledVector(this.up, -rise), -straightUp(this.gap, this.low));
       // far outside the last planet the ship comes to rest, and you read why
       const out = this.pos.clone().normalize();
       const on = step.dot(out);
@@ -571,7 +577,10 @@ export class StarFlight {
   private starSize = 0.1;
   private plan(j: NonNullable<StarFlight['jump']>, w: World): void {
     // in front of it, a little to the side of its star, so that you see its day
-    const out = j.from.clone().sub(w.at).normalize().addScaledVector(w.at.clone().negate().normalize(), 0.35).normalize();
+    const toStar = w.at.clone().negate().normalize();
+    const left = this.host.left(w.key)?.out;
+    // or over the place that you left there, if it is day
+    const out = left && left.dot(toStar) > 0 ? left : j.from.clone().sub(w.at).normalize().addScaledVector(toStar, 0.35).normalize();
     j.to.copy(w.at).addScaledVector(out, w.size * (w.solid ? 3.1 : 3.9));
     const others = this.host.worlds().filter((q) => q.key !== w.key && q.key !== this.near?.key && q.kind === 'planet');
     j.ways = wayRound(j.from, j.to, this.near && this.near.key !== w.key && this.gap < 4 ? this.near : null, [{ at: new Vector3(), size: this.starSize }, ...others]);
@@ -677,6 +686,8 @@ export class StarFlight {
     if (this.pos.length() > EDGE) this.pos.setLength(EDGE);
   }
   private refused = '';
+  /** you have just left the ground below */
+  private rising = false;
   /** you have been told that this is the edge */
   private edged = false;
   /** how fast a world is throwing you out */
@@ -800,15 +811,17 @@ export class StarFlight {
     this.visit = 0;
     this.calm = 5;
   }
-  /** Is this place behind the world the ship is at? */
+  /** Is the middle of this world behind another one? */
   hides(at: Vector3): boolean {
-    const w = this.near;
-    if (!this.on || !w) return false;
+    if (!this.on) return false;
     const to = at.clone().sub(this.pos);
     const long = to.length();
-    const me = w.at.clone().sub(this.pos);
-    const along = me.dot(to.divideScalar(long));
-    return along > 0 && along < long - w.size * 0.5 && me.lengthSq() - along * along < w.size * w.size;
+    to.divideScalar(long);
+    const me = new Vector3();
+    return this.host.worlds().some((w) => {
+      const along = me.copy(w.at).sub(this.pos).dot(to);
+      return along > 0 && along < long - w.size * 0.5 && me.lengthSq() - along * along < w.size * w.size;
+    });
   }
   /** Stop beside the satellite that is near. */
   stopBeside(): void {
@@ -962,7 +975,7 @@ export class StarFlight {
   }
   /** How bright the stars look: next to a world in sunlight the eye hardly sees them. */
   get starlight(): number {
-    return 0.5 - 0.24 * this.daylight * (1 - smooth(0.3, 4, this.gap));
+    return starsSeen(this.daylight * (1 - smooth(0.3, 4, this.gap)));
   }
   /** 0 by night, 1 by day, where the ship is */
   get daylight(): number {
@@ -1067,7 +1080,7 @@ export class StarFlight {
       if (this.now - this.counted > 0.25 || this.timed !== l.key) {
         this.counted = this.now;
         this.timed = l.key;
-        const s = flyingTime(this.pos.distanceTo(l.at), l.size, Math.max(0.05, this.go) * (1 + 1.5 * this.boost) * (0.7 + 0.3 * this.ship.speed));
+        const s = flyingTime(this.pos.distanceTo(l.at), l.size, Math.max(0.05, this.go) * boosted(this.boost, 9) * (0.7 + 0.3 * this.ship.speed));
         this.toGo = `${farKm(this.way(l))}, about ${s < 99 ? `${Math.max(1, Math.round(s))} s` : `${Math.round(s / 60)} min`} away`;
       }
       this.put(this.lines[0], on ? farKm(this.way(l)) : this.toGo);
@@ -1090,7 +1103,7 @@ export class StarFlight {
   private timed = '';
   private toGo = '';
 
-  /** Names beside the worlds you can see, and arrows at the edge to those you can't. */
+  /** Names beside the worlds you can see, and beside the place that you left. */
   private pointOut(w: number, h: number): void {
     if (this.now - this.room.at > 0.5) {
       const upright = innerWidth <= 720;
@@ -1101,7 +1114,6 @@ export class StarFlight {
     }
     const { left, bottom } = this.room;
     const high = innerWidth <= 720 ? 54 : 6;
-    const [mx, my] = [(left + w) / 2, (h - bottom + high) / 2];
     const near = this.near;
     const family = near && this.gap < 12 ? `${near.key.split('/')[0]}/` : '-';
     const list = this.met || this.jump ? [] : this.host.worlds()
@@ -1110,7 +1122,6 @@ export class StarFlight {
       .sort((a, b) => Number(b.q.key === this.home) - Number(a.q.key === this.home) || a.far - b.far).slice(0, SIGNS);
     const taken: [number, number, number, number][] = [this.room.slip, ...this.room.hands];
     const v = new Vector3();
-    let arrows = 0;
     const half = Math.tan((this.lens.fov * Math.PI) / 360);
     const e = this.lens.projectionMatrix.elements; // it also holds how far the picture is moved for the sidebar
     this.worldSigns.forEach((sign, i) => {
@@ -1125,44 +1136,42 @@ export class StarFlight {
       const r = ((q.size / far) / half) * (h / 2);
       const off = !front || x < left + 8 || x > w - 8 || y < high || y > h - bottom - 8;
       if (q === near && r > 45) return hide(); // the card says it
-      if (off ? arrows >= 4 : this.hides(q.at)) return hide();
+      if (off || this.hides(q.at)) return hide();
       const name = q.name;
-      const text = `${name}|${off ? '' : farKm(this.way(q))}`;
+      const text = `${name}|${farKm(this.way(q))}`;
       if (sign.said !== text) {
         sign.said = text;
         sign.name.textContent = name;
         sign.far.textContent = text.slice(name.length + 1);
-        sign.far.hidden = off;
         sign.wide = 0;
       }
       sign.box.hidden = false;
       if (!sign.wide) [sign.wide, sign.tall] = [sign.box.offsetWidth, sign.box.offsetHeight];
-      let flip = false;
-      if (off) {
-        arrows++;
-        // for what is behind you the straight way on the screen points away from it
-        let [dx, dy] = [v.x, -v.y];
-        if (Math.hypot(dx, dy) < 1e-6) [dx, dy] = [1, 0];
-        const a = Math.atan2(dy, dx);
-        [x, y] = [mx + Math.cos(a) * ((w - left) / 2 - 20), my + Math.sin(a) * ((h - bottom - high) / 2 - 14)];
-        flip = Math.cos(a) > 0;
-        sign.box.style.setProperty('--turn', `${a}rad`);
-      } else if (r > 7) x += Math.min(r, h) * 0.72 + 6;
-      sign.box.classList.toggle('off', off);
-      sign.box.classList.toggle('left', flip);
-      sign.box.classList.toggle('big', !off && r > 7);
-      const edge = off ? 8 : 5;
-      const bx = clamp(flip ? x - sign.wide + edge : x - edge, left + 4, w - sign.wide - 22);
-      let by = clamp(y - (off ? sign.tall / 2 : 9), high, h - bottom - sign.tall - 4);
-      const clash = (): [number, number, number, number] | undefined => taken.find((t) => bx < t[2] + 4 && bx + sign.wide > t[0] - 4 && by < t[3] + 2 && by + sign.tall > t[1] - 2);
-      // an arrow moves on to the next free place, toward the middle
-      for (let k = 0, t = clash(); off && t && k < 5; k++, t = clash()) by = by < my ? t[3] + 4 : t[1] - sign.tall - 4;
-      if (clash()) return hide();
+      if (r > 7) x += Math.min(r, h) * (r > 40 ? 1.04 : 0.72) + 6; // beside a large disc, not on it
+      sign.box.classList.toggle('big', r > 7);
+      const bx = clamp(x - 5, left + 4, w - sign.wide - 22);
+      const by = clamp(y - 9, high, h - bottom - sign.tall - 4);
+      if (taken.some((t) => bx < t[2] + 4 && bx + sign.wide > t[0] - 4 && by < t[3] + 2 && by + sign.tall > t[1] - 2)) return hide();
       const mine: [number, number, number, number] = [bx, by, bx + sign.wide, by + sign.tall];
       taken.push(mine);
       sign.box.style.transform = `translate(${bx.toFixed(1)}px, ${by.toFixed(1)}px)`;
     });
+    // --- the place you left, on the globe below ---
+    const place = near && this.gap < 9 && !this.met && !this.jump ? this.host.left(near.key) : null;
+    const dot = this.leftSign;
+    dot.hidden = true;
+    if (!near || !place) return;
+    v.copy(near.at).addScaledVector(place.out, near.size).sub(this.pos);
+    if (v.dot(place.out) > -0.06 * v.length()) return; // round the other side
+    v.applyMatrix4(this.turned);
+    if (v.z > -1e-6) return;
+    const [x, y] = [(0.5 + 0.5 * ((e[0] * v.x) / -v.z - e[8])) * w, (0.5 - 0.5 * ((e[5] * v.y) / -v.z - e[9])) * h];
+    if (x < left + 8 || x > w - 60 || y < high || y > h - bottom - 12) return;
+    dot.hidden = false;
+    if (dot.textContent !== place.name) dot.textContent = place.name;
+    dot.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
   }
+  private readonly leftSign = el('div', 'sat-sign');
   private readonly turned = new Matrix4();
 
   private signsOn(camera: PerspectiveCamera): void {

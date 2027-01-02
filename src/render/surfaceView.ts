@@ -82,7 +82,7 @@ import { LiveTowns } from '../live/liveTowns';
 import { lookOf } from '../live/lands';
 import { bearing, distance, type EarthMap, type Geo, placesNear, type Patch } from '../data/earth';
 import { far, type Seen } from '../ui/flightHud';
-import { aimOf } from '../core/spaceFlight';
+import { aimOf, starsSeen } from '../core/spaceFlight';
 import { covered, ECLIPSE_S, ECLIPSE_STAGES, MOON_SIZE, moonPath } from '../core/eclipse';
 import type { SkyGuide } from '../data/nightSky';
 import { SkyLabels } from '../ui/skyLabels';
@@ -455,6 +455,7 @@ export class SurfaceView {
       uGeo: { value: new Vector4() },
       uTowns: { value: Array.from({ length: 16 }, () => new Vector4()) },
       uDip: { value: 0 },
+      uStarsUp: { value: new Vector2() },
       uLive: { value: null },
       uLiveAt: { value: Array.from({ length: 4 }, () => new Vector4()) },
     };
@@ -677,6 +678,8 @@ export class SurfaceView {
     if (earth) this.sky.add(stationInSky(mat(STATION_V, STATION_F, { uniforms: { uSun: u.uSun, uHigh: this.stationHigh, uRight: { value: new Vector3() }, uBack: { value: new Vector3() } }, transparent: true, depthWrite: false, depthTest: false })));
 
     this.flight = null; // the one over other land
+    this.exit = null;
+    this.exitAt = 0;
     this.tilt = 0;
     this.pole.set(0, 1, 0).applyQuaternion(l.body.getWorldQuaternion(new Quaternion())).normalize();
     if (l.guide?.sight) {
@@ -1103,6 +1106,7 @@ export class SurfaceView {
     this.follow(eye.x, eye.z);
     const fall = Math.sqrt(4 * up * (u.uBend.value as number));
     u.uDip.value = ((0.85 + 0.14 * smooth(1500, 16000, up)) * fall) / Math.hypot(1, fall);
+    (u.uStarsUp.value as Vector2).set(starsSeen(smooth(-0.12, 0.25, (u.uSun.value as Vector3).y)), this.aboard ? smooth(0.2, 1, flight.height / flight.ceiling) : 0);
     this.ask(eye, up);
     for (const h of [this.houses, this.suburbs]) h?.update(eye.x, eye.z, up, this.share);
     this.skyline?.update(eye.x, eye.z, up, this.share, live?.ready && up < 2600 ? FAR_TOWNS : this.houses!.reach, -(this.aboard ? flight.lookYaw : this.yaw));
@@ -1319,6 +1323,11 @@ export class SurfaceView {
     liquid.visible = true;
     if (deck) deck.visible = !!above;
     u.uReflects.value = 1 - smooth(300, 500, up);
+  }
+
+  /** 0 in the air, 1 where space begins: there it has to look as it does out there. */
+  get nearSpace(): number {
+    return this.landing ? (this.u.uStarsUp.value as Vector2).y : 0;
   }
 
   /** For the finishing touches: where the sun is, what smears, and the mood of the light. */
@@ -1945,6 +1954,7 @@ export class SurfaceView {
     // the sun stands where it stood: it has already come along on the way here
     this.hour = o.hour;
     this.tilt = o.tilt;
+    this.exit = o.exit;
     this.aside = o.aside;
     // and the moons stay where they stood
     this.bodies.forEach((b, i) => o.bodies[i] && b.dir.copy(o.bodies[i].dir));
@@ -2364,8 +2374,26 @@ export class SurfaceView {
     this.saidUntil = performance.now() + 4000;
   }
 
+  /** Where you were last near the ground, for when you leave: that is the place you come from. */
+  exit: { at: Geo; name: string; low: boolean } | null = null;
+  private exitAt = 0;
+  private noteExit(f: Flight): void {
+    const { round, world } = this;
+    if (!round || !world || performance.now() - this.exitAt < 700) return;
+    this.exitAt = performance.now();
+    const at = round.geo(f.x, f.z);
+    const low = f.height < 12000;
+    if (this.exit?.low && !low && distance(at, this.exit.at, round.patch.r) < 250_000) return;
+    // a big town a little way off says more than the village below
+    const weight = (t: { town: { radius: number }; far: number }): number => t.town.radius / (1 + t.far / 15000);
+    const town = this.earth?.map.towns(at, 80_000).sort((a, b) => weight(b) - weight(a))[0]?.town.name;
+    const site = town ? undefined : WORLD_PLACES[world].map((q) => ({ q, d: distance(at, q, round.patch.r) })).sort((a, b) => a.d - b.d)[0];
+    this.exit = { at, low, name: town ?? (site && site.d < 150_000 ? site.q.name : 'You left here') };
+  }
+
   private tellFlight(): void {
     const f = this.flight!;
+    this.noteExit(f);
     if (!this.shipLine || performance.now() < this.saidUntil) return;
     const h = Math.max(0, f.height);
     if (this.placeList && performance.now() - this.listedAt > 2000) this.listPlaces();

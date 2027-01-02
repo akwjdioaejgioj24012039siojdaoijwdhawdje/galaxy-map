@@ -44,7 +44,7 @@ import { PlanetObject } from './planetMaterial';
 import { BattleView, type Noise } from './battle';
 import { Cruise } from './cruise';
 import { StarFlight, type Sky, type World } from './starFlight';
-import { dipOf, facing, moonAt, standing, turnFor } from '../core/spaceFlight';
+import { dipOf, facing, moonAt, outOf, standing, turnFor } from '../core/spaceFlight';
 import { earthTurn, loadSatellites, sunAt, type Satellites } from '../data/satellites';
 import { SatelliteLayer } from './satelliteLayer';
 import { sunFrame } from './earthClock';
@@ -559,6 +559,7 @@ export class SystemView {
       warm: (o) => this.warm(o),
       mirror: () => mirrorSpace(host.renderer, () => host.skyFrom(this.site)),
       pulls: mousePulls,
+      left: (key) => this.leftAt(key),
     });
     this.surface.onSpace = () => this.skyward();
     this.objectView = new ObjectView(host.renderer, this.camera, () => this.back());
@@ -732,6 +733,15 @@ export class SystemView {
     return mix([t.x / top, t.y / top, t.z / top], 0.3).map((v) => v * 0.8);
   }
 
+  /** the place on each world that you flew away from */
+  private readonly left = new Map<string, { at: Geo; name: string }>();
+  /** That place as it stands now: the way to it from the middle of its world. */
+  private leftAt(key: string): { out: Vector3; name: string } | null {
+    const l = this.left.get(key);
+    const me = l && this.targets.find((t) => `${t.slot}/${t.moon}` === key);
+    return me ? { out: outOf(l.at.lat, l.at.lon, me.obj.body.getWorldQuaternion(new Quaternion())), name: l.name } : null;
+  }
+
   /** From the air into space, still flying: the globe lies below where the ground was. */
   private rise(): void {
     const s = this.slots[this.selected];
@@ -805,6 +815,7 @@ export class SystemView {
   async flyShip(): Promise<void> {
     if (this.busy || this.flying || !this.slots.length) return;
     const mine = this.slots[this.selected];
+    const moon = this.selectedMoon;
     if (this.mode === 'planet') await this.leavePlanet();
     if (this.mode !== 'system' || !this.controls || this.busy) return;
     const big = this.slots.filter((s) => !s.p.small);
@@ -829,10 +840,38 @@ export class SystemView {
     const way = new Vector3(0, 1, 0).cross(up).normalize().addScaledVector(up, -0.2).normalize();
     this.survey();
     this.ship.home = `${this.slots.indexOf(s)}/`;
-    this.ship.start(at.clone().addScaledVector(up, s.size * (isBarred(s.p) ? 2.6 : 1.35)), facing(way, up), 0.35);
+    const from = s === mine ? this.worlds_.find((w) => w.key === `${this.slots.indexOf(s)}/${moon}`) : undefined;
+    const back = from && this.turnToLight(s, from);
+    if (from && back) {
+      // over the place where you were before, which lies ahead of you
+      this.ship.home = from.key;
+      const side = new Vector3(0, 1, 0).cross(back).normalize();
+      const over = back.clone().applyAxisAngle(side, 0.4);
+      const here = from.at.clone().addScaledVector(over, from.size * 1.6);
+      this.ship.start(here, facing(from.at.clone().addScaledVector(back, from.size).sub(here).normalize(), over), 0.35);
+    } else this.ship.start(at.clone().addScaledVector(up, s.size * (isBarred(s.p) ? 2.6 : 1.35)), facing(way, up), 0.35);
     this.shift.w = 0;
     this.draw(0);
     this.fade.release(1, 900);
+  }
+
+  /** The way to the place on this world that you left, with the globe turned so that it is day there; null when there is none. */
+  private turnToLight(s: PlanetSlot, w: World): Vector3 | null {
+    if (s.p.name === 'Earth') this.earthNow(s);
+    const out = this.leftAt(w.key)?.out;
+    if (!out) return null;
+    const sun = w.at.clone().negate().normalize();
+    if (out.dot(sun) > 0.25) return out;
+    if (w.kind === 'moon' || !(s.obj instanceof PlanetObject)) return null;
+    const pole = new Vector3(0, 1, 0).applyQuaternion(s.obj.body.getWorldQuaternion(new Quaternion()));
+    const flat = (v: Vector3): Vector3 => v.clone().addScaledVector(pole, -v.dot(pole));
+    const [a, b] = [flat(out), flat(sun)];
+    const by = Math.atan2(a.clone().cross(b).dot(pole), a.dot(b)) - 0.6;
+    if (s.p.name === 'Earth') {
+      this.earthLean.setFromAxisAngle(pole, by);
+      this.earthNow(s);
+    } else s.obj.spin += by;
+    return out.applyAxisAngle(pole, by);
   }
 
   private endShip(): void {
@@ -2051,7 +2090,7 @@ export class SystemView {
     this.host.post.view(this.mode === 'surface' ? (this.surface.onEarth ? 'earth' : 'ground') : 'space', () => {
       this.drawView(dt);
       this.finish();
-    });
+    }, this.mode === 'surface' ? this.surface.nearSpace : 0);
   }
 
   /** Tell the finishing touches where the sun is and what moves. */
@@ -2077,6 +2116,7 @@ export class SystemView {
     if (this.mode === 'surface') {
       this.onRumble?.(0, 0);
       this.surface.frame(dt, this.time, size.x, size.y);
+      if (this.surface.exit) this.left.set(`${this.selected}/${this.selectedMoon}`, this.surface.exit);
       return;
     }
     if (this.ship.on) this.onRumble?.(this.ship.power, this.ship.nearness);
@@ -2657,7 +2697,9 @@ export class SystemView {
     // seen from low down the whole belt lies in one narrow band, so each rock is fainter there
     const away = this.camera.position.length();
     const steep = between(Math.abs(this.camera.position.y) / away, 0.04, 0.45);
-    this.belts?.update(this.simDays, this.seen * Math.min(1, this.overview / away) ** 1.5 * (0.35 + 0.65 * steep));
+    // beside a world the sky has to be the one you saw from its air: no rocks in front of the stars
+    const open = this.ship.on ? between(this.ship.gap, 1, 9) : 1;
+    this.belts?.update(this.simDays, open * this.seen * Math.min(1, this.overview / away) ** 1.5 * (0.35 + 0.65 * steep));
     let moon = 0;
     const home = this.slots.find((s) => s.p.name === 'Earth');
     const earth = home?.obj.group.position;

@@ -77,6 +77,7 @@ export const STARS_F = /* glsl */ `
 precision highp sampler3D;
 uniform samplerCube uSky;
 uniform mat3 uToScene;
+uniform vec2 uStarsUp; // how bright the stars are in space, and how near it is
 varying vec3 vDir;
 ${AIR}
 void main() {
@@ -84,8 +85,9 @@ void main() {
   float seen = 1.0 - clamp(uDensity * 2.4, 0.0, 1.0) * smoothstep(-0.32, -0.02, uSun.y) * mix(0.72, 1.0, pow(uDim, 0.3));
   seen *= (1.0 - 0.92 * step(0.99, uClouds)) * (1.0 - smoothstep(0.76, 0.9, uClouds) * step(uClouds, 0.988) * smoothstep(0.1, 0.5, uDensity));
   // high up by day the eye is used to the sunlit ground: few stars show
-  seen *= 1.0 - 0.72 * smoothstep(-0.12, 0.1, uSun.y) * step(0.05, uVeil);
-  vec3 col = textureCube(uSky, uToScene * d).rgb * 0.9 * seen;
+  float bright = 0.9 * (1.0 - 0.72 * smoothstep(-0.12, 0.1, uSun.y) * step(0.05, uVeil));
+  // at the edge of space they are what they will be out there
+  vec3 col = textureCube(uSky, uToScene * d).rgb * mix(bright, uStarsUp.x, uStarsUp.y) * seen;
   gl_FragColor = vec4(col, 1.0);
 }
 `;
