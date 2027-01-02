@@ -3187,7 +3187,7 @@ export class SurfaceView {
       picture.alt = '';
       text.append(picture, el('b', '', d.name));
       const bar = el('i');
-      bar.style.setProperty('--speed', String(d.speed / 2.2));
+      bar.style.setProperty('--speed', String(Math.min(1, d.speed / 2.2)));
       text.append(bar);
       label.append(input, text);
       box.append(label);

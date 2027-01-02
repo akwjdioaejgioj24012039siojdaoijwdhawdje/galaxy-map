@@ -70,7 +70,7 @@ import { loadGlobe } from '../data/globe';
 import { GLOBES, type GlobeName } from '../live/globes';
 import { liveGlobe } from '../live/liveMap';
 import { earthMap, loadEarth, Patch, type Geo } from '../data/earth';
-import { compileAhead, drawAhead } from './readiness';
+import { compileAhead, drawAhead, likeScreen } from './readiness';
 import { live } from '../live/liveMap';
 import { EarthFlight } from './earthFlight';
 import { GO_AWAY, isBarred } from '../gen/hidden';
@@ -1359,7 +1359,7 @@ export class SystemView {
         await next.compile();
         told(0.5);
         await next.warm((k) => told(0.5 + 0.3 * k));
-        const tiny = new WebGLRenderTarget(64, 36);
+        const tiny = likeScreen(64, 36);
         try {
           await next.rehearse(still, (dt, whole) => {
             if (whole) return this.host.post.view(next.onEarth ? 'earth' : 'ground', () => (next.frame(dt, this.time, 64, 36), next.finish(this.host.post)));

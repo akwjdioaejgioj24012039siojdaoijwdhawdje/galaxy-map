@@ -493,7 +493,7 @@ export class Post {
 
 /** three.js writes screen colours only to the canvas, and to targets it takes for a headset's. All shaders here are made for
  *  screen colours. `deep`: 16 bits for each, which also hold what is brighter than white. */
-function screenColours(t: WebGLRenderTarget, deep: boolean): void {
+export function screenColours(t: WebGLRenderTarget, deep: boolean): void {
   if (deep) t.texture.type = HalfFloatType;
   t.texture.internalFormat = deep ? 'RGBA16F' : 'RGBA8'; // no conversion on the way in or out
   (t as { isXRRenderTarget?: boolean }).isXRRenderTarget = true;

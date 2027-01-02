@@ -1,4 +1,5 @@
-import { HalfFloatType, WebGLRenderTarget, type BufferAttribute, type Camera, type Material, type Mesh, type Object3D, type Scene, type WebGLProgram, type WebGLRenderer } from 'three';
+import { SRGBColorSpace, WebGLRenderTarget, type BufferAttribute, type Camera, type Material, type Mesh, type Object3D, type Scene, type WebGLProgram, type WebGLRenderer } from 'three';
+import { screenColours } from './post';
 
 /** Getting things onto the graphics card before they are needed, a little in each frame. */
 
@@ -39,11 +40,18 @@ export function nextStep(all: readonly { bytes: number; fresh: unknown }[], i: n
   return n;
 }
 
+/** A tiny picture of the same kind as the real one. With any other kind three builds every shader once more in mid-flight. */
+export function likeScreen(w: number, h: number): WebGLRenderTarget {
+  const t = new WebGLRenderTarget(w, h, { colorSpace: SRGBColorSpace });
+  screenColours(t, false);
+  return t;
+}
+
 /** Draws all of a scene into a tiny picture, a few things in each frame. `go`: false to stop. */
 export async function drawAhead(r: WebGLRenderer, scene: Scene, camera: Camera, go: () => boolean = () => true, tell?: (share: number) => void): Promise<void> {
   const all: Object3D[] = [];
   scene.traverseVisible((o) => void (((o as Mesh).isMesh || (o as unknown as { isPoints?: boolean }).isPoints || (o as unknown as { isLine?: boolean }).isLine) && all.push(o)));
-  const tiny = new WebGLRenderTarget(4, 4, { type: HalfFloatType });
+  const tiny = likeScreen(4, 4);
   const shown = all.map((m) => m.frustumCulled);
   const sent = new Set<unknown>();
   const program = (o: Object3D): WebGLProgram | undefined => {
@@ -94,7 +102,7 @@ let small: WebGLRenderTarget | null = null;
 /** Build the shaders of a scene for where it is really drawn: into the picture that gets its finishing touches. For the canvas itself three makes others,
  *  and then the right ones are built again in the middle of the flight. */
 export function compileAhead(r: WebGLRenderer, scene: Scene, camera: Camera): Promise<unknown> {
-  small ??= new WebGLRenderTarget(1, 1, { type: HalfFloatType });
+  small ??= likeScreen(1, 1);
   const into = r.getRenderTarget();
   r.setRenderTarget(small);
   try {
