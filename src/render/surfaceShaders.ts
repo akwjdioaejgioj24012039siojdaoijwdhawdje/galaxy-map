@@ -99,6 +99,7 @@ uniform sampler3D uNoise;
 uniform float uTime;
 uniform vec3 uBolt; // way to the lightning (x, z) and its shape
 uniform vec4 uMoonAt; // the Moon before the Sun, and how large; 0: no eclipse
+uniform vec4 uBefore; // the world that stands before the sun, and how large; 0: none
 uniform vec3 uStarlight; // the sun's own colour, which no eclipse changes
 uniform float uStorm;
 uniform vec4 uBigMoon; // the largest thing up there, and how large
@@ -121,6 +122,7 @@ void main() {
   float redden = uDensity * exp(-max(uSun.y, 0.0) * 9.0);
   vec3 sunCol = mix(hot, hot * vec3(1.0, 0.62, 0.32), redden * 0.8);
   vec3 sun = sunCol * disc * (0.75 + 0.5 * limb);
+  if (uBefore.w > 0.0) sun *= smoothstep(uBefore.w * 0.997, uBefore.w * 1.003, acos(clamp(dot(d, uBefore.xyz), -1.0, 1.0)));
   float g = max(ang - size, 0.0);
   float moon = 0.0;
   if (uMoonAt.w > 0.0) {

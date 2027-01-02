@@ -449,6 +449,7 @@ export class SurfaceView {
       uBolt: { value: new Vector3(1, 0, 0) },
       uDim: { value: 1 },
       uMoonAt: { value: new Vector4() },
+      uBefore: { value: new Vector4() },
       uBigMoon: { value: new Vector4(0, 1, 0, 0) },
       uStarlight: { value: new Color() },
       uUmbra: { value: new Vector4() },
@@ -1136,7 +1137,9 @@ export class SurfaceView {
     this.follow(eye.x, eye.z);
     const fall = Math.sqrt(4 * up * (u.uBend.value as number));
     u.uDip.value = ((0.85 + 0.14 * smooth(1500, 16000, up)) * fall) / Math.hypot(1, fall);
-    (u.uStarsUp.value as Vector2).set(starsSeen(smooth(-0.12, 0.25, (u.uSun.value as Vector3).y)), this.aboard ? smooth(0.2, 1, flight.height / flight.ceiling) : 0);
+    // without air the sky is the same from the ground on
+    const bare = (u.uVeil.value as number) < 0.05;
+    (u.uStarsUp.value as Vector2).set(starsSeen(bare ? 0 : smooth(-0.12, 0.25, (u.uSun.value as Vector3).y)), bare ? 1 : this.aboard ? smooth(0.2, 1, flight.height / flight.ceiling) : 0);
     this.ask(eye, up);
     for (const h of [this.houses, this.suburbs]) h?.update(eye.x, eye.z, up, this.share);
     this.skyline?.update(eye.x, eye.z, up, this.share, live?.ready && up < 2600 ? FAR_TOWNS : this.houses!.reach, -(this.aboard ? flight.lookYaw : this.yaw));
@@ -1196,6 +1199,7 @@ export class SurfaceView {
     if (!this.borrowed) for (const b of this.bodies) b.object.update(clock, time, 0);
     this.stationHigh.value = smooth(0.2 * H, 0.95 * H, flight.y);
     const s_ = this.station && this.stationSeen();
+    this.standBefore(s_?.up ? s_ : null);
     if (s_) {
       this.station!.visible = s_.up;
       hangStation(this.station!, s_.dir, s_.wide);
@@ -1670,6 +1674,7 @@ export class SurfaceView {
     const side = new Vector3(0, 1, 0).cross(sun).normalize().addScaledVector(new Vector3(0, 1, 0), -0.35).normalize();
     const over = new Vector3().crossVectors(sun, side).normalize();
     const at = sun.clone().addScaledVector(side, m.x * size).addScaledVector(over, m.y * size).normalize();
+    (u.uBefore.value as Vector4).w = 0;
     (u.uMoonAt.value as Vector4).set(at.x, at.y, at.z, size * MOON_SIZE);
     // the shadow comes over the hills from one side and leaves to the other
     const edge = (32 - this.eclipse) * 5200;
@@ -1758,6 +1763,28 @@ export class SurfaceView {
     }
     (this.u.uGlow.value as Color).setRGB(glow, glow, glow * 1.05);
     this.shadowKey = '';
+  }
+
+  /** No sunlight comes through a planet, a moon or the Death Star that stands before the sun. */
+  private standBefore(station: { dir: Vector3; wide: number } | null): void {
+    if (this.eclipse >= 0 || !this.landing) return;
+    const { u } = this;
+    const sun = u.uSun.value as Vector3;
+    const size = Math.max(u.uSunSize.value as number, 0.0011);
+    const block = (u.uBefore.value as Vector4).set(0, 0, 0, 0);
+    let open = 1;
+    const look = (dir: Vector3, wide: number): void => {
+      if (wide < size * 0.5) return;
+      const free = smooth(-size, size, Math.acos(Math.max(-1, Math.min(1, dir.dot(sun)))) - wide);
+      if (free >= open) return;
+      open = free;
+      block.set(dir.x, dir.y, dir.z, wide);
+    };
+    for (const b of this.bodies) if (b.object.group.visible) look(b.object.group.position.clone().normalize(), b.angle);
+    if (station) look(station.dir, station.wide);
+    const dim = open ** 0.42;
+    u.uDim.value = 0.006 + 0.994 * dim;
+    (u.uSunColor.value as Color).copy(this.landing.light).multiplyScalar(this.glare * dim);
   }
 
   /** What hangs round this world out in space hangs here too: places from its middle, in its radii, in the directions of the scene. */

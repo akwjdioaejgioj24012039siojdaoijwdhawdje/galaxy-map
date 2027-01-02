@@ -23,11 +23,7 @@ const ROWS: Row[] = [
   ['Naman', 71, 118, 33, 5750, 1.0, 4.8, 'G2V', 'Nearly a twin of the Sun, and nobody ever wrote it down.'],
   ['Ishaan', 57, 301, -41, 4900, 0.82, 6.0, 'K2V', 'A calm orange star that will outlive the Sun by billions of years.'],
   ['REDACTED', 93, 168, -9, 3650, 1.1, -1.2, 'M1III', '██████ ███ ████████ ██ █████.'],
-  ['Erythselis', 120, 254, 12, 3900, 1.6, -0.9, 'K9III', 'A swollen red giant. Its light falls on everything around it like embers.'],
-  ['mami', 82, 78, 6, 7600, 1.7, 2.2, 'A8V', 'Small name, bright star.'],
-  ['bill', 76, 334, 20, 5300, 0.9, 5.4, 'G9V', 'It has been here the whole time.'],
-  ['beny', 104, 15, 47, 6800, 1.45, 2.9, 'F2V', 'It stands high above the disc, with a good view of everybody else.'],
-  ['ragy', 110, 138, -52, 4300, 0.7, 7.1, 'K5V', 'You have to get far below the disc to run into this one.'],
+  ['Erythselis', 120, 254, 12, 3900, 1.6, -0.9, 'K9III', 'A swollen red giant. Its light falls on its four planets like embers.'],
   ['supremeblast211', 145, 190, -28, 16500, 4.8, -1.0, 'B5V', 'Hot, blue and burning through its fuel as fast as it can.'],
 ];
 
@@ -36,8 +32,19 @@ const place = (d: number, round: number, up: number): [number, number, number] =
   return [d * Math.cos(b) * Math.cos(a), d * Math.sin(b), -d * Math.cos(b) * Math.sin(a)];
 };
 
+/** The four round Erythselis: name, radius (Earths), mass (Earths), way from the star (AU), days for one round, temperature (K). */
+const FOUR: [string, number, number, number, number, number][] = [
+  ['beny', 0.9, 0.7, 2.05, 848, 560],
+  ['bill', 1.1, 1.3, 11.5, 11261, 380],
+  ['mami', 1.4, 2.6, 19.7, 25248, 290],
+  ['ragy', 1.0, 0.9, 57, 124262, 170],
+];
+
 /** Everyone gets a few planets. */
 function family(star: GenStar): GenPlanet[] {
+  if (star.name === 'Erythselis') return FOUR.map(([name, radiusE, massE, aAU, periodD, teqK]) => ({
+    name, radiusE, massE, aAU, periodD, teqK, ecc: 0.04, method: null, year: null, est: ['name', 'massE', 'radiusE', 'aAU', 'periodD', 'ecc', 'teqK'],
+  }));
   for (let k = 0; ; k++) {
     const ps = generatePlanets({ ...star, name: undefined, id: `${star.id}-${k}` });
     if (ps.length > 3) return ps.map((p, i) => ({ ...p, name: `${star.name} ${'bcdefghij'[i]}` }));
@@ -68,5 +75,8 @@ export function hiddenNamed(q: string): { star: GenStar; body?: string } | null 
   const name = q.trim().toLowerCase();
   if (name === BARRED.toLowerCase()) return { star: LAIR, body: BARRED };
   const star = found.find((s) => s.name!.toLowerCase() === name);
-  return star ? { star } : null;
+  if (star) return { star };
+  const of = found.find((s) => s.name === 'Erythselis')!;
+  const body = FOUR.find(([n]) => n === name)?.[0];
+  return body ? { star: of, body } : null;
 }

@@ -775,8 +775,7 @@ export class SystemView {
     if (lay && o) {
       // a moon keeps its face to its planet, so it goes to where on its path the sun stands over you as it did
       const noon = out.toStar.clone().applyQuaternion(lay);
-      const star = s.obj.group.position.clone().negate().applyQuaternion((s.p.name === 'Earth' ? MOON_PLANE : s.obj.group.quaternion).clone().invert());
-      o.phase = moonAt(star, Math.atan2(-noon.z, noon.x)) + this.time * o.rate;
+      this.moonTo(s, moon, Math.atan2(-noon.z, noon.x));
     }
     this.placePlanets(0);
     this.survey();
@@ -1052,6 +1051,13 @@ export class SystemView {
   }
 
   /** What hangs round this world now, as its ground has to show it: seen from its middle, in its radii. `turn`: from the directions out here to those of the ground. */
+  /** Where a planet or one of its moons is in the system. */
+  private placeOf(s: PlanetSlot, moon: string): Vector3 {
+    const o = moon && s.moons.find((m) => m.moon.name === moon);
+    if (!o) return s.obj.group.position.clone();
+    const a = o.phase - this.time * o.rate;
+    return new Vector3(Math.cos(a) * o.orbit, 0, Math.sin(a) * o.orbit).applyQuaternion(s.p.name === 'Earth' ? MOON_PLANE : s.obj.group.quaternion).multiplyScalar(s.size).add(s.obj.group.position);
+  }
   private hung(s: PlanetSlot, moon: string, turn = new Quaternion()): Hung {
     const all = new Map<string, { at: Vector3; size: number; toStar?: Vector3 }>();
     const earth = s.p.name === 'Earth';
@@ -1077,19 +1083,27 @@ export class SystemView {
     };
     const north = new Vector3(0, 1, 0);
     const pole = north.clone().applyQuaternion(moon ? (s.p.name === 'Earth' ? MOON_PLANE : s.obj.group.quaternion) : s.obj.body.getWorldQuaternion(new Quaternion()));
-    return frame(north.applyQuaternion(body.getWorldQuaternion(new Quaternion())), toStar).multiply(frame(pole, s.obj.group.position.clone().negate()).invert());
+    return frame(north.applyQuaternion(body.getWorldQuaternion(new Quaternion())), toStar).multiply(frame(pole, this.placeOf(s, moon).negate()).invert());
   }
 
   /** the meridian that the sun stands over on each world, as you left it (rad, east): one time of day for the ground and for space */
   private readonly clocks = new Map<string, number>();
+  /** Move a moon along its path to where the sun stands over this meridian (rad). It sees the sun a little to the side of where its planet does,
+   *  so this comes closer with each step. */
+  private moonTo(s: PlanetSlot, moon: string, lon: number): void {
+    const o = s.moons.find((m) => m.moon.name === moon)!;
+    const flat = (s.p.name === 'Earth' ? MOON_PLANE : s.obj.group.quaternion).clone().invert();
+    const star = s.obj.group.position.clone().negate();
+    for (let i = 0; i < 5; i++) {
+      o.phase = moonAt(star.applyQuaternion(flat), lon) + this.time * o.rate;
+      star.copy(this.placeOf(s, moon)).negate();
+    }
+  }
+
   /** Turn a world so that the sun stands over this meridian. */
   private setClock(s: PlanetSlot, moon: string, lon: number): void {
+    if (s.moons.some((m) => m.moon.name === moon)) return this.moonTo(s, moon, lon);
     const star = s.obj.group.position.clone().negate();
-    const o = s.moons.find((m) => m.moon.name === moon);
-    if (o) {
-      o.phase = moonAt(star.applyQuaternion((s.p.name === 'Earth' ? MOON_PLANE : s.obj.group.quaternion).clone().invert()), lon) + this.time * o.rate;
-      return;
-    }
     if (!(s.obj instanceof PlanetObject)) return;
     const now = this.geoBelow(s, '', star.clone().normalize());
     if (!now) return;
@@ -1117,7 +1131,7 @@ export class SystemView {
     const seen = this.around(s, moon);
     const star = this.slots.find((q) => q.p.small?.craft?.invented);
     const spot = seen && star && s.p.name === 'Earth' && !moon ? star.obj.group.position.clone().sub(at).divideScalar(s.size).applyQuaternion(seen.body.quaternion.clone().invert()) : null;
-    if (seen) next.face(seen.body.quaternion, s.obj.group.position.clone().negate().normalize(), from.clone().sub(at).normalize(), this.hung(s, moon), spot);
+    if (seen) next.face(seen.body.quaternion, this.placeOf(s, moon).negate().normalize(), from.clone().sub(at).normalize(), this.hung(s, moon), spot);
     ship.stop();
     if (this.swarm) this.swarm.group.visible = false;
     this.down = null;
@@ -1990,6 +2004,11 @@ export class SystemView {
       this.host.loadSky(this.site);
       await nextFrame();
       const au = p.small ? Math.hypot(...smallBodyAt(p.small, this.simDays)) : p.orbitKnown ? p.drawA : null;
+      if (globe && this.selectedMoon) {
+        // the moon goes to where its sun stands as it does here, or the other worlds would shift when you leave
+        const noon = toStar.clone().applyQuaternion(seen.body.getWorldQuaternion(new Quaternion()).invert());
+        this.moonTo(s, this.selectedMoon, this.clocks.get(`${this.selected}/${this.selectedMoon}`) ?? Math.atan2(-noon.z, noon.x));
+      }
       this.surface.open({ model: this.model, planet: p, moon, toStar, up, light: this.lightCol, body: seen.body, sky, au, hung: this.hung(s, this.selectedMoon, globe ? this.groundTurn(s, this.selectedMoon, seen.body, toStar) : undefined), clock: this.clocks.get(`${this.selected}/${this.selectedMoon}`), station: fromGround ? this.surface.stationSpot?.clone() : undefined, stars: this.host.skyFrom(this.site), guide: this.host.guide(this.site), byShip, city, earth, globe, toward, high: toward?.from?.up, beside });
       await this.surface.compile();
       this.spaceReady = null;

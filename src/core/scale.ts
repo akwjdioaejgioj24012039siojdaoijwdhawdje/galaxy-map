@@ -5,8 +5,10 @@ const BEND = 0.45;
 /** Drawn size of a world of `earths` Earth radii, with the Earth as 1. */
 export const worldSize = (earths: number): number => Math.max(1e-6, earths) ** BEND;
 
-/** Drawn distance of a moon from the middle of its planet, in the planet's radii as drawn. `real`: the true one, in true radii; `edge`: where the planet's rings end. */
-export const moonWay = (real: number, edge = 1): number => edge + 0.95 + (edge > 1.3 ? 0.42 : 0.52) * Math.log(Math.max(1, real / 2.5));
+/** Drawn distance of a moon from the middle of its planet, in the planet's radii as drawn. `real`: the true one, in true radii; `edge`: where the planet's rings end.
+ *  A moon as far off as ours gets extra room, or the two would fill each other's sky. */
+export const moonWay = (real: number, edge = 1): number => 
+  edge + 0.95 + (edge > 1.3 ? 0.42 : 0.52) * Math.log(Math.max(1, real / 2.5)) + (edge > 1.3 ? 0 : 1.5 * Math.log(Math.max(1, real / 30)));
 
 const LOW = 1.3;
 const TIGHT = 1.6;

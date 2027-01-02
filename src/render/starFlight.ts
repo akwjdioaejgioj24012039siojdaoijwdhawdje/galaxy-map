@@ -324,6 +324,7 @@ export class StarFlight {
 
   /** Take the ship at `at`, pointing as `q` says, already `speed` fast. */
   start(at: Vector3, q: Quaternion, go: number, rolled = 0, speed = 0): void {
+    this.fresh = true;
     this.pos.copy(at);
     this.q.copy(q).normalize();
     this.head.copy(this.q);
@@ -944,6 +945,8 @@ export class StarFlight {
       if (far < 0.05 || far > 1) continue;
       this.thread(a, a.clone().addScaledVector(vel, 0.03), glint, (0.3 + 0.3 * rush + 0.9 * warp) * (1 - far) * Math.min(1, far * 5) * Math.min(1, this.pace / 60 + warp), 0.07 + 0.17 * warp);
     }
+    if (w) this.airy += ((w.air ? 1 : 0) - this.airy) * (this.fresh ? 1 : 1 - Math.exp(-dt * 1.5));
+    this.fresh = false;
     // --- the air glows where the ship hits it ---
     const hot = w?.air && w.solid && this.forward.dot(this.up) < 0 ? (1 - smooth(this.low, this.low * 4, this.gap)) * smooth(0.1, 0.5, this.go) : 0;
     this.heat += (hot - this.heat) * (1 - Math.exp(-dt * 4));
@@ -976,9 +979,12 @@ export class StarFlight {
   get tilt(): number {
     return leanOf(this.q, this.up);
   }
+  /** 1 near a world with air, 0 near a bare one, where nothing dims the stars; changes slowly */
+  private airy = 1;
+  private fresh = true;
   /** How bright the stars look: next to a world in sunlight the eye hardly sees them. */
   get starlight(): number {
-    return starsSeen(this.daylight * (1 - smooth(0.3, 4, this.gap)));
+    return starsSeen(this.airy * this.daylight * (1 - smooth(0.3, 4, this.gap)));
   }
   /** 0 by night, 1 by day, where the ship is */
   get daylight(): number {
