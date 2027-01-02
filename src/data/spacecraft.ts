@@ -68,6 +68,8 @@ export const SPACECRAFT: readonly (SmallBody & { craft: CraftFacts })[] = [
 /** Somewhere a spacecraft has landed. */
 export interface Site {
   name: string;
+  /** what you find there when you go and look */
+  left?: string;
   lat: number;
   /** east */
   lon: number;
@@ -76,17 +78,17 @@ export interface Site {
 
 export const SITES: Record<string, readonly Site[]> = {
   Moon: [
-    { name: 'Apollo 11', lat: 0.67, lon: 23.47, about: 'Neil Armstrong and Buzz Aldrin walked here on 20 July 1969, the first people on another world.' },
-    { name: 'Apollo 12', lat: -3.01, lon: -23.42, about: 'November 1969. They landed within walking distance of Surveyor 3, a robot that had been there for two years, and brought pieces of it home.' },
-    { name: 'Apollo 14', lat: -3.65, lon: -17.47, about: 'February 1971. Alan Shepard hit two golf balls here. They’re still there.' },
-    { name: 'Apollo 15', lat: 26.13, lon: 3.63, about: 'July 1971, the first drive on the Moon. The car is still parked here.' },
-    { name: 'Apollo 16', lat: -8.97, lon: 15.5, about: 'April 1972, in the bright highlands. Charles Duke left a photo of his family on the ground.' },
-    { name: 'Apollo 17', lat: 20.19, lon: 30.77, about: 'December 1972. Nobody has walked on the Moon since.' },
-    { name: 'Luna 9', lat: 7.13, lon: -64.37, about: 'February 1966: the first soft landing on the Moon, and the first photos from its surface.' },
-    { name: 'Lunokhod 1', lat: 38.24, lon: -35.0, about: 'The first rover on another world, driven from Earth for ten months in 1970 and 1971.' },
-    { name: 'Chang’e 3', lat: 44.12, lon: -19.51, about: 'China’s first landing, in December 2013, with the rover Yutu.' },
-    { name: 'Chang’e 4', lat: -45.44, lon: 177.6, about: 'January 2019: the first landing on the far side of the Moon.' },
-    { name: 'Chang’e 6', lat: -41.64, lon: -153.99, about: 'June 2024: it brought the first stones from the far side back to Earth.' },
+    { name: 'Apollo 11', lat: 0.67416, lon: 23.47314, about: 'Neil Armstrong and Buzz Aldrin walked here on 20 July 1969, the first people on another world.', left: 'Only the lower half of the lander still stands here: the upper half took the crew back up. The flag fell over when they left.' },
+    { name: 'Apollo 12', lat: -3.01281, lon: -23.42157, about: 'November 1969. They landed within walking distance of Surveyor 3, a robot that had been there for two years, and brought pieces of it home.', left: 'Only the lower half of the lander still stands here: the upper half took the crew back up.' },
+    { name: 'Apollo 14', lat: -3.64589, lon: -17.47194, about: 'February 1971. Alan Shepard hit two golf balls here. They’re still there.', left: 'Only the lower half of the lander still stands here: the upper half took the crew back up.' },
+    { name: 'Apollo 15', lat: 26.13239, lon: 3.6333, about: 'July 1971, the first drive on the Moon. The car is still parked here.', left: 'Only the lower half of the lander still stands here: the upper half took the crew back up.' },
+    { name: 'Apollo 16', lat: -8.97344, lon: 15.50106, about: 'April 1972, in the bright highlands. Charles Duke left a photo of his family on the ground.', left: 'Only the lower half of the lander still stands here: the upper half took the crew back up.' },
+    { name: 'Apollo 17', lat: 20.19106, lon: 30.77228, about: 'December 1972. Nobody has walked on the Moon since.', left: 'Only the lower half of the lander still stands here: the upper half took the crew back up.' },
+    { name: 'Luna 9', lat: 7.13, lon: -64.37, about: 'February 1966: the first soft landing on the Moon, and the first photos from its surface.', left: 'Its exact spot isn’t known.' },
+    { name: 'Lunokhod 1', lat: 38.3152, lon: -35.0081, about: 'The first rover on another world, driven from Earth for ten months in 1970 and 1971.' },
+    { name: 'Chang’e 3', lat: 44.1214, lon: -19.5116, about: 'China’s first landing, in December 2013, with the rover Yutu.' },
+    { name: 'Chang’e 4', lat: -45.4446, lon: 177.5991, about: 'January 2019: the first landing on the far side of the Moon.' },
+    { name: 'Chang’e 6', lat: -41.64, lon: -153.99, about: 'June 2024: it brought the first stones from the far side back to Earth.', left: 'The lower half of the lander still stands here.' },
     { name: 'Chandrayaan-3', lat: -69.37, lon: 32.32, about: 'August 2023: India’s first landing, closer to the south pole than anyone before.' },
     { name: 'Blue Ghost', lat: 18.56, lon: 61.81, about: 'March 2025: the first fully successful landing by a company.' },
   ],
@@ -94,12 +96,12 @@ export const SITES: Record<string, readonly Site[]> = {
     { name: 'Viking 1', lat: 22.27, lon: -47.95, about: 'July 1976: the first lander to work on Mars for long. It lasted more than six years.' },
     { name: 'Viking 2', lat: 47.64, lon: 134.29, about: 'September 1976. In winter it photographed frost on the ground.' },
     { name: 'Pathfinder', lat: 19.13, lon: -33.22, about: 'July 1997. It carried Sojourner, the first rover on Mars, about as big as a microwave oven.' },
-    { name: 'Spirit', lat: -14.57, lon: 175.47, about: 'January 2004. Built for 90 days, it drove for six years until it got stuck in sand.' },
-    { name: 'Opportunity', lat: -1.95, lon: -5.53, about: 'January 2004. Built for 90 days, it lasted 14 years and drove 45 km, until a dust storm in 2018.' },
+    { name: 'Spirit', lat: -14.5684, lon: 175.4726, about: 'January 2004. Built for 90 days, it drove for six years until it got stuck in sand.', left: 'The model stands where it landed; the real one has driven on.' },
+    { name: 'Opportunity', lat: -1.9462, lon: -5.5266, about: 'January 2004. Built for 90 days, it lasted 14 years and drove 45 km, until a dust storm in 2018.', left: 'The model stands where it landed; the real one has driven on.' },
     { name: 'Phoenix', lat: 68.22, lon: -125.75, about: 'May 2008, near the north pole. It dug up ice and watched snow fall.' },
-    { name: 'Curiosity', lat: -4.59, lon: 137.44, about: 'August 2012. A rover as big as a car, climbing a mountain inside Gale Crater.' },
-    { name: 'InSight', lat: 4.5, lon: 135.62, about: 'November 2018. It listened to more than 1,300 marsquakes.' },
-    { name: 'Perseverance', lat: 18.44, lon: 77.45, about: 'February 2021, in an old river delta. It brought Ingenuity, the first helicopter to fly on another world.' },
-    { name: 'Zhurong', lat: 25.07, lon: 109.93, about: 'May 2021: China’s first rover on Mars. It worked for about a year.' },
+    { name: 'Curiosity', lat: -4.5895, lon: 137.4417, about: 'August 2012. A rover as big as a car, climbing a mountain inside Gale Crater.', left: 'The model stands where it landed; the real one has driven on.' },
+    { name: 'InSight', lat: 4.5024, lon: 135.6234, about: 'November 2018. It listened to more than 1,300 marsquakes.' },
+    { name: 'Perseverance', lat: 18.4447, lon: 77.4508, about: 'February 2021, in an old river delta. It brought Ingenuity, the first helicopter to fly on another world.', left: 'The model stands where it landed; the real one has driven on.' },
+    { name: 'Zhurong', lat: 25.066, lon: 109.925, about: 'May 2021: China’s first rover on Mars. It worked for about a year.', left: 'The model stands where it landed; the real one has driven on.' },
   ],
 };

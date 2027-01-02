@@ -96,7 +96,7 @@ export class HeightField {
     return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
   }
 
-  private craters(x: number, z: number, sizes: readonly number[], first = 0): number {
+  protected craters(x: number, z: number, sizes: readonly number[], first = 0): number {
     let h = 0;
     for (let k = 0; k < sizes.length; k++) {
       const cell = sizes[k] * 3;

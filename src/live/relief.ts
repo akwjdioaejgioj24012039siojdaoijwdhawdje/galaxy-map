@@ -151,7 +151,8 @@ export class Mosaic {
 
 /** All finenesses together. */
 export class Relief {
-  readonly levels = [new Mosaic(8, 3, 256), new Mosaic(10, 3, 256), new Mosaic(12, 3, 512)];
+  /** `sea`: the coarsest heights don't say where the coast runs, the map of the whole world does. */
+  constructor(readonly levels: readonly Mosaic[] = [new Mosaic(8, 3, 256), new Mosaic(10, 3, 256), new Mosaic(12, 3, 512)], private readonly sea = true) {}
 
   /** Is the land fully known here in something finer than this level? Then the level doesn't show. */
   better(level: number, u: number, v: number): boolean {
@@ -170,7 +171,7 @@ export class Relief {
       const m = this.levels[k];
       let h = m.at(u, v);
       if (!m.sure) continue;
-      if (k === 0) h = h < 1.4 ? (land() ? 1.4 : Math.min(h, -2)) : h;
+      if (k === 0 && this.sea) h = h < 1.4 ? (land() ? 1.4 : Math.min(h, -2)) : h;
       sum += left * m.sure * h;
       left *= 1 - m.sure;
     }

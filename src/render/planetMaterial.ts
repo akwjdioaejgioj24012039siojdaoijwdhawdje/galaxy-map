@@ -696,10 +696,10 @@ void main() {
         col = mix(col, vec3(0.16, 0.17, 0.09), clamp(was - wet, 0.0, 1.0) * crisp * 0.8);
       }
       float patchy = uDetail > 0.5 ? closeUp(bent.zxy + 5.0, 21.0, px).w : 0.0;
-      col *= 1.0 + (0.22 * fine + 0.2 * patchy) * (1.0 - wet);
+      col *= 1.0 + (0.22 * fine + 0.2 * patchy) * (1.0 - wet) * (uCraters > 0.0 ? 0.5 : 1.0);
       col = mix(col, col * vec3(1.08, 1.0, 0.88), clamp(patchy * 1.6, -0.7, 0.7) * (uUseMap > 1.5 ? 1.0 - wet : 0.3));
       // the maps carry their own shading, so only the fine grain is lit
-      rise = 0.16 * ground.xyz * (1.0 - wet);
+      rise = (uCraters > 0.0 ? 0.05 : 0.16) * ground.xyz * (1.0 - wet);
       if (uCraters > 0.0 && uDetail > 0.5) {
         for (int i = 0; i < 4; i++) {
           if (i > 1 && uDetail < 0.9) break;

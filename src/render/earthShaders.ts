@@ -1,6 +1,48 @@
 /** Colours of the real Earth, for ground that is drawn with EARTH defined. The picture from space has a point every 10 km; fields, woods and the
  *  streets of towns are drawn in between. */
 export const EARTH_GLSL = /* glsl */ `
+#ifdef WORLD
+// the real Moon and Mars: colours from the map of the whole world, light and dark from photos that load while you fly
+uniform sampler2D uEarth;
+uniform vec4 uGeo; // as for the Earth, below
+uniform highp sampler2DArray uLive; // 0.5: as bright as the land round it
+uniform vec4 uLiveAt[4];
+vec3 worldPicture(vec2 p) {
+  p += (vec2(texture(uNoise, vec3(p / 9000.0, 0.21)).r, texture(uNoise, vec3(p / 9000.0, 0.77)).r) - 0.5) * 5000.0;
+  vec2 size = vec2(textureSize(uEarth, 0)), at = vec2(uGeo.x + p.x * uGeo.z, 0.5 + atan(sinh(uGeo.y - p.y * uGeo.w)) / 3.14159265) * size - 0.5, f = fract(at);
+  f = f * f * (3.0 - 2.0 * f);
+  vec3 c = textureLod(uEarth, (floor(at) + 0.5 + f) / size, 0.0).rgb;
+  #ifndef AIRLESS
+  c *= mix(vec3(1.0), vec3(0.92, 1.22, 1.2), smoothstep(0.08, 0.3, c.r - c.b)); // the map is redder than the ground looks to rovers; ice is white
+  #endif
+  float l = dot(c, vec3(0.3, 0.59, 0.11));
+  #ifdef AIRLESS
+  return mix(vec3(l), c, 0.3) * (0.15 + 0.36 * smoothstep(0.05, 0.75, l)) / max(l, 0.04);
+  #else
+  return c * (0.24 + 0.34 * smoothstep(0.1, 0.65, l)) / max(l, 0.04);
+  #endif
+}
+// how bright the ground is in the photos, 1: like the land round it
+float livePhoto(vec2 p) {
+  vec2 dx = dFdx(p), dy = dFdy(p);
+  float left = 1.0, v = 0.0;
+  for (int i = 0; i < 4 && left > 0.004; i++) {
+    vec4 at = uLiveAt[i];
+    if (at.z <= 0.0) continue;
+    vec2 q = (p - at.xy) / at.z, e = min(q, 1.0 - q);
+    float in_ = smoothstep(0.0, 0.08, min(e.x, e.y));
+    if (in_ <= 0.0) continue;
+    float one = textureGrad(uLive, vec3(q, at.w), dx / at.z, dy / at.z).r;
+    v += left * in_ * one * 2.0;
+    left *= 1.0 - in_;
+  }
+  #ifdef AIRLESS
+  return pow(v + left, 0.55);
+  #else
+  return v + left;
+  #endif
+}
+#endif
 #ifdef EARTH
 uniform sampler2D uEarth;
 uniform vec4 uGeo;       // the middle: turns round the Earth from 180° west, and height on a Mercator map; then what a metre adds to each

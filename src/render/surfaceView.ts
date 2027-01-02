@@ -40,7 +40,9 @@ import { airOf, AIR_TEXT, gravityOf, massFromSize, terrainOf, type Air, type RGB
 import { actual, climateOf, earthClimate, isDesert, type Climate, type WeatherMode } from '../data/weather';
 import { Newsroom, sunHour, wordFor } from '../live/now';
 import type { Moon } from '../data/moons';
-import { EARTH_PLACES, earthPlace } from '../data/places';
+import { earthPlace } from '../data/places';
+import { WORLD_PLACES, worldPlace, type World } from '../data/worldPlaces';
+import type { GlobeMap } from '../data/globe';
 import type { City } from './city';
 import { mulberry32 } from '../gen/rng';
 import type { InfoRow } from '../ui/infoPanel';
@@ -69,9 +71,11 @@ import { STATION_AT, STATION_F, STATION_V, stationInSky } from './stationSky';
 import { Skyline, SKYLINE_SHADERS } from './skyline';
 import { SUBURB, TownHouses, type Land, type Quarter } from './townHouses';
 import { Sight } from './sight';
+import { Landers } from './landers';
 import { HeightField, LEVELS, TileField } from './terrain';
 import { EarthField, earthTerrain } from './earthField';
-import { FAR_TOWNS, live, ROUND } from '../live/liveMap';
+import { GlobeField, globeTerrain } from './globeField';
+import { FAR_TOWNS, live, onlyLive, type LiveMap } from '../live/liveMap';
 import { LiveTowns } from '../live/liveTowns';
 import { lookOf } from '../live/lands';
 import { bearing, distance, type EarthMap, type Geo, placesNear, type Patch } from '../data/earth';
@@ -119,7 +123,7 @@ export interface Landing {
   /** the body as it hangs in the planet view (gives its axis and which side faces you) */
   body: Object3D;
   /** other bodies in the sky: direction (scene) and true angular radius */
-  sky: { name: string; dir: Vector3; angle: number; object: PlanetObject; moon?: boolean; /** from there to its sun, for what is far from here */ toStar?: Vector3 }[];
+  sky: { name: string; dir: Vector3; angle: number; object: PlanetObject; moon?: boolean; /** not a ball */ odd?: boolean; /** from there to its sun, for what is far from here */ toStar?: Vector3 }[];
   /** distance to the star now (AU), or null when unknown */
   au: number | null;
   /** the real stars around this place */
@@ -134,6 +138,10 @@ export interface Landing {
   toward?: Geo;
   /** the real Earth around the landing place */
   earth?: { map: EarthMap; patch: Patch };
+  /** the same for the real Moon or Mars */
+  globe?: { map: GlobeMap; patch: Patch };
+  /** with `toward`: how high over the ground the ship comes in, m */
+  high?: number;
 }
 
 /** The land of a real place: its own shape, nothing invented. */
@@ -142,6 +150,8 @@ export const cityTerrain = (water: boolean): Terrain => ({ hills: 0, mountains: 
 const CITY_SPAN = 2.6;
 /** the picture of near shadows covers more from higher up, in steps, m: span × SHADOW_HALF */
 const MOST_SPAN = 11;
+/** how high the sky goes over the real Moon and Mars, m, and how fast you get up there, m/s: smaller worlds, so about as many minutes round each */
+const GLOBE_FLIGHT = { Moon: { ceiling: 30000, fast: 4200 }, Mars: { ceiling: 30000, fast: 6500 } };
 const OUTSKIRTS: Quarter = { x: 0, z: 0, radius: 16000, own: SUBURB, people: 3000, town: null };
 const FAR_HALF = 1700; // m: the coarse picture of all shadows of a city
 
@@ -209,6 +219,8 @@ const stored = (key: string): boolean => {
 
 let panels = 0;
 
+const SHADES = ['uLow', 'uMid', 'uHigh', 'uPeak'] as const;
+
 /** Standing on a planet, moon or asteroid. The ground is invented to fit what is known; the sky is worked out. */
 export class SurfaceView {
   readonly camera = new PerspectiveCamera(FOV, 1, 0.08, 600000);
@@ -235,6 +247,10 @@ export class SurfaceView {
   private readonly sight = new Sight();
   private rocks: Herd[] = [];
   private readonly rockCells = new Map<string, Rock[]>();
+  private landers: Landers | null = null;
+  private hues: Color[] | null = null;
+  /** how much stronger the sun is where no air takes any of it away */
+  private glare = 1;
   private near: Rock[] = [];
   private rockAt = '';
   private liquid: Mesh | null = null;
@@ -244,6 +260,19 @@ export class SurfaceView {
   private closeAt = -1;
   /** the rest of the Earth, when this is the Earth */
   private earth: EarthField | null = null;
+  /** the rest of the Moon or Mars, when this is one of them */
+  private globe: GlobeField | null = null;
+  /** the real world you can fly round here, whichever it is */
+  private get round(): EarthField | GlobeField | null {
+    return this.earth ?? this.globe;
+  }
+  /** its map that loads while you fly */
+  private get map(): LiveMap | null {
+    return this.globe ? this.globe.live : this.earth ? live : null;
+  }
+  get world(): World | null {
+    return this.earth ? 'Earth' : (this.globe?.map.name ?? null);
+  }
   /** height of the water here above the sea, m; heights count from the water */
   private level = 0;
   private townsAt: { x: number; z: number } | null = null;
@@ -256,7 +285,7 @@ export class SurfaceView {
   private materials: ShaderMaterial[] = [];
   private frameOf = new Matrix4();
   private pole = new Vector3();
-  private bodies: { object: PlanetObject; dir: Vector3; angle: number; fixed: boolean; moon: boolean; toStar?: Vector3 }[] = [];
+  private bodies: { object: PlanetObject; dir: Vector3; angle: number; fixed: boolean; moon: boolean; odd: boolean; toStar?: Vector3 }[] = [];
   private shadowKey = '';
   /** lightning struck; the thunder comes this many seconds later */
   onLightning: ((seconds: number) => void) | null = null;
@@ -395,6 +424,7 @@ export class SurfaceView {
       uEarth: { value: null },
       uGeo: { value: new Vector4() },
       uTowns: { value: Array.from({ length: 16 }, () => new Vector4()) },
+      uDip: { value: 0 },
       uLive: { value: null },
       uLiveAt: { value: Array.from({ length: 4 }, () => new Vector4()) },
     };
@@ -419,23 +449,27 @@ export class SurfaceView {
     const seed = p.seed ^ (moon ? moon.radiusKm * 977 : 0);
     const city = (this.city = l.city ?? null);
     const { earth } = l;
-    const t = city ? city.field.t : earth ? earthTerrain() : terrainOf(p.cls, solarName, facts.radiusKm);
+    this.globe = l.globe ? new GlobeField(l.globe.map, l.globe.patch) : null;
+    const { globe: body } = this;
+    const t = city ? city.field.t : body ? body.t : earth ? earthTerrain() : terrainOf(p.cls, solarName, facts.radiusKm);
     if (p.small && !p.small.round) Object.assign(t, { rough: 2.4, craters: p.small.kind === 'asteroid' ? 0.7 : 0.35, rocks: 1 });
     this.terrain = t;
     const look = moon || p.small ? null : planetLook(p.cls, p.seed, l.model.solar ? p.name : undefined);
     const air = airOf(look, solarName);
-    this.level = city?.data.level ?? 0;
+    this.level = city?.data.level ?? body?.level ?? 0;
     this.earth = earth ? new EarthField(earth.map, earth.patch) : null;
     if (city && this.earth) {
       const [e, down] = [this.earth, this.level];
       city.field.around = (x, z) => e.height(x, z) - down;
     }
-    this.field = city?.field ?? this.earth ?? new HeightField(t, seed);
+    this.field = city?.field ?? this.earth ?? body ?? new HeightField(t, seed);
     this.townsAt = null;
     this.colours(l, t, solarName, facts.name);
     this.setAir(air);
     const u = this.u;
     (u.uSunColor.value as Color).copy(l.light);
+    this.glare = this.globe?.map.name === 'Moon' ? 1.4 : 1;
+    (u.uSunColor.value as Color).multiplyScalar(this.glare);
     (u.uStarlight.value as Color).copy(l.light);
     const { au } = l;
     u.uSunSize.value = au === null ? SUN_FROM_EARTH : Math.min(0.6, ((l.model.star.radiusSun ?? 1) * AU_PER_RSUN) / Math.max(au, 1e-4));
@@ -467,8 +501,16 @@ export class SurfaceView {
     u.uFarOn.value = 0;
     this.farKey = '';
     this.widen(0);
-    const globe = earth ? { EARTH: '' } : {};
-    this.camera.far = this.mirrorCamera.far = earth ? 1.8e6 : 600000;
+    const globe: Record<string, string> = earth ? { EARTH: '' } : body ? { WORLD: '', ...(body.map.name === 'Moon' ? { AIRLESS: '' } : {}) } : {};
+    this.camera.far = this.mirrorCamera.far = earth || body ? 1.8e6 : 600000;
+    onlyLive(this.map);
+    if (this.map) this.heard = this.map.news.length;
+    if (body) {
+      const { patch } = body;
+      const by = 1 / (patch.k * patch.r);
+      u.uEarth.value = solarMap(body.map.name)?.surface ?? null;
+      (u.uGeo.value as Vector4).set((patch.at.lon + 180) / 360, -patch.z0 / patch.r, by / (2 * Math.PI), by);
+    }
     if (earth) {
       const { patch } = earth;
       const by = 1 / (patch.k * 6371000);
@@ -509,9 +551,10 @@ export class SurfaceView {
       this.townsAt = null;
       this.follow(0, 0);
     }
-    this.tiles = new TileField(this.field, city ? city.show(mat, u) : { near: mat(GROUND_V, GROUND_F, { defines: globe }), far: mat(GROUND_V, GROUND_F, { defines: { FAR: '', ...globe } }) }, u.uBend.value, earth ? LEVELS + 2 : LEVELS);
+    this.tiles = new TileField(this.field, city ? city.show(mat, u) : { near: mat(GROUND_V, GROUND_F, { defines: globe }), far: mat(GROUND_V, GROUND_F, { defines: { FAR: '', ...globe } }) }, u.uBend.value, earth || body ? LEVELS + 2 : LEVELS);
     this.scene.add(this.tiles.group);
     this.makeRocks(seed, mat(ROCKS_V, ROCKS_F));
+    if (this.globe) this.landers = new Landers(this.globe, this.scene, u, mat);
     this.heights = new HeightMap(this.field);
     u.uHeights.value = this.heights.texture;
     const life = earth ? 1 : (u.uLife.value as number);
@@ -615,7 +658,7 @@ export class SurfaceView {
       const dist = 600;
       b.object.group.scale.setScalar(dist * Math.tan(Math.max(b.angle, 0.0004)));
       this.sky.add(b.object.group);
-      this.bodies.push({ object: b.object, dir: b.dir.clone().normalize(), angle: b.angle, fixed: !!moon && !i, moon: !!b.moon, toStar: b.toStar });
+      this.bodies.push({ object: b.object, dir: b.dir.clone().normalize(), angle: b.angle, fixed: !!moon && !i, moon: !!b.moon, odd: !!b.odd, toStar: b.toStar });
     }
     this.turnSky();
 
@@ -632,8 +675,8 @@ export class SurfaceView {
     this.drop = 1;
     const sea = t.sea;
     const field = this.field;
-    const ceiling = earth ? 30000 : Math.min(16000, Math.max(900, facts.radiusKm * 150));
-    const [fast, rise] = earth ? [9000, 1.25] : [undefined, undefined];
+    const ceiling = earth ? 30000 : body ? GLOBE_FLIGHT[body.map.name].ceiling : Math.min(16000, Math.max(900, facts.radiusKm * 150));
+    const [fast, rise] = earth ? [9000, 1.25] : body ? [GLOBE_FLIGHT[body.map.name].fast, 1.25] : [undefined, undefined];
     this.night = false;
     this.eclipse = -1;
     this.turning = null;
@@ -650,13 +693,13 @@ export class SurfaceView {
     this.leaving = false;
     this.glide = 0;
     if (l.byShip) {
-      if (l.toward && this.earth) {
+      if (l.toward && this.round) {
         // low over the country, with the place on the horizon
-        const to = bearing(this.earth.patch.at, l.toward);
+        const to = bearing(this.round.patch.at, l.toward);
         this.yaw = -to;
-        this.hour = this.bestHour(l.toStar, (sun) => -Math.abs(sun.y - 0.36) + 0.3 * (sun.x * -Math.sin(to) + sun.z * Math.cos(to))).hour;
+        this.hour = this.bestHour(l.toStar, (sun) => -Math.abs(sun.y - (body?.map.name === 'Moon' ? 0.52 : 0.36)) + 0.3 * (sun.x * -Math.sin(to) + sun.z * Math.cos(to))).hour;
         this.turnSky();
-        this.flight.arrive(0, 0, this.yaw, Math.max(0, this.floor(0, 0)) + 1900, -0.03);
+        this.flight.arrive(0, 0, this.yaw, Math.max(body ? -1e5 : 0, this.floor(0, 0)) + (l.high ?? 1900), l.high ? -0.8 * Math.atan2(l.high, distance(this.round.patch.at, l.toward, this.round.patch.r)) : -0.03);
         this.flight.x = this.flight.z = 0;
         if (this.weather) this.weather.mode = 'calm';
       } else this.flight.arrive(x, z, this.yaw);
@@ -799,6 +842,9 @@ export class SurfaceView {
     for (const r of this.rocks) r.dispose();
     this.rocks = [];
     this.rockCells.clear();
+    this.hues = null;
+    this.landers?.dispose();
+    this.landers = null;
     this.near = [];
     this.rockAt = '';
     this.liquid?.geometry.dispose();
@@ -911,11 +957,16 @@ export class SurfaceView {
       }
     }
     this.follow(eye.x, eye.z);
+    u.uDip.value = 0.85 * Math.sqrt(4 * up * (u.uBend.value as number));
     this.ask(eye, up);
     for (const h of [this.houses, this.suburbs]) h?.update(eye.x, eye.z, up, this.share);
     this.skyline?.update(eye.x, eye.z, up, this.share, live?.ready && up < 2600 ? FAR_TOWNS : this.houses!.reach, -(this.aboard ? flight.lookYaw : this.yaw));
     this.liquid?.position.set(eye.x, this.terrain!.sea!, eye.z);
     this.tiles.update(this.pos.x, this.pos.z, performance.now() < this.fresh ? 9 : this.aboard ? 5 : 3, up);
+    this.hues?.forEach((c, i) => (u[SHADES[i]].value as Color).lerp(c, 1 - Math.exp(-dt * 0.3)));
+    if (this.landers) {
+      if (this.landers.update(eye.x, eye.z)) this.shadowKey = '';
+    }
     // what is small is left out from high up
     const low = up < 350;
     for (const m of this.rocks) m.visible = low;
@@ -1359,7 +1410,7 @@ export class SurfaceView {
     u.uDim.value = 1;
     (u.uMoonAt.value as Vector4).w = 0;
     (u.uUmbra.value as Vector4).set(0, 0, 0, 0);
-    (u.uSunColor.value as Color).copy(this.landing!.light);
+    (u.uSunColor.value as Color).copy(this.landing!.light).multiplyScalar(this.glare);
     u.uSunSize.value = SUN_FROM_EARTH;
     for (const b of this.bodies) b.object.group.visible = true;
     this.turnSky();
@@ -1407,7 +1458,7 @@ export class SurfaceView {
     // eyes get used to the dark, so half a Sun still looks like day
     const dim = 0.006 + 0.994 * open ** 0.42;
     u.uDim.value = dim;
-    (u.uSunColor.value as Color).copy(this.landing!.light).multiplyScalar(open ** 0.42);
+    (u.uSunColor.value as Color).copy(this.landing!.light).multiplyScalar(this.glare * open ** 0.42);
     const sun = u.uSun.value as Vector3;
     const size = (u.uSunSize.value = SUN_FROM_EARTH * 2.6);
     const side = new Vector3(0, 1, 0).cross(sun).normalize().addScaledVector(new Vector3(0, 1, 0), -0.35).normalize();
@@ -1456,7 +1507,7 @@ export class SurfaceView {
       const f = b.fixed ? first : this.frameOf;
       const at = b.dir.clone().transformDirection(f);
       b.object.group.position.copy(at).multiplyScalar(600);
-      if (b === big && b.object.group.visible && !b.object.look.rings) veil.set(at.x, at.y, at.z, b.angle);
+      if (b === big && b.object.group.visible && !b.object.look.rings && !b.odd) veil.set(at.x, at.y, at.z, b.angle);
       const tilt = new Quaternion().setFromEuler(new Euler(0, 0, b.object.look.tilt));
       b.object.group.quaternion.setFromRotationMatrix(f).multiply(tilt);
       if (b.moon && !l.moon) {
@@ -1540,24 +1591,25 @@ export class SurfaceView {
   private known_ = false;
   private coverAt = -1;
   private spotAt(x: number, z: number): [number, number] {
-    const p = this.earth!.patch;
-    const u = (p.x0 + x / p.k) / ROUND + 0.5;
-    return [u - Math.floor(u), (p.z0 + z / p.k) / ROUND + 0.5];
+    const p = this.round!.patch;
+    const round = 2 * Math.PI * p.r;
+    const u = (p.x0 + x / p.k) / round + 0.5;
+    return [u - Math.floor(u), (p.z0 + z / p.k) / round + 0.5];
   }
   /** The real map: ask for what is near, and show what has come. */
   private ask(eye: Vector3, up: number): void {
-    const { earth, u } = this;
+    const { round: earth, map: live, u } = this;
     if (!live || !earth) return;
     const at = earth.geo(eye.x, eye.z);
     const o = this.over;
     live.update({ ...at, up, speed: o?.speed ?? 0, heading: o?.heading ?? 0 }, this.land, this.share > 0.45 ? 2048 : 1024);
     this.read();
     u.uLive.value = live.picture(this.renderer);
-    live.squares.forEach((s, i) => {
-      const v = (u.uLiveAt.value as Vector4[])[i];
+    (u.uLiveAt.value as Vector4[]).forEach((v, i) => {
+      const s = live.squares[i];
       if (!s) return void v.set(0, 0, 0, 0);
       const [x, z] = earth.patch.local({ lat: (Math.atan(Math.sinh(Math.PI * (1 - 2 * s.v))) * 180) / Math.PI, lon: s.u * 360 - 180 });
-      v.set(x, z, s.side * ROUND * earth.patch.k, s.layer);
+      v.set(x, z, s.side * live.round * earth.patch.k, s.layer);
     });
     const cover = live.version + 1000 * (this.liveTowns?.woods ?? 0);
     if (cover !== this.coverAt) {
@@ -1573,15 +1625,16 @@ export class SurfaceView {
   }
   /** Heights that have just become known. */
   private read(): void {
-    const p = this.earth?.patch;
+    const p = this.round?.patch;
+    const { map: live } = this;
     if (!live || !p || this.heard === live.news.length) return;
     for (; this.heard < live.news.length; this.heard++) {
       const s = live.news[this.heard];
-      const side = s.side * ROUND * p.k;
-      let [x, z] = [((s.u - 0.5) * ROUND - p.x0) * p.k, ((s.v - 0.5) * ROUND - p.z0) * p.k];
-      const round = ROUND * p.k;
+      const side = s.side * live.round * p.k;
+      let [x, z] = [((s.u - 0.5) * live.round - p.x0) * p.k, ((s.v - 0.5) * live.round - p.z0) * p.k];
+      const round = live.round * p.k;
       if (side < round / 2) x -= round * Math.round((x + side / 2) / round);
-      this.tiles?.stale(x, z, x + side, z + side, (a, b) => live!.relief.better(s.level, ...this.spotAt(a, b)));
+      this.tiles?.stale(x, z, x + side, z + side, (a, b) => live.relief.better(s.level, ...this.spotAt(a, b)));
       this.fresh = performance.now() + 2500;
       this.liveTowns?.again(x, z, x + side, z + side);
     }
@@ -1594,7 +1647,7 @@ export class SurfaceView {
 
   /** Where you are on the real Earth, or null elsewhere. `up`: m above the ground; `heading`: from north, clockwise; `out`: m from the middle of this land. */
   get over(): (Geo & { up: number; heading: number; speed: number; out: number }) | null {
-    const { earth, flight: f } = this;
+    const { round: earth, flight: f } = this;
     if (!earth || !f || !this.landing) return null;
     const [x, z] = this.aboard ? [f.x, f.z] : [this.pos.x, this.pos.z];
     return { ...earth.geo(x, z), up: this.aboard ? f.height : 0, heading: -(this.aboard ? f.lookYaw : this.yaw), speed: this.aboard ? f.speed : 0, out: Math.hypot(x, z) };
@@ -1610,13 +1663,13 @@ export class SurfaceView {
   /** Where the ship of `o` is on this land. */
   private here(o: SurfaceView): [number, number, number] {
     const f = o.flight!;
-    const [x, z] = this.earth!.patch.local(o.earth!.geo(f.x, f.z));
+    const [x, z] = this.round!.patch.local(o.round!.geo(f.x, f.z));
     return [x, f.y + o.level - this.level, z];
   }
 
   /** Make the ground ready for where the ship is over the other land; a little at a time. True when it is all there. */
   catchUp(o: SurfaceView): boolean {
-    if (!this.tiles || !o.flight || !o.earth) return true;
+    if (!this.tiles || !o.flight || !o.round) return true;
     const [x, y, z] = this.here(o);
     return this.tiles.update(x, z, 4, Math.max(0, y - this.floor(x, z)));
   }
@@ -1628,13 +1681,18 @@ export class SurfaceView {
     f.resume(o.flight!, x, y, z);
     this.pos.set(x, this.floor(x, z), z);
     // it stays the same time of day, however far you fly
-    const turn = ((this.earth!.patch.at.lon - o.earth!.patch.at.lon) * Math.PI) / 180;
+    const turn = ((this.round!.patch.at.lon - o.round!.patch.at.lon) * Math.PI) / 180;
     this.hour = o.hour - turn;
     // and the moons stay where they stood
     this.bodies.forEach((b, i) => o.bodies[i] && b.dir.copy(o.bodies[i].dir));
     if (this.weather && o.weather) this.weather.resume(o.weather);
     Object.assign(this, { throttle: o.throttle, gear: o.gear, fov: o.fov, fovGoal: o.fovGoal, backOff: o.backOff, pull: o.pull, night: o.night, rightNow: o.rightNow, aboard: true, drop: 0, glide: 0, course_: o.course_ });
     this.listPlaces();
+    if (this.globe) {
+      // the ground keeps its colours at first and takes on those of this land as you fly on
+      this.hues = SHADES.map((n) => (this.u[n].value as Color).clone());
+      SHADES.forEach((n) => (this.u[n].value as Color).copy(o.u[n].value as Color));
+    }
     for (const k of o.keys) this.keys.add(k);
     for (const [id, at] of o.touches) this.touches.set(id, at);
     this.push.copy(o.push);
@@ -1679,7 +1737,7 @@ export class SurfaceView {
       const inside = Math.exp(-(((y - deck.height) / 150) ** 2)) * Math.min(1, cover * 1.4) ** 1.5;
       u.uFog.value = Math.max(u.uFog.value * Math.exp(-Math.max(0, y) / (0.9 * H)), inside / 80);
     } else u.uFog.value *= Math.exp(-Math.max(0, y) / (0.9 * H));
-    if (this.earth) u.uFog.value *= Math.exp(-Math.max(0, y) / 4000);
+    if (this.round) u.uFog.value *= (this.globe ? 0.45 : 1) * Math.exp(-Math.max(0, y) / 4000);
     if (this.eclipse >= 0) u.uClouds.value *= 0.3;
     (u.uDrift.value as Vector3).set(u.uSway.value * 9, u.uSway.value * 4, this.earth && this.eclipse < 0 ? 0.42 * smooth(0.1, 0.4, air!.clouds) * (1 - smooth(0.7, 0.95, u.uClouds.value)) : 0);
     u.uVeil.value = u.uDensity.value;
@@ -1802,7 +1860,19 @@ export class SurfaceView {
     const push = f.state === 'landing' ? 0.25 : Math.min(1, 0.12 + 0.45 * share + 0.25 * Math.max(0, go) + (boost ? 0.3 : 0) + 0.2 * on('Space', 'KeyJ'));
     this.throttle += (push - this.throttle) * (1 - Math.exp(-dt * 4));
     this.pos.set(f.x, this.floor(f.x, f.z), f.z);
-    if (down) this.climbOut();
+    if (down) {
+      this.climbOut();
+      const by = this.landers?.near.find((l) => Math.hypot(l.x - f.x, l.z - f.z) < 90);
+      if (by) {
+        // out on the side of the machine, looking at it
+        const [dx, dz] = [by.x - f.x, by.z - f.z];
+        const d = Math.hypot(dx, dz) || 1;
+        const out = Math.min(8, d * 0.45);
+        [this.pos.x, this.pos.z] = [f.x + (dx / d) * out, f.z + (dz / d) * out];
+        this.pos.y = this.field!.height(this.pos.x, this.pos.z);
+        this.yaw = Math.atan2(-dx, -dz);
+      }
+    }
     else if (f.height > f.ceiling && !this.leaving) {
       this.leaving = true;
       queueMicrotask(this.onBack); // leaving clears everything this frame still needs
@@ -1811,14 +1881,17 @@ export class SurfaceView {
     return 1 + 0.2 * Math.min(1, f.speed / 600) + (boost ? 0.08 : 0);
   }
 
-  private course_ = '';
   /** the place the ship flies to by itself, until you steer */
+  private course_ = '';
+  /** it is on its way to land next to a machine */
+  private setDown = false;
   get course(): string {
     return this.course_;
   }
   set course(id: string) {
     if (id === this.course_) return;
     this.course_ = id;
+    this.setDown = false;
     if (id && !this.aboard) this.useShip();
     this.listPlaces();
   }
@@ -1826,19 +1899,27 @@ export class SurfaceView {
   /** Keep to the course: turn, climb or go down, and slow down at the end. Gives how much to speed up. */
   private hold(dt: number): number {
     const f = this.flight!;
-    const to = earthPlace(this.course_);
+    const to = worldPlace(this.course_);
     const at = this.over;
     if (!to || !at || f.state !== 'flying') return 0;
-    const d = distance(at, to);
-    if (d < 2600) {
+    const d = distance(at, to, this.round!.patch.r);
+    // a machine is small: go up close
+    const near = this.setDown ? 48 : to.id.includes('-at-') ? 500 : 2600;
+    if (d < near) {
+      const down = this.setDown;
       this.course = '';
+      if (down) {
+        f.speed = Math.min(f.speed, 20);
+        this.useShip();
+        return -1;
+      }
       f.speed = Math.min(f.speed, 90);
       return -1;
     }
     const off = Math.atan2(Math.sin(-bearing(at, to) - f.lookYaw), Math.cos(-bearing(at, to) - f.lookYaw));
     f.lookYaw += Math.min(0.9, Math.max(-0.9, off * 1.6)) * dt;
     // high in the middle of a long way, and low toward the end
-    const goal = Math.min(23000, Math.max(650, (d - 4000) * 0.16));
+    const goal = Math.min(23000, Math.max(Math.max(40, near / 4), (d - near * 1.5) * 0.16));
     const steep = Math.min(0.5, Math.max(-0.5, (goal - f.height) / Math.max(900, f.speed * 5)));
     f.lookPitch += (steep - f.lookPitch) * (1 - Math.exp(-dt * 1.4));
     return Math.abs(off) > 0.8 ? 0 : f.speed > Math.max(90, d / 9) ? -1 : 1;
@@ -1846,7 +1927,7 @@ export class SurfaceView {
 
   /** Where a place on Earth shows on screen; null when it is behind you or below the horizon. */
   spotOf(g: Geo): Seen | null {
-    const { earth, camera: c } = this;
+    const { round: earth, camera: c } = this;
     if (!earth) return null;
     const [x, z] = earth.patch.local(g);
     const eye = c.position;
@@ -1854,7 +1935,7 @@ export class SurfaceView {
     const bend = this.u.uBend.value as number;
     if (d2 * bend > Math.max(900, eye.y) * 1.3) return null;
     let y = this.townHeights.get(g);
-    if (y === undefined) this.townHeights.set(g, (y = Math.max(0, this.floor(x, z))));
+    if (y === undefined) this.townHeights.set(g, (y = Math.max(this.globe ? -1e5 : 0, this.floor(x, z))));
     const v = new Vector3(x, y - d2 * bend, z).project(c);
     if (v.z > 1 || Math.abs(v.x) > 1.05 || Math.abs(v.y) > 1.05) return null;
     if (this.aboard && this.seated && v.y < -0.24 / Math.tan((c.fov * Math.PI) / 360)) return null; // behind the dash
@@ -1881,17 +1962,21 @@ export class SurfaceView {
     const ul = this.placeList;
     if (!ul || !at) return;
     this.listedAt = performance.now();
-    if (ul.contains(document.activeElement) && ul.childElementCount) {
-      // don't pull the list away from someone who is on it with the keyboard
-      for (const b of ul.querySelectorAll('button')) {
-        const p = earthPlace(b.dataset.id!)!;
-        b.lastElementChild!.textContent = far(distance(at, p));
+    const order = WORLD_PLACES[this.world!].map((p) => ({ p, d: distance(at, p, this.round!.patch.r) })).sort((a, b) => a.d - b.d);
+    const rows = [...ul.querySelectorAll('button')];
+    // don't pull a button away from someone who is about to press it
+    if (rows.length && (ul.contains(document.activeElement) || order.every(({ p }, i) => rows[i]?.dataset.id === p.id))) {
+      for (const b of rows) {
+        const p = worldPlace(b.dataset.id!)!;
+        b.firstElementChild!.textContent = `${this.found.has(p.id) ? '✓ ' : ''}${p.name}`;
+        b.title = this.found.has(p.id) ? 'Found' : 'Not found yet';
+        b.lastElementChild!.textContent = far(distance(at, p, this.round!.patch.r));
         if (p.id === this.course_) b.setAttribute('aria-current', 'true');
         else b.removeAttribute('aria-current');
       }
       return;
     }
-    ul.replaceChildren(...EARTH_PLACES.map((p) => ({ p, d: distance(at, p) })).sort((a, b) => a.d - b.d).map(({ p, d }) => {
+    ul.replaceChildren(...order.map(({ p, d }) => {
       const b = el('button') as HTMLButtonElement;
       b.dataset.id = p.id;
       b.append(el('span', '', `${this.found.has(p.id) ? '✓ ' : ''}${p.name}`), el('span', 'type', far(d)));
@@ -1986,7 +2071,19 @@ export class SurfaceView {
       this.fovGoal = FOV;
       f.takeOff();
     } else if (f.state === 'flying') {
-      const said = f.land((x, z) => this.slope(x, z), (x, z) => this.isWater(x, z) || !!(this.earth && live?.cover(...this.spotAt(x, z))?.water), this.earth ? (x, z) => this.roomy(x, z) : undefined);
+      // next to a machine on the Moon or Mars the ship flies there by itself and sets down beside it; pressed again, it lands right here
+      const at = this.over;
+      const site = this.globe && at && !this.setDown ? WORLD_PLACES[this.world!].find((p) => p.id.includes('-at-') && distance(at, p, this.round!.patch.r) < 7000 && distance(at, p, this.round!.patch.r) > 200) : undefined;
+      if (site) {
+        this.course = site.id;
+        this.setDown = true;
+        this.say(`Landing next to ${site.name}. Press again to land here.`);
+        return;
+      }
+      this.course = '';
+      const near = this.landers?.near ?? [];
+      // beside a machine, not on it
+      const said = f.land((x, z) => (near.some((m) => Math.hypot(x - m.x, z - m.z) < 13) ? 1 : this.slope(x, z)), (x, z) => this.isWater(x, z) || !!(this.earth && live?.cover(...this.spotAt(x, z))?.water), this.earth ? (x, z) => this.roomy(x, z) : undefined);
       if (said !== 'ok') this.say(said === 'high' ? 'Too high to land. Go lower first.' : 'No flat, dry ground here. Fly on a little.');
     }
     this.showControls();
@@ -2011,6 +2108,10 @@ export class SurfaceView {
   private whereabouts(): string {
     const at = this.over;
     if (!at) return '';
+    if (!this.earth) {
+      const p = WORLD_PLACES[this.world!].map((q) => ({ q, d: distance(at, q, this.round!.patch.r) })).sort((a, b) => a.d - b.d)[0];
+      return p.d < 150000 ? `, ${p.d < (p.q.wide ?? 9000) ? 'over' : 'near'} ${p.q.name}` : '';
+    }
     const [near] = this.earth!.map.towns(at, 120000);
     const land = this.earth!.map.isLand(at);
     if (!near) return land ? '' : ', over the sea';
@@ -2184,6 +2285,7 @@ export class SurfaceView {
       const y = f.height(x, z);
       if (t.sea !== null && y < t.sea - 0.2) continue;
       if (f.slope(x, z, 1.5) > 0.9) continue;
+      if (size > 0.2 && this.landers && !this.landers.free(x, z, size)) continue;
       const q = new Quaternion().setFromEuler(new Euler(r() * 6.3, r() * 6.3, r() * 6.3));
       const s = new Vector3(size * (0.75 + 0.5 * r()), size * (0.6 + 0.35 * r()), size * (0.75 + 0.5 * r()));
       const m = new Matrix4().compose(new Vector3(x, y + size * 0.12, z), q, s);
@@ -2334,7 +2436,7 @@ export class SurfaceView {
       this.go(this.vel.x * dt, this.vel.z * dt);
     }
     const f2 = this.flight!;
-    for (const r of [...this.near, ...(this.plants?.near ?? []), ...(this.city?.closeup.near ?? []), { x: f2.x, y: f2.y - STANCE, z: f2.z, r: 2.6 }]) {
+    for (const r of [...this.near, ...(this.landers?.near ?? []), ...(this.plants?.near ?? []), ...(this.city?.closeup.near ?? []), { x: f2.x, y: f2.y - STANCE, z: f2.z, r: 2.6 }]) {
       const [dx, dz] = [this.pos.x - r.x, this.pos.z - r.z];
       const d = Math.hypot(dx, dz);
       const reach = r.r * 0.85 + 0.3;
@@ -2540,11 +2642,11 @@ export class SurfaceView {
       this.nowLine,
       this.skyLine,
       this.hangar(),
-      ...(this.earth ? [this.places()] : place ? [] : factNodes(rows)),
+      ...(this.round ? [this.places()] : place ? [] : factNodes(rows)),
       time,
       ...(matchMedia('(any-pointer: fine)').matches ? [this.mouseChoice()] : []),
       ...(sky ? [sky] : []),
-      place ? el('p', 'note', this.sources()) : this.earth && live ? el('p', 'note', 'Streets, buildings, water, woods, fields and the shape of the land are the real ones, loaded as you fly. Made up: windows, doors, most wall and roof colours, single trees, and the height of houses the map doesn’t know it for, guessed from the country and their neighbours. Houses further than about 5 km are made up too, and so is all of it while there is no connection. “Real time and weather” puts the sun where it stands there now and asks Open-Meteo for the weather, telling it roughly where you are on the map; single clouds and drops are made up. © OpenStreetMap contributors, Overture Maps Foundation. Heights: Terrain Tiles. Also Natural Earth and NASA Blue Marble.') : this.earth ? el('p', 'note', 'Coasts, mountains, colours and towns are where they really are, to about 10 km. The hills, fields, woods, streets and houses in between are made up. Fly low over one of the 14 real places and its own streets and buildings appear. Map data: Natural Earth, Terrain Tiles, NASA Blue Marble.') : el('p', 'note', `${this.weather?.climate.known ?? ''} ${this.plants ? (solarName ? 'The plants are made up, but look like Earth’s.' : 'The plants are invented: nobody knows if anything lives here.') : ''} ${real ? 'The colour of the ground comes from the real map; its shape is invented.' : 'The ground is invented to fit what is known.'} ${air.clouds >= 1 ? 'Cloud and haze hide the stars.' : this.landing!.guide?.sight ? 'Andromeda has its real shape and size in this sky; its single stars are invented.' : 'Nearby stars are where they really are, seen from here.'}${g < 0.045 ? ' Jumps are toned down: for real, you could leap off into space or hang for minutes.' : ''}`),
+      place ? el('p', 'note', this.sources()) : this.earth && live ? el('p', 'note', 'Streets, buildings, water, woods, fields and the shape of the land are the real ones, loaded as you fly. Made up: windows, doors, most wall and roof colours, single trees, and the height of houses the map doesn’t know it for, guessed from the country and their neighbours. Houses further than about 5 km are made up too, and so is all of it while there is no connection. “Real time and weather” puts the sun where it stands there now and asks Open-Meteo for the weather, telling it roughly where you are on the map; single clouds and drops are made up. © OpenStreetMap contributors, Overture Maps Foundation. Heights: Terrain Tiles. Also Natural Earth and NASA Blue Marble.') : this.earth ? el('p', 'note', 'Coasts, mountains, colours and towns are where they really are, to about 10 km. The hills, fields, woods, streets and houses in between are made up. Fly low over one of the 14 real places and its own streets and buildings appear. Map data: Natural Earth, Terrain Tiles, NASA Blue Marble.') : this.globe ? el('p', 'note', this.globeNote()) : el('p', 'note', `${this.weather?.climate.known ?? ''} ${this.plants ? (solarName ? 'The plants are made up, but look like Earth’s.' : 'The plants are invented: nobody knows if anything lives here.') : ''} ${real ? 'The colour of the ground comes from the real map; its shape is invented.' : 'The ground is invented to fit what is known.'} ${air.clouds >= 1 ? 'Cloud and haze hide the stars.' : this.landing!.guide?.sight ? 'Andromeda has its real shape and size in this sky; its single stars are invented.' : 'Nearby stars are where they really are, seen from here.'}${g < 0.045 ? ' Jumps are toned down: for real, you could leap off into space or hang for minutes.' : ''}`),
     );
   }
 
@@ -2555,6 +2657,17 @@ export class SurfaceView {
     d.append(el('summary', '', 'Real places to find'), el('p', 'note', 'Look for them on the compass, or press one and the ship flies there by itself.'), this.placeList);
     this.listPlaces();
     return d;
+  }
+
+  /** What is real on the Moon and Mars. */
+  private globeNote(): string {
+    const moon = this.globe!.map.name === 'Moon';
+    const what = moon
+      ? 'The shape of the land is real: NASA’s Lunar Reconnaissance Orbiter measured it with a laser, here with a height about every 80 m. The light and dark of the ground come from its photos, 100 m to a point, and the colour from the map of the whole Moon.'
+      : 'The shape of the land is real, with a height every 18 m, worked out by a computer from photos and laser measurements. The light and dark of the ground come from photos by NASA’s Mars Reconnaissance Orbiter, 6 m to a point, and the colour from the map of all of Mars.';
+    const fine = `${moon ? 'Craters under about 200 m, bumps and stones are made up.' : 'Stones, ripples, small bumps and craters under about 60 m are made up.'}`;
+    const where = live ? 'It loads as you fly; until it is there, and without a connection, only the large shapes are right.' : 'This page knows only the large shapes, to about 10 km; what lies between is made up.';
+    return `${live ? `${what} ${where}` : where} ${fine} Nearby stars are where they really are, seen from here. ${moon ? 'The Earth hangs where it really does, but is drawn three times as large. ' : ''}${moon ? 'Sources: NASA, GSFC, Arizona State University (LRO), US Geological Survey.' : 'Sources: MESA (Mitchell and others, 2026, CC BY 4.0), NASA, JPL, MSSS (CTX).'}`;
   }
 
   /** What is real here and what is not. */

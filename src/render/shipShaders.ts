@@ -2,7 +2,7 @@ import { SHEET_GLSL, STRIPS } from './trimSheet';
 import { HEAD_F, HEAD_V, LIT, SHADOW_F } from './surfaceShaders';
 
 /** Kinds of surface, in the fourth value of aColor. */
-export const [PAINT, LAMP, GLASS, METAL, NOZZLE, CABIN, SCREEN, GLOW] = [0, 1, 2, 3, 4, 5, 6, 7];
+export const [PAINT, LAMP, GLASS, METAL, NOZZLE, CABIN, SCREEN, GLOW, FOIL, CELLS] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
 /** The Kestrel's engines: its paint follows them. */
 const ENGINE = { x: 1.78 };
 
@@ -134,7 +134,13 @@ ${SHEET_GLSL}void main() {
     n = normalize(n + 0.55 * (vTurn * tilt));
     // worn paint: grime that runs back from the seams, bare metal on the sharp edges
     float grime = texture(uNoise, vec3(vO.xy * 0.9, vO.z * 0.16)).r;
+    #ifdef DUSTY
+    float chips = 0.0;
+    // dust that came up when it landed
+    col = mix(col, uMid * 1.4, 0.35 * (1.0 - smoothstep(0.0, 0.9, vO.y)) + 0.18 * smoothstep(0.35, 0.7, grime) * max(vNo.y, 0.0));
+    #else
     float chips = texture(uNoise, vO * 0.9 + 0.4).b;
+    #endif
     col *= 0.8 + 0.3 * smoothstep(0.2, 0.75, grime);
     col = mix(col, vec3(0.42, 0.42, 0.43), smoothstep(0.66, 0.7, chips) * near * 0.6 * light_);
     // scorched by coming down through the air
@@ -163,6 +169,20 @@ ${SHEET_GLSL}void main() {
     rough = vColor.r < 0.03 ? 0.06 : mix(0.26, 0.5, tail);
   } else if (kind > 4.5 && kind < 5.5) {
     rough = 0.45;
+  } else if (kind > 7.5 && kind < 8.5) {
+    // crumpled foil: flat bits that each lean another way
+    vec3 q = vO * 5.0;
+    vec3 lean = vec3(texture(uNoise, q * 0.21).r, texture(uNoise, q * 0.21 + 0.37).r, texture(uNoise, q * 0.21 + 0.71).r) - 0.5;
+    lean += 0.5 * (vec3(texture(uNoise, q * 0.9).g, texture(uNoise, q * 0.9 + 0.3).g, texture(uNoise, q * 0.9 + 0.6).g) - 0.5);
+    n = normalize(n + 0.9 * (vTurn * lean) * (0.4 + 0.6 * near));
+    metalness = 0.55;
+    rough = 0.38;
+  } else if (kind > 8.5) {
+    // solar cells in a grid of thin light lines
+    vec2 g = abs(fract(flat_ * 7.0) - 0.5);
+    col = mix(col, vec3(0.32, 0.33, 0.36), (1.0 - smoothstep(0.02, 0.05, 0.5 - max(g.x, g.y))) * near * 0.7);
+    rough = 0.22;
+    coat = 0.6;
   }
   float shade = sunlight(vP + n * 0.09, dist);
   float open_ = mix(0.35, 1.0, vOpen);
@@ -183,7 +203,8 @@ ${SHEET_GLSL}void main() {
   // the light of the cockpit, and of the engines on what is near them
   vec3 to = vO - vec3(eng.xy, eng.z + 0.35);
   c += col * uFire * uThrust * 0.9 / (0.35 + 3.0 * dot(to, to));
-  if (kind > 6.5) c = vColor.rgb * 1.3;
+  if (kind > 7.5) c = c; // foil and cells
+  else if (kind > 6.5) c = vColor.rgb * 1.3;
   else if (kind > 5.5) {
     // screens in the cockpit: lines of text and a moving trace
     vec2 q = vec2(vO.x * 90.0, vO.y * 160.0);

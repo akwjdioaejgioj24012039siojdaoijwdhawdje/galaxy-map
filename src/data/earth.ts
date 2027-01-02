@@ -31,10 +31,10 @@ export interface Town extends Geo {
 
 const wrapLon = (d: number): number => ((((d + 180) % 360) + 360) % 360) - 180;
 
-/** Metres between two places. */
-export function distance(a: Geo, b: Geo): number {
+/** Metres between two places. `r`: radius of the world they are on. */
+export function distance(a: Geo, b: Geo, r = R): number {
   const s = Math.sin(((b.lat - a.lat) * RAD) / 2) ** 2 + Math.cos(a.lat * RAD) * Math.cos(b.lat * RAD) * Math.sin(((b.lon - a.lon) * RAD) / 2) ** 2;
-  return 2 * R * Math.asin(Math.min(1, Math.sqrt(s)));
+  return 2 * r * Math.asin(Math.min(1, Math.sqrt(s)));
 }
 /** Which way b lies from a: radians from north, clockwise. */
 export function bearing(a: Geo, b: Geo): number {
@@ -52,17 +52,18 @@ export class Patch {
   readonly x0: number;
   readonly z0: number;
 
-  constructor(readonly at: Geo) {
+  /** `r`: radius of the world, m */
+  constructor(readonly at: Geo, readonly r = R) {
     this.k = Math.cos(at.lat * RAD);
-    this.x0 = at.lon * RAD * R;
-    this.z0 = -Math.asinh(Math.tan(at.lat * RAD)) * R;
+    this.x0 = at.lon * RAD * r;
+    this.z0 = -Math.asinh(Math.tan(at.lat * RAD)) * r;
   }
   geo(x: number, z: number): Geo {
-    return { lat: Math.atan(Math.sinh(-(this.z0 + z / this.k) / R)) / RAD, lon: wrapLon((this.x0 + x / this.k) / R / RAD) };
+    return { lat: Math.atan(Math.sinh(-(this.z0 + z / this.k) / this.r)) / RAD, lon: wrapLon((this.x0 + x / this.k) / this.r / RAD) };
   }
   local(g: Geo): [number, number] {
     const lat = Math.max(-85, Math.min(85, g.lat));
-    return [wrapLon(g.lon - this.at.lon) * RAD * R * this.k, (-Math.asinh(Math.tan(lat * RAD)) * R - this.z0) * this.k];
+    return [wrapLon(g.lon - this.at.lon) * RAD * this.r * this.k, (-Math.asinh(Math.tan(lat * RAD)) * this.r - this.z0) * this.k];
   }
 }
 

@@ -58,6 +58,10 @@ import { loadSolarMaps, solarMap } from './solarMaps';
 import { City } from './city';
 import { siteAt } from './landingSites';
 import { earthPlace, loadPlace } from '../data/places';
+import { worldPlace, type WorldPlace } from '../data/worldPlaces';
+import { loadGlobe } from '../data/globe';
+import { GLOBES, type GlobeName } from '../live/globes';
+import { liveGlobe } from '../live/liveMap';
 import { earthMap, loadEarth, Patch, type Geo } from '../data/earth';
 import { live } from '../live/liveMap';
 import { EarthFlight } from './earthFlight';
@@ -239,6 +243,9 @@ export function drawSizeE(p: Pick<SysPlanet, 'radiusE' | 'massE' | 'cls'>): numb
   return p.cls === 'gas-giant' || p.cls === 'hot-jupiter' ? 11 : p.cls === 'ice-giant' || p.cls === 'sub-neptune' ? 3.5 : 1;
 }
 
+/** How large (rad, half the width) Mars' moons stand over its real ground: as they are, or just large enough to make out. And the Earth over the Moon: three times as large as it
+ *  is, as worlds stand closer together in this map. */
+const trueSky = (m?: { radiusKm: number; orbitKm: number }): number => (m ? Math.max(0.0012, m.radiusKm / (m.orbitKm - 3390)) : 0.05);
 /** The Earth's radius in the units of this view. */
 export const EARTH_R = 0.1;
 const KM = EARTH_R / 6371;
@@ -501,7 +508,7 @@ export class SystemView {
     this.voyage = new EarthFlight({
       surface: () => this.surface,
       load: (id) => this.city(id, true),
-      prepare: (at, map, city) => this.prepareLand(at, map, city),
+      prepare: (at, city) => this.prepareLand(at, city),
       swap: (next) => this.swapLand(next),
       drop: (next) => next.close(),
     });
@@ -861,7 +868,8 @@ export class SystemView {
       if (this.mode === 'planet') await this.leavePlanet();
       return true;
     }
-    await this.openPlanet(this.slots.findIndex((s) => s.p.name === name));
+    if (name === 'Moon') await this.openPlanet(this.slots.findIndex((s) => s.p.name === 'Earth'), name);
+    else await this.openPlanet(this.slots.findIndex((s) => s.p.name === name));
     return true;
   }
 
@@ -1203,14 +1211,27 @@ export class SystemView {
 
   /** Take the ship down some way off a real place, with its nose toward it. */
   flyTo(id: string): Promise<void> {
-    const p = earthPlace(id)!;
+    const p = worldPlace(id)!;
+    if (p.from) {
+      const world = this.planetView.visited && this.world();
+      const r = world && world !== 'Earth' ? GLOBES[world].radius : 6371000;
+      const [a, d] = [(p.from.side * Math.PI) / 180, p.from.km * 1000];
+      return this.land(true, '', new Patch(p, r).geo(Math.sin(a) * d, -Math.cos(a) * d), p);
+    }
     // from the side of the equator, so that the sun is behind you
     const from = { lat: p.lat - (p.lat > 0 ? 0.17 : -0.17), lon: p.lon - 0.12 };
     return this.land(true, '', from, p);
   }
 
+  /** The world being visited, if you can fly round its real ground. */
+  private world(): 'Earth' | GlobeName | null {
+    if (!this.model?.solar) return null;
+    const name = this.selectedMoon || this.slots[this.selected]?.p.name;
+    return name === 'Earth' || name === 'Moon' || name === 'Mars' ? name : null;
+  }
+
   /** Come down on the planet or moon being visited, on foot or flying the ship: on the side facing you, or where a moon's planet stands in the sky. */
-  async land(byShip = false, place = '', from?: Geo, toward?: Geo): Promise<void> {
+  async land(byShip = false, place = '', from?: Geo, toward?: Geo & Pick<WorldPlace, 'from'>): Promise<void> {
     const c = this.controls;
     const s = this.slots[this.selected];
     const seen = this.planetView.visited;
@@ -1238,11 +1259,28 @@ export class SystemView {
           await live?.scout(at, map.landAt(at), 7000);
         }
       }
+      // and so on the Moon and Mars
+      let globe: Landing['globe'];
+      const world = this.world();
+      if (world === 'Moon' || world === 'Mars') {
+        const map = await loadGlobe(world).catch((err) => void console.error('could not load the heights', err));
+        if (map) {
+          const v = up.clone().transformDirection(seen.body.matrixWorld.clone().invert());
+          const at: Geo = from ?? { lat: Math.max(-80, Math.min(80, (Math.asin(v.y) * 180) / Math.PI)), lon: (Math.atan2(-v.z, v.x) * 180) / Math.PI };
+          up.copy(siteAt(at)).transformDirection(seen.body.matrixWorld);
+          // near a pole in winter there is no day to see anything by: then it is summer there
+          const pole = new Vector3(0, 1, 0).transformDirection(seen.body.matrixWorld);
+          const high = toStar.clone().normalize().dot(pole);
+          if (Math.abs(at.lat) + (Math.asin(Math.min(1, Math.abs(high))) * 180) / Math.PI > 72 && high * at.lat < 0) toStar.addScaledVector(pole, -2 * toStar.dot(pole));
+          globe = { map, patch: new Patch(at, map.radius) };
+          await liveGlobe(world)?.scout(at, '', 7000);
+        }
+      }
       if (city && !earth) up.copy(siteAt(earthPlace(place)!)).transformDirection(seen.body.matrixWorld);
       const sky: Landing['sky'] = [];
       if (moon) {
         const parent = seen.spots.find((q) => q.name === '')!;
-        up.copy(moonSite(parent.at.clone().normalize(), toStar));
+        if (!globe) up.copy(moonSite(parent.at.clone().normalize(), toStar));
       }
       for (const q of seen.spots) {
         const m = MOONS.find((x) => x.name === q.name);
@@ -1250,13 +1288,14 @@ export class SystemView {
           ? new PlanetObject('unknown-rocky', planetSeed(m.name), { solarName: m.name, segments: 48, detail: 0, moon: true })
           : new PlanetObject(p.cls, p.seed, { solarName: p.name, segments: 96, detail: 1 });
         if (m?.shape) object.body.scale.set(...m.shape);
-        const dir = q.at.clone().normalize();
+        // from the real Moon you see the Earth where it really stands: over the middle of the near side
+        const dir = globe && !m ? siteAt({ lat: 0, lon: 0 }).transformDirection(seen.body.matrixWorld) : q.at.clone().normalize();
         const angle = m ? Math.asin(Math.min(0.9, q.size / dir.copy(q.at).sub(up).length())) : Math.asin(Math.min(0.9, q.size / q.at.length()));
-        sky.push({ name: m ? (m.name === 'Moon' ? 'the Moon' : m.name) : p.name, dir, angle: inSky(angle, m ? 0.17 : 0.24), object, moon: !!m });
+        sky.push({ name: m ? (m.name === 'Moon' ? 'the Moon' : m.name) : p.name, dir, angle: globe ? trueSky(m) : inSky(angle, m ? 0.17 : 0.24), object, moon: !!m, odd: !!m?.shape });
       }
       // and the planets next door, if they are big enough to make out
       // (not those whose dark side faces you)
-      for (const q of seen.others.filter((o) => o.size / o.at.length() > 0.014 && o.toStar.dot(o.at) < -0.1 * o.at.length()).sort((a, b) => b.size / b.at.length() - a.size / a.at.length()).slice(0, 3)) {
+      for (const q of (globe ? [] : seen.others).filter((o) => o.size / o.at.length() > 0.014 && o.toStar.dot(o.at) < -0.1 * o.at.length()).sort((a, b) => b.size / b.at.length() - a.size / a.at.length()).slice(0, 3)) {
         const object = new PlanetObject(q.p.cls, q.p.seed, { solarName: this.model.solar ? q.p.name : undefined, segments: 64, detail: 0 });
         sky.push({ name: q.p.name, dir: q.at.clone().normalize(), angle: Math.asin(q.size / q.at.length()), object, toStar: q.toStar.clone().normalize() });
       }
@@ -1273,7 +1312,7 @@ export class SystemView {
       this.host.loadSky(this.site);
       await nextFrame();
       const au = p.small ? Math.hypot(...smallBodyAt(p.small, this.simDays)) : p.orbitKnown ? p.drawA : null;
-      this.surface.open({ model: this.model, planet: p, moon, toStar, up, light: this.lightCol, body: seen.body, sky, au, stars: this.host.skyFrom(this.site), guide: this.host.guide(this.site), byShip, city, earth, toward });
+      this.surface.open({ model: this.model, planet: p, moon, toStar, up, light: this.lightCol, body: seen.body, sky, au, stars: this.host.skyFrom(this.site), guide: this.host.guide(this.site), byShip, city, earth, globe, toward, high: toward?.from?.up });
       await this.surface.compile();
       this.setMode('surface');
       this.surface.start();
@@ -1296,14 +1335,21 @@ export class SystemView {
     }
   }
 
-  /** Other land on the same Earth, made while you fly on. */
-  private async prepareLand(at: Geo, map: NonNullable<Landing['earth']>['map'], city?: City): Promise<SurfaceView | null> {
+  /** Other land on the same world, made while you fly on. */
+  private async prepareLand(at: Geo, city?: City): Promise<SurfaceView | null> {
     const now = this.surface;
     const l = now.landed;
     if (!l) return null;
     const next = (this.otherLand ??= new SurfaceView(this.host.renderer, this.host.canvas, () => this.back()));
+    // counted from the land you left, not from the planet, which has turned on since you came down
+    const was = (l.earth ?? l.globe)?.patch.at;
     const up = siteAt(at).transformDirection(l.body.matrixWorld);
-    next.open({ ...l, up, byShip: true, city, earth: { map, patch: new Patch(at) } });
+    if (was) {
+      const pole = new Vector3(0, 1, 0).transformDirection(l.body.matrixWorld);
+      const [low, lat] = [(was.lat * Math.PI) / 180, (at.lat * Math.PI) / 180];
+      up.copy(l.up).normalize().addScaledVector(pole, -Math.sin(low)).normalize().applyAxisAngle(pole, ((at.lon - was.lon) * Math.PI) / 180).multiplyScalar(Math.cos(lat)).addScaledVector(pole, Math.sin(lat)).normalize();
+    }
+    next.open({ ...l, up, byShip: true, city, earth: l.earth && { map: l.earth.map, patch: new Patch(at) }, globe: l.globe && { map: l.globe.map, patch: new Patch(at, l.globe.map.radius) } });
     await next.compile();
     await next.warm();
     return next;

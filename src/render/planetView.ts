@@ -13,7 +13,7 @@ import { CraftObject, mirrorSpace } from './craft';
 import { EarthOrbit, goesRound } from './earthOrbit';
 import { loadSatellites, type Satellites } from '../data/satellites';
 import { CRAFT_DAY, CRAFT_M, lowOrbit, SITES, SPACECRAFT } from '../data/spacecraft';
-import { EARTH_PLACES } from '../data/places';
+import { WORLD_PLACES } from '../data/worldPlaces';
 import { LandingSites } from './landingSites';
 import { solarMap } from './solarMaps';
 import { canLand } from './surfaceView';
@@ -366,8 +366,8 @@ export class PlanetView {
     }
     planet.setLight(toStar, light);
     if (planet.mapped) planet.showMapCentre(viewDir);
-    const places = model.solar && this.name === 'Earth';
-    const sites = places ? EARTH_PLACES : model.solar || moon ? SITES[this.name] : undefined;
+    const places = model.solar && (this.name === 'Earth' || this.name === 'Moon' || this.name === 'Mars') ? WORLD_PLACES[this.name] : null;
+    const sites = places ? places : model.solar || moon ? SITES[this.name] : undefined;
     if (sites && planet.mapped) {
       this.sites = new LandingSites(sites, planet, toStar.clone().normalize(), this.camera, this.renderer, places ? (id) => this.handlers.onPlace(id) : null);
       this.sites.onTurn = (dir) => this.handlers.onStandBack(0, dir.negate());

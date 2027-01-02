@@ -16,14 +16,15 @@ uniform float uClouds;
 uniform vec3 uCloudColor;
 uniform float uFlash; // lightning, 0..1
 uniform float uDim;   // daylight left during an eclipse, 1: no eclipse
+uniform float uDip; // how far below eye height the horizon lies, as you are high up
 float sq(float x) { return x * x; }
 uniform float uUrban; // light of towns round here on air and ground at night, 0..1
 float dayLight() { return smoothstep(-0.2, 0.12, uSun.y) * uDim; }
 // from high up the sky overhead is black, but a bright band of air still lies along the horizon
-float airIn(vec3 dir) { return mix(uDensity, uVeil, exp(-max(dir.y, 0.0) * 13.0)); }
+float airIn(vec3 dir) { return mix(uDensity, uVeil, exp(-max(dir.y + uDip, 0.0) * 13.0)); }
 // light scattered by the air in this direction
 vec3 airColor(vec3 dir) {
-  float up = max(dir.y, 0.0);
+  float up = max(dir.y + uDip, 0.0);
   float day = dayLight();
   float mu = dot(dir, uSun);
   vec3 c = mix(uHorizon, uZenith, pow(up, 0.42)) * day;
@@ -394,7 +395,10 @@ ${SHADOW_F}
 ${LIT}
 ${PALETTE}
 ${EARTH_GLSL}
-#ifdef EARTH
+#if defined(EARTH) || defined(WORLD)
+#define REAL
+#endif
+#ifdef REAL
 // the colours change from place to place
 vec3 eLow, eMid, eHigh, ePeak, eGreen;
 float eLife;
@@ -432,7 +436,7 @@ void main() {
   vec3 n = normalize(vN);
   float steep = 1.0 - n.y;
   // the same noise at several sizes, each only as far as it can be seen
-  #ifdef EARTH
+  #ifdef REAL
   float vast = grain(p.xz / 43000.0, 0.23);
   float big = grain(p.xz / 5200.0, 0.11 + 2.0 * vast);
   float wide = grain(p.xz / 640.0, 0.37 + 2.7 * big);
@@ -441,7 +445,7 @@ void main() {
   float wide = grain(p.xz / 640.0, 0.37);
   #endif
   float mid = grain(p.xz / 71.0, 0.63);
-  #ifdef EARTH
+  #ifdef REAL
   // what is finer than a point of the screen is left out: seen from high up it would show as a pattern of dots
   float size = max(length(dFdx(p.xz)), length(dFdy(p.xz)));
   mid = mix(mid, 0.5, smoothstep(6.0, 22.0, size));
@@ -459,7 +463,7 @@ void main() {
   vec2 q1 = p.xz / 47.0, q2 = mat2(0.8, 0.6, -0.6, 0.8) * p.xz / 8.3, q3 = mat2(0.28, 0.96, -0.96, 0.28) * p.xz / 1.7;
   float z1 = 0.2 + wide, z2 = 0.5 + 1.7 * mid, z3 = 0.8 + 2.3 * mid;
   float a1 = grain(q1, z1), a2 = 0.5, a3 = 0.5;
-  #ifdef EARTH
+  #ifdef REAL
   a1 = mix(a1, 0.5, smoothstep(5.0, 16.0, size));
   #endif
   vec2 g1 = vec2(grain(q1 + vec2(e, 0.0), z1) - a1, grain(q1 + vec2(0.0, e), z1) - a1) / e;
@@ -506,6 +510,12 @@ void main() {
   vec3 soil = mix(seen, vec3(0.45, 0.38, 0.29) * (0.55 + dot(seen, vec3(0.6))), 0.7 * eLife);
   eLow = soil * 0.72; eMid = soil * 0.96; eHigh = soil * 1.14; ePeak = soil * 1.3;
   #endif
+  #ifdef WORLD
+  float photo = livePhoto(p.xz);
+  vec3 soil = worldPicture(p.xz) * mix(1.0, photo, 0.65);
+  eLife = 0.0; eGreen = soil;
+  eLow = soil * 0.84; eMid = soil * 0.97; eHigh = soil * 1.08; ePeak = soil * 1.2;
+  #endif
   vec3 col = mix(uLow, uMid, smoothstep(0.3, 0.68, k + 0.25 * (big - 0.5)));
   col = mix(col, uHigh, smoothstep(0.52, 0.85, 0.6 * k + 0.4 * a2 * f2 + 0.2 * big));
   // bare rock shows on slopes, with layers
@@ -513,19 +523,22 @@ void main() {
   // beds of rock, tilted and broken up, with gullies running down them; sampled in the round, so that cliffs don't smear
   float f0 = exp(-dist / 2600.0);
   vec3 pw = p;
-  #ifdef EARTH
+  #ifdef REAL
   pw.y += 900.0 * big; // so that nothing repeats on level ground
   #endif
   vec3 tilted = vec3(p.x, pw.y + 0.09 * p.x + 60.0 * (wide - 0.5), p.z);
   float layer = 0.62 * texture(uNoise, tilted / vec3(1300.0, 74.0, 1300.0)).r + 0.38 * texture(uNoise, tilted / vec3(420.0, 17.0, 420.0) + 0.37).b;
   float gully = texture(uNoise, pw / vec3(120.0, 520.0, 120.0) + 0.11).g;
   float rough = texture(uNoise, pw / 31.0).r;
-  #ifdef EARTH
+  #ifdef REAL
   rough = mix(rough, 0.5, smoothstep(3.0, 11.0, size)); gully = mix(gully, 0.5, smoothstep(14.0, 50.0, size) * 0.8);
   #endif
   #ifdef EARTH
   // rock is greyer than what grows on it, unless the whole land is bare
   eLow = mix(eLow, vec3(0.34, 0.32, 0.3), 0.75 * leaf); ePeak = mix(ePeak, vec3(0.58, 0.56, 0.53), 0.75 * leaf);
+  #endif
+  #ifdef AIRLESS
+  layer = 0.5; // no water or wind laid down beds here
   #endif
   vec3 stone = mix(uLow * 0.74, uPeak * 0.95, smoothstep(0.3, 0.72, layer)) * (0.66 + 0.42 * gully + 0.3 * (rough - 0.5) * (f0 + 0.3));
   float bare = rock * (1.0 - soft);

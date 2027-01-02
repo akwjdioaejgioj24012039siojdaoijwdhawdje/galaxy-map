@@ -1,11 +1,11 @@
 import { bearing, distance, type EarthMap, type Geo } from '../data/earth';
-import { EARTH_PLACES } from '../data/places';
+import type { WorldPlace } from '../data/worldPlaces';
 import { STATION_AT } from '../render/stationSky';
 
 const FACE = '"Atkinson Hyperlegible Next Variable", "Atkinson Hyperlegible Next", sans-serif';
 const DEG = 180 / Math.PI;
 const wrap = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
-export const far = (m: number): string => (m < 950 ? `${Math.round(m / 50) * 50} m` : m < 9950 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m / 1000).toLocaleString('en-US')} km`);
+export const far = (m: number): string => (m < 95 ? `${Math.round(m / 5) * 5} m` : m < 950 ? `${Math.round(m / 50) * 50} m` : m < 9950 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m / 1000).toLocaleString('en-US')} km`);
 
 export interface Seen {
   x: number;
@@ -34,7 +34,7 @@ export class FlightHud {
   }
 
   /** `spot`: where a place shows on screen, or null; `goal`: the place the ship is set to fly to. */
-  update(map: EarthMap, at: Geo & { up: number; heading: number }, spot: (g: Geo) => Seen | null, goal: string, found: ReadonlySet<string>, w: number, h: number, left: number): void {
+  update(map: EarthMap | null, list: readonly WorldPlace[], radius: number, at: Geo & { up: number; heading: number }, spot: (g: Geo) => Seen | null, goal: string, found: ReadonlySet<string>, w: number, h: number, left: number): void {
     const { canvas } = this;
     canvas.hidden = false;
     document.body.setAttribute('data-flight', '');
@@ -45,9 +45,9 @@ export class FlightHud {
     c.clearRect(0, 0, w, h);
     c.lineJoin = 'round';
     this.top = (w <= 720 ? 120 : 78) + (document.getElementById('hint')?.textContent ? 46 : 0);
-    const places = EARTH_PLACES.map((p) => ({ p, away: distance(at, p) })).sort((a, b) => a.away - b.away);
+    const places = list.map((p) => ({ p, away: distance(at, p, radius) })).sort((a, b) => a.away - b.away);
     this.names(c, map, at, spot, goal, places, w, h, left);
-    this.compass(c, at, goal, found, places, w, left);
+    this.compass(c, at, goal, found, places, w, left, !!map);
   }
 
   private write(c: CanvasRenderingContext2D, text: string, x: number, y: number, size: number, colour: string, weight = 500): void {
@@ -59,11 +59,11 @@ export class FlightHud {
     c.fillText(text, x, y);
   }
 
-  private names(c: CanvasRenderingContext2D, map: EarthMap, at: Geo & { up: number }, spot: (g: Geo) => Seen | null, goal: string, places: { p: (typeof EARTH_PLACES)[number]; away: number }[], w: number, h: number, left: number): void {
+  private names(c: CanvasRenderingContext2D, map: EarthMap | null, at: Geo & { up: number }, spot: (g: Geo) => Seen | null, goal: string, places: { p: WorldPlace; away: number }[], w: number, h: number, left: number): void {
     if (!this.from || distance(at, this.from) > 6000) {
       this.from = { lat: at.lat, lon: at.lon };
       // small towns are named only when near
-      this.towns = map.towns(at, 260000).filter((t) => t.far < 26000 + t.town.people ** 0.62 * 1500).sort((a, b) => b.town.people - a.town.people).slice(0, 26)
+      this.towns = !map ? [] : map.towns(at, 260000).filter((t) => t.far < 26000 + t.town.people ** 0.62 * 1500).sort((a, b) => b.town.people - a.town.people).slice(0, 26)
         .map((t) => ({ name: t.town.name, at: t.town, people: t.town.people }));
     }
     const taken: [number, number, number, number][] = [];
@@ -76,7 +76,7 @@ export class FlightHud {
     c.textAlign = 'center';
     c.textBaseline = 'middle';
     for (const { p, away } of places) {
-      if (away > 420000 || away < 900) continue;
+      if (away > 420000 || away < (p.id.includes('-at-') ? 60 : 900)) continue;
       const s = spot(p);
       if (!s) continue;
       const colour = p.id === goal ? '#ffc65c' : '#fff';
@@ -108,7 +108,7 @@ export class FlightHud {
     }
   }
 
-  private compass(c: CanvasRenderingContext2D, at: Geo & { heading: number }, goal: string, found: ReadonlySet<string>, places: { p: (typeof EARTH_PLACES)[number]; away: number }[], w: number, left: number): void {
+  private compass(c: CanvasRenderingContext2D, at: Geo & { heading: number }, goal: string, found: ReadonlySet<string>, places: { p: WorldPlace; away: number }[], w: number, left: number, earth: boolean): void {
     // over the ship's nose, unless the sidebar leaves too little room there
     const centred = Math.min(460, w - 24, 2 * (w / 2 - left - 12));
     const wide = centred > 280 ? centred : Math.min(460, w - left - 24);
@@ -139,7 +139,7 @@ export class FlightHud {
       }
     }
     // far places are small, near ones big; those you have found are filled
-    let ahead: { p: (typeof EARTH_PLACES)[number]; away: number; a: number } | null = null;
+    let ahead: { p: WorldPlace; away: number; a: number } | null = null;
     for (const q of [...places].reverse()) {
       const a = wrap(bearing(at, q.p) - at.heading);
       if (Math.abs(a) > 60 / DEG) continue;
@@ -155,7 +155,7 @@ export class FlightHud {
     }
     // the Death Star hangs in the same part of the sky everywhere
     const there = wrap(STATION_AT - at.heading);
-    if (Math.abs(there) < 60 / DEG) {
+    if (earth && Math.abs(there) < 60 / DEG) {
       c.fillStyle = '#f1efea';
       c.beginPath();
       c.arc(x(there), top + 23, 5.5, 0, 7);
@@ -175,10 +175,13 @@ export class FlightHud {
     c.fill();
     c.font = `500 12.5px ${FACE}`;
     c.textAlign = 'center';
-    const near = places[0];
+    // the way to where the ship is set to fly, else what lies ahead, else the nearest
+    const aim = places.find((q) => q.p.id === goal);
+    const near = aim ?? places[0];
     const turn = wrap(bearing(at, near.p) - at.heading);
     c.fillStyle = 'rgba(241, 239, 234, 0.92)';
-    const text = ahead ? `${ahead.p.name}, ${far(ahead.away)}` : `${turn < 0 ? '‹ ' : ''}${near.p.name}, ${far(near.away)}${turn < 0 ? '' : ' ›'}`;
+    const text = ahead && (!aim || ahead.p.id === goal) ? `${ahead.p.name}, ${far(ahead.away)}` : `${turn < 0 ? '‹ ' : ''}${near.p.name}, ${far(near.away)}${turn < 0 ? '' : ' ›'}`;
+    if (aim) c.fillStyle = '#ffc65c';
     c.fillText(text, mid, top + 36);
   }
 }

@@ -396,6 +396,8 @@ body[data-photo] .sites, body[data-view='surface'] .sites, body[data-menus='off'
 @media (max-width: 720px) { #hint { white-space: normal; width: max-content; max-width: calc(100vw - 24px); box-sizing: border-box; text-align: center; } }
 #hint:empty { display: none; }
 body[data-flight] #hint { top: 68px; }
+body[data-flight] #note { top: 120px; }
+@media (max-width: 720px) { body[data-flight] #note { top: 164px; } }
 @media (max-width: 720px) { body:is([data-flight], [data-view=''], :not([data-view])) #hint { top: 108px; } }
 .sky-names { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 1; pointer-events: none; }
 body[data-photo] .sky-names { display: none; }

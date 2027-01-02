@@ -1,6 +1,7 @@
 import { MOONS } from '../data/moons';
 import { OBJECT_KIND, objectById, OBJECTS, PLACES } from '../data/objects';
 import { EARTH_PLACES } from '../data/places';
+import { WORLD_PLACES } from '../data/worldPlaces';
 import { SHOWS } from '../data/shows';
 import { LITTLE_ONES } from '../data/smallBodies';
 import { ANDROMEDA_STARS } from '../gen/andromeda';
@@ -286,7 +287,7 @@ function runSearch(index: SearchIndex, nq: string, limit: number, out: Result[],
 export function searchEntries(names: Map<number, HygNameEntry>, systems: readonly SystemRecord[], galaxies: readonly Galaxy[] = []): IndexEntry[] {
   const out: IndexEntry[] = [];
   for (const s of SHOWS) for (const key of [s.name, ...s.alt]) out.push({ key, label: s.name, ref: { kind: 'object', id: `show:${s.id}` }, rank: 0 });
-  for (const p of EARTH_PLACES) for (const key of [p.name, ...p.alt]) out.push({ key, label: p.name, ref: { kind: 'object', id: `place:${p.id}` }, rank: 0 });
+  for (const p of Object.values(WORLD_PLACES).flat()) for (const key of [p.name, ...p.alt]) out.push({ key, label: p.name, ref: { kind: 'object', id: `place:${p.id}` }, rank: 0 });
   // objects first, so that they win over a star of the same name
   for (const o of OBJECTS) for (const key of [o.name, ...o.alt]) out.push({ key, label: o.name, ref: { kind: 'object', id: o.id }, rank: 0 });
   for (const g of galaxies) for (const key of [g.name, ...g.alt]) out.push({ key, label: g.name, ref: { kind: 'galaxy', id: g.id }, rank: /^(PGC|IC|NGC)/.test(key) ? 1 : 0 });
@@ -314,6 +315,7 @@ export function searchEntries(names: Map<number, HygNameEntry>, systems: readonl
 export const suggestions = (): Result[] => [
   ...SHOWS.map((s): Result => ({ label: s.name, ref: { kind: 'object', id: `show:${s.id}` }, match: 'Watch it' })),
   ...EARTH_PLACES.map((p): Result => ({ label: p.name, ref: { kind: 'object', id: `place:${p.id}` }, match: 'Real place on Earth' })),
+  ...(['Mars', 'Moon'] as const).flatMap((w) => WORLD_PLACES[w].filter((p) => !p.id.includes('-at-')).map((p): Result => ({ label: p.name, ref: { kind: 'object', id: `place:${p.id}` }, match: w === 'Mars' ? 'Real place on Mars' : 'Real place on the Moon' }))),
   ...PLACES.map((id) => objectById(id)!).map((o): Result => ({ label: o.name, ref: { kind: 'object', id: o.id }, match: OBJECT_KIND[o.type] })),
   ...ANDROMEDA_STARS.map((star): Result => ({ label: star.name!, ref: { kind: 'gen', star }, match: 'Star in Andromeda' })),
   ...FAMOUS.map((name): Result => ({ label: name, ref: { kind: 'galaxy', id: galaxyId(name) }, match: 'Galaxy' })),

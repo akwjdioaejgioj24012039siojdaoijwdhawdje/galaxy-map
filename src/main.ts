@@ -23,6 +23,7 @@ import { looksLikePlace, type Place, placeFromHash, placeToHash } from './ui/sha
 import { Sound } from './ui/sound';
 import { called, setNames } from './ui/names';
 import { LogPanel } from './ui/logPanel';
+import { worldOf, worldPlace } from './data/worldPlaces';
 import { Logbook, placeId, type Visit } from './data/logbook';
 import { saveFile, syncLog } from './data/host';
 import { encodeTiff } from './data/tiff';
@@ -146,7 +147,7 @@ app.onLocal = (local) => {
   local.onNoise = (what, loud, side) => sound.fight(what, loud, side);
   local.onRumble = (power, near) => sound.rumble(power, near);
   local.onBoom = () => sound.boom();
-  local.voyage.onFound = (place, first, count) => hint(first ? `You found ${place.name}. ${count} of 14.` : place.name, 5000);
+  local.voyage.onFound = (place, first, count, of) => hint(first ? `You found ${place.name}. ${count} of ${of}.` : place.name, 5000);
   local.voyage.onStart = (left) => left && hint(`${left} real places to find. The circles on the compass show the way.`, 7000);
   local.voyage.onPass = (place) => hint(`${place.name} is right below. Go lower to see it.`, 5000);
   local.onFeed = () => void watch('torn');
@@ -763,20 +764,25 @@ async function toGalaxy(): Promise<void> {
   }
   await app.local.close();
 }
-/** Fly to a real place on Earth, from wherever you are. */
+/** Fly to a real place on the Earth, the Moon or Mars, from wherever you are. */
 async function visitPlace(id: string): Promise<void> {
   if (tours.running) tours.stop();
+  const world = worldOf(id);
   await app.ready;
   await app.loadNames();
   if (app.local?.isOpen) {
     await app.local.settled();
-    if (app.local.surface.over) return app.local.flyTo(id);
+    if (app.local.surface.world === world) return app.local.flyTo(id);
   }
   const sol: StarRef = { kind: 'hyg', index: 0 };
-  if (!(app.local?.isOpen && (await app.local.goToBody('Earth')))) {
+  if (!(app.local?.isOpen && (await app.local.goToBody(world)))) {
     await toGalaxy();
     select(sol);
-    await openFrom(sol, 'Earth');
+    await openFrom(sol, world === 'Moon' ? 'Earth' : world);
+    if (world === 'Moon') {
+      await app.local?.settled();
+      await app.local?.goToBody(world);
+    }
   }
   await app.local?.settled();
   await app.local?.flyTo(id);
