@@ -1,3 +1,5 @@
+import { stored } from './store';
+
 /** Reads pieces of the huge pictures (GeoTIFF with tiles and smaller copies inside, "COG") that the space agencies keep on public servers. */
 
 /** One size of the picture: points across and down, and where its lists of places and lengths of tiles start in the file. */
@@ -19,10 +21,12 @@ export interface Sheet {
 export const TILE = 512;
 const PAGE = 128; // entries of a list fetched at a time
 
-export async function piece(url: string, from: number, n: number): Promise<Uint8Array<ArrayBuffer>> {
-  const r = await fetch(url, { headers: { Range: `bytes=${from}-${from + n - 1}` }, signal: AbortSignal.timeout(40000) });
-  if (r.status !== 206) throw new Error(`${url}: HTTP ${r.status}`);
-  return new Uint8Array(await r.arrayBuffer());
+export function piece(url: string, from: number, n: number): Promise<Uint8Array<ArrayBuffer>> {
+  return stored(`${url}?${from}-${n}`, async () => {
+    const r = await fetch(url, { headers: { Range: `bytes=${from}-${from + n - 1}` }, signal: AbortSignal.timeout(40000) });
+    if (r.status !== 206) throw new Error(`${url}: HTTP ${r.status}`);
+    return new Uint8Array(await r.arrayBuffer());
+  });
 }
 
 /** The LZW of TIFF files: codes of 9 to 12 bits, the highest bit first. */

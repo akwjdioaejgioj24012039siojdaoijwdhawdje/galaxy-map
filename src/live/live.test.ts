@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { keysAhead } from './liveMap';
 import { inside } from './liveTowns';
 import { boxAround, colourOf, townOf } from './houses';
 import { hasLook, lookOf } from './lands';
@@ -61,4 +62,19 @@ it('knows the yard of a house from the house', () => {
   expect(inside(rings, 1, 5, 5)).toBe(true);
   expect(inside(rings, 1, 15, 15)).toBe(false);
   expect(inside(rings, 1, 31, 5)).toBe(false);
+});
+
+describe('what is fetched ahead', () => {
+  const at = { lat: 28.6, lon: 77.2, up: 800, speed: 200, heading: 0 };
+  it('lies along the way, nearest first, each piece once', () => {
+    const keys = keysAhead(at, 4.003e7);
+    expect(new Set(keys).size).toBe(keys.length);
+    const rows = keys.filter((k) => k.startsWith('buildings/14/')).map((k) => +k.split('/')[3]);
+    expect(Math.min(...rows)).toBeLessThan(rows[0] - 2); // north: smaller numbers
+    expect(keys.length).toBeLessThan(160);
+  });
+  it('is nothing at heights and speeds where nobody can tell', () => {
+    expect(keysAhead({ ...at, up: 60000 }, 4.003e7)).toEqual([]);
+    expect(keysAhead({ ...at, speed: 9000 }, 4.003e7)).toEqual([]);
+  });
 });

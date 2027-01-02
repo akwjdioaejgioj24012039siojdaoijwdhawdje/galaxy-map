@@ -1,5 +1,6 @@
 import { calmSea, despike } from './spikes';
 import { Archive } from './pmtiles';
+import { stored } from './store';
 import { lookOf, type Look } from './lands';
 import { GROUND_FACTS, COVERS, homes, lamps, mask, seaMask, paint, sheetOf, type Sheet, type Window } from './paint';
 import { loadCity } from './city';
@@ -36,7 +37,14 @@ export type Reply =
 let release: Promise<string> | null = null;
 /** The newest map; older ones are taken down after a while. */
 async function newest(): Promise<string> {
-  const list = await (await fetch(`${MAPS}/?list-type=2&prefix=tiles/&delimiter=/`)).text();
+  // asked once a day
+  const url = `${MAPS}/?list-type=2&prefix=tiles/&delimiter=/`;
+  const b = await stored(`${url}&day=${Math.floor(Date.now() / 864e5)}`, async () => {
+    const r = await fetch(url);
+    if (!r.ok) throw new Error(`map: HTTP ${r.status}`);
+    return new Uint8Array(await r.arrayBuffer());
+  });
+  const list = new TextDecoder().decode(b);
   const all = [...list.matchAll(/<Prefix>tiles\/(\d{4}-\d\d-\d\d\.\d+)\/<\/Prefix>/g)].map((m) => m[1]).sort();
   if (!all.length) throw new Error('map: no release');
   return all[all.length - 1];
@@ -131,11 +139,35 @@ async function ground(a: Extract<Ask, { kind: 'ground' }>): Promise<Reply> {
   return { kind: 'ground', pixels, px: a.px, mask: small, maskPx };
 }
 
+const heightsOf = (z: number, x: number, y: number): Promise<Uint8Array<ArrayBuffer>> => {
+  const url = `${HEIGHTS}/${z}/${x}/${y}.png`;
+  return stored(url, async () => {
+    const r = await fetch(url);
+    if (!r.ok) throw new Error(`heights: HTTP ${r.status}`);
+    return new Uint8Array(await r.arrayBuffer());
+  });
+};
+
+/** Land you are about to reach: only put on the device, so that it is there when it is asked for. */
+let queue: string[] = [];
+const had = new Set<string>();
+let hands = 0;
+async function ahead(): Promise<void> {
+  if (hands >= 4) return;
+  hands++;
+  for (let key = queue.shift(); key; key = queue.shift()) {
+    if (had.has(key)) continue;
+    had.add(key);
+    const [theme, z, x, y] = key.split('/');
+    await (theme === 'heights' ? heightsOf(+z, +x, +y) : archive(theme).then((a) => a.tile(+z, +x, +y))).catch(() => had.delete(key));
+  }
+  hands--;
+}
+
 async function relief(a: Extract<Ask, { kind: 'relief' }>): Promise<Reply> {
   const { z, x, y, n } = a;
-  const r = await fetch(`${HEIGHTS}/${z}/${x}/${y}.png`);
-  if (!r.ok) throw new Error(`heights: HTTP ${r.status}`);
-  const [picture, sheet] = await Promise.all([r.blob().then((b) => createImageBitmap(b, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' })), z > 9 ? sheets(`base/${z}/${x}/${y}`) : null]);
+  const file = heightsOf(z, x, y);
+  const [picture, sheet] = await Promise.all([file.then((b) => createImageBitmap(new Blob([b]), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' })), z > 9 ? sheets(`base/${z}/${x}/${y}`) : null]);
   const g = board('heights', 256);
   g.clearRect(0, 0, 256, 256);
   g.drawImage(picture, 0, 0);
@@ -237,7 +269,12 @@ const buffers = (r: Reply): Transferable[] => {
   return [r.boxes.buffer, r.rings.buffer, r.trees.buffer, ...r.chunks.flatMap((c) => [...c.kits.flatMap((k) => [k.place.buffer, k.size.buffer, k.wall.buffer, k.roof.buffer]), ...(c.own ? Object.values(c.own).map((v) => v.buffer) : [])])];
 };
 const post = self.postMessage.bind(self) as (m: unknown, move?: Transferable[]) => void;
-self.onmessage = async ({ data }: MessageEvent<Ask>): Promise<void> => {
+self.onmessage = async ({ data }: MessageEvent<Ask | { kind: 'ahead'; keys: string[] }>): Promise<void> => {
+  if (data.kind === 'ahead') {
+    queue = data.keys;
+    for (let i = 0; i < 4; i++) void ahead();
+    return;
+  }
   const t = performance.now();
   try {
     const reply = await (data.kind === 'ground' ? ground(data) : data.kind === 'relief' ? relief(data) : town(data));

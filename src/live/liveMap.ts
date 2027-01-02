@@ -98,6 +98,11 @@ export class LiveMap {
     const [ground, towns] = this.workers;
     if (this.globe && !this.nth) for (const w of this.workers) w.postMessage({ kind: 'world', name: this.globe.name });
     for (const w of this.workers) w.onmessage ??= (e: MessageEvent<{ id: number; reply?: Reply; error?: string }>) => this.answer(e.data);
+    if (this.aheadKey) {
+      // what is wanted now goes first
+      this.aheadKey = '';
+      this.workers[1].postMessage({ kind: 'ahead', keys: [] });
+    }
     const id = ++this.nth;
     this.running.set(id, job);
     (job.ask.kind === 'town' ? towns : ground).postMessage({ ...job.ask, id });
@@ -132,6 +137,19 @@ export class LiveMap {
     const busy = new Set([...this.running.values()].map((j) => j.key));
     const jobs = this.plan(at, land).filter((j) => !busy.has(j.key) && !((this.failed.get(j.key) ?? 0) > now)).sort((a, b) => a.rank - b.rank);
     for (const j of jobs.slice(0, Math.max(0, (this.ready ? AT_ONCE : 2) - this.running.size))) this.start(j);
+    if (!this.globe && !jobs.length && !this.running.size && !this.trouble && this.workers.length) this.ahead(at, now);
+  }
+
+  private aheadAt = 0;
+  private aheadKey = '';
+  /** Nothing else to do: streets, houses and heights of where you will be soon, or of what lies below you, come onto the device. */
+  private ahead(at: Geo & { up: number; speed: number; heading: number }, now: number): void {
+    if (now < this.aheadAt || (navigator as { connection?: { saveData?: boolean } }).connection?.saveData) return;
+    this.aheadAt = now + 1000;
+    const keys = keysAhead(at, this.round);
+    if (!keys.length || keys[0] === this.aheadKey) return;
+    this.aheadKey = keys[0];
+    this.workers[1].postMessage({ kind: 'ahead', keys });
   }
 
   /** Does the map have the streets or the houses of this spot? */
@@ -300,6 +318,26 @@ export class LiveMap {
     this.workers.length = 0;
     this.running.clear();
   }
+}
+
+/** Tiles to have ready: a few squares round the places you reach in 6, 15 and 30 s. Too fast or too high, and there is no telling where that is. */
+export function keysAhead(at: Geo & { up: number; speed: number; heading: number }, round: number): string[] {
+  if (at.up > 40000 || at.speed > 2500) return [];
+  const [u, v] = spot(at);
+  const m = 1 / (round * Math.cos(at.lat * RAD));
+  const out = new Set<string>();
+  for (const s of at.speed > 20 ? [6, 15, 30] : [0]) {
+    const far = at.speed * s * m;
+    const [a, b] = [u + Math.sin(at.heading) * far, v - Math.cos(at.heading) * far];
+    for (const [theme, z, r] of [['buildings', 14, 1], ['transportation', 14, 1], ['base', 13, 1], ['transportation', 13, 1], ['buildings', 13, 1], ['heights', 12, 1], ['base', 12, 0], ['transportation', 12, 0], ['heights', 10, 0], ['base', 10, 0], ['transportation', 10, 0]] as const) {
+      const n = 2 ** z;
+      for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i++) {
+        const [x, y] = [(((Math.floor(a * n) + i) % n) + n) % n, Math.floor(b * n) + j];
+        if (y >= 0 && y < n) out.add(`${theme}/${z}/${x}/${y}`);
+      }
+    }
+  }
+  return [...out];
 }
 
 /** null where the page may not fetch. */

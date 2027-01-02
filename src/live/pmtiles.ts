@@ -1,3 +1,5 @@
+import { stored } from './store';
+
 /** Reads single tiles out of a PMTiles archive on a server, by asking for pieces of the file (github.com/protomaps/PMTiles, version 3). */
 
 type Entry = { id: number; run: number; length: number; offset: number };
@@ -65,10 +67,12 @@ export class Archive {
 
   constructor(private readonly url: string) {}
 
-  private async piece(from: number, length: number): Promise<Uint8Array<ArrayBuffer>> {
-    const r = await fetch(this.url, { headers: { Range: `bytes=${from}-${from + length - 1}` } });
-    if (r.status !== 206) throw new Error(`map: HTTP ${r.status}`);
-    return new Uint8Array(await r.arrayBuffer());
+  private piece(from: number, length: number): Promise<Uint8Array<ArrayBuffer>> {
+    return stored(`${this.url}?${from}-${length}`, async () => {
+      const r = await fetch(this.url, { headers: { Range: `bytes=${from}-${from + length - 1}` } });
+      if (r.status !== 206) throw new Error(`map: HTTP ${r.status}`);
+      return new Uint8Array(await r.arrayBuffer());
+    });
   }
 
   private async open(): Promise<{ root: Entry[]; leaves: number; data: number }> {
