@@ -1,6 +1,5 @@
 import { bearing, distance, type EarthMap, type Geo } from '../data/earth';
 import type { WorldPlace } from '../data/worldPlaces';
-import { STATION_AT } from '../render/stationSky';
 
 const FACE = '"Atkinson Hyperlegible Next Variable", "Atkinson Hyperlegible Next", sans-serif';
 const DEG = 180 / Math.PI;
@@ -34,7 +33,7 @@ export class FlightHud {
   }
 
   /** `spot`: where a place shows on screen, or null; `goal`: the place the ship is set to fly to. */
-  update(map: EarthMap | null, list: readonly WorldPlace[], radius: number, at: Geo & { up: number; heading: number }, spot: (g: Geo) => Seen | null, goal: string, found: ReadonlySet<string>, w: number, h: number, left: number): void {
+  update(map: EarthMap | null, list: readonly WorldPlace[], radius: number, at: Geo & { up: number; heading: number; station: number | null }, spot: (g: Geo) => Seen | null, goal: string, found: ReadonlySet<string>, w: number, h: number, left: number): void {
     const { canvas } = this;
     canvas.hidden = false;
     document.body.setAttribute('data-flight', '');
@@ -108,7 +107,7 @@ export class FlightHud {
     }
   }
 
-  private compass(c: CanvasRenderingContext2D, at: Geo & { heading: number }, goal: string, found: ReadonlySet<string>, places: { p: WorldPlace; away: number }[], w: number, left: number, earth: boolean): void {
+  private compass(c: CanvasRenderingContext2D, at: Geo & { heading: number; station: number | null }, goal: string, found: ReadonlySet<string>, places: { p: WorldPlace; away: number }[], w: number, left: number, earth: boolean): void {
     // over the ship's nose, unless the sidebar leaves too little room there
     const centred = Math.min(460, w - 24, 2 * (w / 2 - left - 12));
     const wide = centred > 280 ? centred : Math.min(460, w - left - 24);
@@ -157,9 +156,8 @@ export class FlightHud {
       const cost = (v: { a: number; away: number }): number => Math.abs(v.a) + v.away / 4e7;
       if (q.away < 3e6 && Math.abs(a) < 26 / DEG && (!ahead || cost({ a, away: q.away }) < cost(ahead))) ahead = { ...q, a };
     }
-    // the Death Star hangs in the same part of the sky everywhere
-    const there = wrap(STATION_AT - at.heading);
-    if (earth && Math.abs(there) < 60 / DEG) {
+    const there = wrap((at.station ?? 0) - at.heading);
+    if (at.station !== null && Math.abs(there) < 60 / DEG) {
       c.fillStyle = '#f1efea';
       c.beginPath();
       c.arc(x(there), top + 23, 5.5, 0, 7);

@@ -1,12 +1,13 @@
 import { Mesh, PlaneGeometry, Vector3, type ShaderMaterial } from 'three';
 
-/** The Death Star low in the sky over the Earth: one flat square, on which a ball is drawn. It is there for fun, so it is drawn larger than it
- *  would look from its place 40,000 km away. */
+/** The Death Star low in the sky over the Earth: one flat square, on which a ball is drawn. It hangs over one place on the globe, about 470 km up, where space has it too. */
 
-/** towards it, from north, clockwise */
+/** towards it from where it is first seen: from north, clockwise */
 export const STATION_AT = (-38 * Math.PI) / 180;
 const HIGH = (8 * Math.PI) / 180;
-const SIZE = Math.tan((2.6 * Math.PI) / 180); // its radius
+const WIDE = (2.6 * Math.PI) / 180; // its radius, seen from there
+/** its radius, in radii of the Earth */
+export const STATION_R = 80 / 6371;
 
 export const STATION_V = /* glsl */ `
 varying vec2 vAt;
@@ -56,16 +57,42 @@ void main() {
 
 export const stationDir = (): Vector3 => new Vector3(Math.sin(STATION_AT) * Math.cos(HIGH), Math.sin(HIGH), -Math.cos(STATION_AT) * Math.cos(HIGH));
 
+/** East, up and south (the directions of the ground) at a place on the globe, in the globe's own. */
+function groundAt(lat: number, lon: number): [Vector3, Vector3, Vector3] {
+  const [a, o] = [(lat * Math.PI) / 180, (lon * Math.PI) / 180];
+  const up = new Vector3(Math.cos(a) * Math.cos(o), Math.sin(a), -Math.cos(a) * Math.sin(o));
+  const east = new Vector3(-Math.sin(o), 0, -Math.cos(o));
+  return [east, up, east.clone().cross(up)];
+}
+/** Where it hangs (in radii, from the middle of the globe) for someone who is to see it low in the north-west. */
+export function stationOver(lat: number, lon: number): Vector3 {
+  const [e, u, s] = groundAt(lat, lon);
+  const d = stationDir();
+  return u.clone().addScaledVector(e.multiplyScalar(d.x).addScaledVector(u, d.y).addScaledVector(s, d.z), STATION_R / Math.sin(WIDE));
+}
+/** What someone sees of it `high` (radii) over a place: which way it is, how wide (rad, its radius), and whether the globe is in between. */
+export function stationFrom(at: Vector3, lat: number, lon: number, high: number): { dir: Vector3; wide: number; up: boolean } {
+  const [e, u, s] = groundAt(lat, lon);
+  const v = at.clone().addScaledVector(u, -1 - high);
+  const far = v.length();
+  const dir = new Vector3(v.dot(e), v.dot(u), v.dot(s)).divideScalar(far);
+  const wide = Math.asin(Math.min(0.9, STATION_R / far));
+  return { dir, wide, up: dir.y > -Math.sqrt(Math.max(0, 1 - 1 / (1 + Math.max(0, high)) ** 2)) - wide };
+}
+
 export function stationInSky(mat: ShaderMaterial): Mesh {
   const m = new Mesh(new PlaneGeometry(1, 1), mat);
-  const d = stationDir();
-  m.position.copy(d).multiplyScalar(600);
-  m.scale.setScalar(1200 * SIZE);
+  m.renderOrder = 11; // over the air, which would hide it by day
+  hangStation(m, stationDir(), WIDE);
+  return m;
+}
+export function hangStation(m: Mesh, dir: Vector3, wide: number): void {
+  const mat = m.material as ShaderMaterial;
+  m.position.copy(dir).multiplyScalar(600);
+  m.scale.setScalar(1200 * Math.tan(wide));
   m.lookAt(0, 0, 0);
   m.updateMatrixWorld();
   m.matrixWorld.extractBasis(mat.uniforms.uRight.value as Vector3, new Vector3(), mat.uniforms.uBack.value as Vector3);
   (mat.uniforms.uRight.value as Vector3).normalize();
   (mat.uniforms.uBack.value as Vector3).normalize();
-  m.renderOrder = 11; // over the air, which would hide it by day
-  return m;
 }

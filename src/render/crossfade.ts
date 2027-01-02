@@ -10,13 +10,16 @@ const calm = (): boolean => matchMedia('(prefers-reduced-motion: reduce)').match
 /** least time between two full flashes, ms */
 const REST_MS = 3000;
 
+/** how far it covers the picture at its brightest: both sides look alike, so a breath of light is enough */
+const FULL = 0.3;
+
 /** A soft flash in the colour of a world's air, over the change from space to the ground and back. It comes up, the views change at its brightest,
  *  and it melts away. Right after another one it stays faint, so that going in and out again never flickers. */
 export class Flash {
   private readonly veil = document.createElement('div');
   private running: Animation | null = null;
   private last = -1e9;
-  private full = 1;
+  private full = FULL;
   /** it has started and not yet been let go */
   on = false;
 
@@ -26,10 +29,10 @@ export class Flash {
   }
 
   /** `color`: 0..1 each, as on screen. Gives the moment when it is brightest. */
-  async rise(color: readonly number[], ms = 190): Promise<void> {
+  async rise(color: readonly number[], ms = 130): Promise<void> {
     if (!this.veil.isConnected) this.under.after(this.veil);
     const from = this.veil.hidden ? 0 : Number(getComputedStyle(this.veil).opacity);
-    this.full = calm() ? 0 : performance.now() - this.last < REST_MS ? 0.45 : 1;
+    this.full = calm() ? 0 : performance.now() - this.last < REST_MS ? FULL * 0.4 : FULL;
     this.last = performance.now();
     this.on = true;
     const [r, g, b] = color.map((v) => Math.round(255 * Math.min(1, Math.max(0, v))));
@@ -42,13 +45,8 @@ export class Flash {
     await Promise.race([a.finished.catch(() => undefined), new Promise((ok) => setTimeout(ok, ms + 250))]);
   }
 
-  /** Is the change behind it out of sight? If not, a still has to lie over it. */
-  get hides(): boolean {
-    return this.full === 1;
-  }
-
   /** Two pictures later, so that the first slow one of the new view stays hidden. */
-  fall(ms = 750): void {
+  fall(ms = 420): void {
     if (!this.on) return;
     this.on = false;
     const go = (): void => {

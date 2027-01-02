@@ -500,7 +500,7 @@ export class StarFlight {
     const was = this.speed;
     this.speed += (goal - this.speed) * (1 - Math.exp(-dt * (goal < this.speed ? 9 : 2.2)));
     // close to a world the ship gathers speed little by little, so that you see it grow small below you
-    if (this.near) this.speed = Math.min(this.speed, Math.max(was, this.near.size * 0.003) * Math.exp(dt * (0.6 * ship.pull * (1 + 0.8 * this.boost) + 1.7 * smooth(1.5, 6, this.gap))));
+    if (this.near) this.speed = Math.min(this.speed, Math.max(was, this.near.size * 0.0017) * Math.exp(dt * (0.6 * ship.pull * (1 + 0.8 * this.boost) + 1.7 * smooth(1.5, 6, this.gap))));
     const before = this.pos.clone();
     const leaping = this.leaping(dt, worlds, sun);
     if (!leaping) {
@@ -845,7 +845,7 @@ export class StarFlight {
     this.eye.copy(this.behind());
   }
   private behind(): Vector3 {
-    const back = (27 + 6 * clamp(this.go * (1 + this.boost * 0.4), 0, 1.3)) * this.ship.back;
+    const back = (27 - 3 * (1 - smooth(0.03, 0.5, this.gap)) + 6 * clamp(this.go * (1 + this.boost * 0.4), 0, 1.3)) * this.ship.back;
     return new Vector3(0, 0, back).applyQuaternion(this.head).add(new Vector3(0, 3.6, 0).applyQuaternion(this.head));
   }
 
@@ -883,7 +883,8 @@ export class StarFlight {
 
   /** How wide the view is, as over the ground. */
   lensFor(w: number, h: number): number {
-    const f = FOV * (1 + 0.16 * this.boost + 0.1 * this.heat + 0.34 * this.warp);
+    // right above the air the lens is as wide as it was at full speed below
+    const f = FOV * (1 + 0.2 * (1 - smooth(0.03, 0.5, this.gap)) + 0.16 * this.boost + 0.1 * this.heat + 0.34 * this.warp);
     return w < h ? Math.min(100, f * 1.25) : f;
   }
 

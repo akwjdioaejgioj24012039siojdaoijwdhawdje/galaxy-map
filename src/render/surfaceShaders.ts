@@ -709,6 +709,8 @@ void main() {
   }
   float late = 1.0 - smoothstep(-0.12, 0.06, uSun.y);
   c += vec3(1.0, 0.7, 0.36) * town.a * built.x * late * 0.9;
+  // from high up towns are patches of light, as they are from space
+  if (built.x * late > 0.0) c += vec3(1.0, 0.7, 0.38) * built.x * late * smoothstep(40.0, 220.0, size) * (0.12 + 1.5 * pow(grain(p.xz / 2600.0, 0.3), 4.0));
   if (lamp > 0.0 && late > 0.0) c += lampLight(p.xz, col, size) * lamp * late;
   #endif
   if (uLava > 0.0) {

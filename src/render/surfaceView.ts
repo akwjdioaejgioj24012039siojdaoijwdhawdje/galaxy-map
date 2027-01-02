@@ -68,7 +68,7 @@ import type { SysPlanet, SystemModel } from './systemView';
 import { compact, Herd, type Member } from './herd';
 import { styleOf } from './cityStyle';
 import { CITY_F, CITY_V } from './cityShaders';
-import { STATION_AT, STATION_F, STATION_V, stationInSky } from './stationSky';
+import { hangStation, STATION_F, STATION_V, stationFrom, stationInSky, stationOver } from './stationSky';
 import { Skyline, SKYLINE_SHADERS } from './skyline';
 import { SUBURB, TownHouses, type Land, type Quarter } from './townHouses';
 import { Sight } from './sight';
@@ -117,6 +117,9 @@ const keepNow = (on: boolean): void => {
   }
 };
 
+/** What hangs round a world, by name: where (from its middle, in its radii), how big, and which way its sun is. */
+export type Hung = ReadonlyMap<string, { at: Vector3; size: number; toStar?: Vector3 }>;
+
 export interface Landing {
   model: SystemModel;
   planet: SysPlanet;
@@ -129,6 +132,8 @@ export interface Landing {
   body: Object3D;
   /** other bodies in the sky: direction (scene) and true angular radius */
   sky: { name: string; dir: Vector3; angle: number; object: PlanetObject; moon?: boolean; /** not a ball */ odd?: boolean; /** from there to its sun, for what is far from here */ toStar?: Vector3; /** how far off, in any measure */ far?: number }[];
+  /** the same as they stand in space now */
+  hung?: Hung;
   /** distance to the star now (AU), or null when unknown */
   au: number | null;
   /** the real stars around this place */
@@ -147,6 +152,10 @@ export interface Landing {
   globe?: { map: GlobeMap; patch: Patch };
   /** with `toward`: how high over the ground the ship comes in, m */
   high?: number;
+  /** the sun stands over this meridian of the globe (rad, east): the time of day goes on from where you were before */
+  clock?: number;
+  /** where the Death Star hangs, in radii of the Earth, in the directions of its globe */
+  station?: Vector3;
   /** fly beside this flight, at this time */
   beside?: { flights: Flights; i: number; ms: number };
   /** straight in from space over this very spot: the way the ship flies (scene), and its speed as a share of the fastest */
@@ -309,7 +318,7 @@ export class SurfaceView {
   private materials: ShaderMaterial[] = [];
   private frameOf = new Matrix4();
   private pole = new Vector3();
-  private bodies: { object: PlanetObject; dir: Vector3; angle: number; fixed: boolean; moon: boolean; odd: boolean; toStar?: Vector3; dist: number }[] = [];
+  private bodies: { object: PlanetObject; dir: Vector3; angle: number; fixed: boolean; moon: boolean; odd: boolean; toStar?: Vector3; dist: number; /** where it is, seen from the middle of this world, and how big; in its radii */ at?: Vector3; size: number }[] = [];
   private shadowKey = '';
   private shadowAt = 0;
   private readonly shadowFrom = new Vector2();
@@ -675,7 +684,14 @@ export class SurfaceView {
     airMesh.renderOrder = 10;
     stars.frustumCulled = airMesh.frustumCulled = false;
     this.sky.add(stars, airMesh);
-    if (earth) this.sky.add(stationInSky(mat(STATION_V, STATION_F, { uniforms: { uSun: u.uSun, uHigh: this.stationHigh, uRight: { value: new Vector3() }, uBack: { value: new Vector3() } }, transparent: true, depthWrite: false, depthTest: false })));
+    this.station = null;
+    if (earth) {
+      // far round the globe it comes along, or you would never see it
+      const { lat, lon } = earth.patch.at;
+      const old = l.station && stationFrom(l.station, lat, lon, 0);
+      this.stationSpot = old && old.dir.y > 0.03 ? l.station!.clone() : stationOver(lat, lon);
+    } else this.stationSpot = null;
+    if (earth) this.sky.add(this.station = stationInSky(mat(STATION_V, STATION_F, { uniforms: { uSun: u.uSun, uHigh: this.stationHigh, uRight: { value: new Vector3() }, uBack: { value: new Vector3() } }, transparent: true, depthWrite: false, depthTest: false })));
 
     this.flight = null; // the one over other land
     this.exit = null;
@@ -690,14 +706,19 @@ export class SurfaceView {
     }
     this.hour = 0;
     this.frameOf = this.frameAt(0);
+    // the land that you are over still shows them: they come along when this one takes over
+    this.borrowed = l.sky.some((b) => b.object.group.parent && b.object.group.parent !== this.sky);
     const order = l.sky.map((b) => b.far ?? Infinity).sort((a, b) => a - b);
     for (const [i, b] of l.sky.entries()) {
       // what is farther off stands behind what is nearer
       const dist = 500 + 60 * Math.min(12, order.indexOf(b.far ?? Infinity));
-      b.object.group.scale.setScalar(dist * Math.tan(Math.max(b.angle, 0.0004)));
-      this.sky.add(b.object.group);
-      this.bodies.push({ object: b.object, dir: b.dir.clone().normalize(), angle: b.angle, dist, fixed: !!moon && !i, moon: !!b.moon, odd: !!b.odd, toStar: b.toStar });
+      if (!this.borrowed) {
+        b.object.group.scale.setScalar(dist * Math.tan(Math.max(b.angle, 0.0004)));
+        this.sky.add(b.object.group);
+      }
+      this.bodies.push({ object: b.object, dir: b.dir.clone().normalize(), angle: b.angle, dist, fixed: !!moon && !i, moon: !!b.moon, odd: !!b.odd, toStar: b.toStar, size: 0 });
     }
+    if (l.hung) this.hang(l.hung);
     this.turnSky();
 
     const [x, z] = this.field.landingSpot();
@@ -708,7 +729,8 @@ export class SurfaceView {
     this.yaw = Math.atan2(-lead.x, -lead.z) + (moon ? -0.14 : -0.36);
     this.pitch = 0.02;
     const big = this.leading();
-    if (big && big.angle > 0.04) this.yaw += 2.1; // a moon worth seeing: the sun behind you, so that it's nearly full
+    const hangs = big && this.toLocal(big.dir);
+    if (hangs && !moon && big.angle > 0.04 && hangs.y > 0.05) this.yaw = Math.atan2(-hangs.x, -hangs.z) - 0.3; // a moon worth seeing
     this.fov = this.fovGoal = FOV;
     this.drop = 1;
     const sea = t.sea;
@@ -767,7 +789,13 @@ export class SurfaceView {
         this.yaw = -to;
       }
     }
-    if (big && !l.enter) big.dir.copy(this.raised(this.hour, this.yaw, this.aboard ? -0.03 : this.pitch, big.angle));
+    if (l.clock !== undefined && !l.beside) {
+      // the time of day goes on; only where that means night you come by day, and then it is that time in space too
+      const fine = this.hour;
+      this.hour = this.hourOf(l.clock);
+      this.turnSky();
+      if ((u.uSun.value as Vector3).y < 0.06) this.hour = city || l.toward ? fine : this.bestHour(l.toStar, (sun) => -Math.abs(sun.y - 0.4)).hour;
+    }
     this.turnSky();
     // enough ground to stand on before anything is shown
     this.read();
@@ -1012,7 +1040,7 @@ export class SurfaceView {
     this.suburbs?.dispose();
     this.houses = this.suburbs = null;
     this.townHeights.clear();
-    for (const b of this.bodies) b.object.dispose();
+    if (!this.borrowed) for (const b of this.bodies) b.object.dispose();
     this.bodies = [];
     for (const m of this.materials) m.dispose();
     this.materials = [];
@@ -1160,8 +1188,13 @@ export class SurfaceView {
       const named = !free && this.glide <= 0 && !inside && up > 250 && document.body.dataset.menus !== 'off';
       this.traffic.draw(this.camera, u.uBend.value as number, w, h, pixels, named, w > 720 ? 268 : 0);
     }
-    for (const b of this.bodies) b.object.update(clock, time, 0);
+    if (!this.borrowed) for (const b of this.bodies) b.object.update(clock, time, 0);
     this.stationHigh.value = smooth(0.2 * H, 0.95 * H, flight.y);
+    const s_ = this.station && this.stationSeen();
+    if (s_) {
+      this.station!.visible = s_.up;
+      hangStation(this.station!, s_.dir, s_.wide);
+    }
     const dark = 1 - Math.min(1, (u.uDensity.value as number) * 2.4) * smooth(-0.32, -0.02, (u.uSun.value as Vector3).y);
     this.skyCamera.updateMatrixWorld();
     this.names.update(this.skyCamera, this.frameOf, this.night && !free ? smooth(0.5, 0.95, dark) : 0, w, h);
@@ -1367,7 +1400,7 @@ export class SurfaceView {
   private eclipseButton: HTMLButtonElement | null = null;
   private skyLine: HTMLElement | null = null;
   /** the hour is on its way from .. to, and the eyes turn along */
-  private turning: { from: number; to: number; k: number; yaw: number; pitch: number; moon: { body: { dir: Vector3 }; from: Vector3; to: Vector3 } | null; goal: { yaw: number; pitch: number } } | null = null;
+  private turning: { from: number; to: number; k: number; yaw: number; pitch: number; goal: { yaw: number; pitch: number } } | null = null;
   /** seconds into the eclipse; -1: none */
   private eclipse = -1;
 
@@ -1390,11 +1423,25 @@ export class SurfaceView {
   private heardSky: Now | null = null;
   private deafSky = false;
 
-  /** The hour at which this place has the sun where it stands there now. */
-  private realHour(at = new Date()): number {
+  /** How far east (rad) of the middle of this land the sun's meridian is at hour 0. */
+  private sunEast(): number {
     const l = this.landing!;
     const [up, sun, pole] = [l.up.clone().normalize(), l.toStar.clone().normalize(), this.pole];
-    const first = Math.atan2(pole.dot(new Vector3().crossVectors(sun, up)), sun.dot(up) - sun.dot(pole) * up.dot(pole));
+    return Math.atan2(pole.dot(new Vector3().crossVectors(up, sun)), sun.dot(up) - sun.dot(pole) * up.dot(pole));
+  }
+  /** The meridian of this globe (rad, east) that the sun stands over: the one clock for the ground and for space. */
+  get sunLon(): number | null {
+    return this.landing && this.round ? (this.round.patch.at.lon * Math.PI) / 180 + this.sunEast() - this.hour : null;
+  }
+  private hourOf(sunLon: number): number {
+    if (!this.round) return this.hour;
+    const h = (this.round.patch.at.lon * Math.PI) / 180 + this.sunEast() - sunLon;
+    return Math.atan2(Math.sin(h), Math.cos(h));
+  }
+
+  /** The hour at which this place has the sun where it stands there now. */
+  private realHour(at = new Date()): number {
+    const first = -this.sunEast();
     const full = Math.PI * 2;
     return (((((sunHour(this.earth!.patch.at.lon, at) - first) % full) + full * 1.5) % full) - Math.PI);
   }
@@ -1416,7 +1463,7 @@ export class SurfaceView {
       const full = Math.PI * 2;
       const by = ((((to - this.hour) % full) + full * 1.5) % full) - Math.PI;
       const { yaw, pitch } = this;
-      this.turning = { from: this.hour, to: this.hour + by, k: 0, yaw, pitch, moon: null, goal: { yaw, pitch } };
+      this.turning = { from: this.hour, to: this.hour + by, k: 0, yaw, pitch, goal: { yaw, pitch } };
     }
     this.told = 0;
     this.tellSky();
@@ -1488,7 +1535,7 @@ export class SurfaceView {
     const by = ((((hour - this.hour) % full) + full * 1.5) % full) - Math.PI;
     const yaw = Math.atan2(-towards.x, -towards.z);
     const round = ((((yaw - this.yaw) % full) + full * 1.5) % full) - Math.PI;
-    this.turning = { from: this.hour, to: this.hour + by, k: 0, yaw: this.yaw, pitch: this.pitch, moon: null, goal: { yaw: this.yaw + round, pitch: pitch ?? Math.min(0.75, Math.asin(Math.min(1, Math.max(0, towards.y))) - 0.12) } };
+    this.turning = { from: this.hour, to: this.hour + by, k: 0, yaw: this.yaw, pitch: this.pitch, goal: { yaw: this.yaw + round, pitch: pitch ?? Math.min(0.75, Math.asin(Math.min(1, Math.max(0, towards.y))) - 0.12) } };
   }
 
   /** The largest moon, which may stand wherever it looks best: nothing in the map says where it is today. */
@@ -1496,20 +1543,6 @@ export class SurfaceView {
     const m = this.bodies.reduce<(typeof this.bodies)[number] | null>((a, b) => (b.angle > (a?.angle ?? 0.02) ? b : a), null);
     return m?.fixed ? null : m;
   }
-  /** Where it has to be to stand in view at this hour for someone who looks along `yaw`: a good way up, on the side away from the sun. */
-  private raised(hour: number, yaw: number, pitch: number, size: number): Vector3 {
-    const f = this.frameAt(hour);
-    const sun = this.landing!.toStar.clone().transformDirection(f);
-    // all of it in the picture, whatever the shape of the screen, and under the buttons
-    const tall = Math.tan((this.camera.fov * Math.PI) / 360);
-    const up = Math.max(0.12, Math.min(0.4, Math.atan(0.64 * tall) - size));
-    const aside = Math.max(0, Math.min(0.42, Math.atan(0.8 * tall * this.camera.aspect) - size));
-    const head = new Quaternion().setFromEuler(new Euler(pitch, yaw, 0, 'YXZ'));
-    const at = [-1, 1].map((s) => new Vector3(s * Math.tan(aside), Math.tan(up), -1).normalize().applyQuaternion(head));
-    const best = at[0].dot(sun) < at[1].dot(sun) ? at[0] : at[1];
-    return best.transformDirection(f.clone().transpose());
-  }
-
   /** The hour that suits `score` best (its arguments: the sun, and a direction in the sky). */
   private bestHour(dir: Vector3, score: (sun: Vector3, at: Vector3) => number): { hour: number; at: Vector3 } {
     let best = -Infinity;
@@ -1544,9 +1577,6 @@ export class SurfaceView {
       ? this.bestHour(what, (sun, p) => Math.min(0, -0.36 - sun.y) * 4 - Math.abs(p.y - 0.5))
       : this.bestHour(this.landing.toStar, (sun) => -Math.abs(sun.y - 0.5));
     this.turnTo(hour, on && innerWidth > 760 ? at.clone().applyAxisAngle(new Vector3(0, 1, 0), -0.24) : at, on ? undefined : 0.05);
-    // the moon comes along, to where it can be seen then
-    const moon = this.leading();
-    if (moon && this.turning) this.turning.moon = { body: moon, from: moon.dir.clone(), to: this.raised(hour, this.turning.goal.yaw, this.turning.goal.pitch, moon.angle) };
     this.tellSky();
   }
 
@@ -1608,7 +1638,6 @@ export class SurfaceView {
       this.hour = go.from + (go.to - go.from) * s;
       this.yaw = go.yaw + (go.goal.yaw - go.yaw) * s;
       this.pitch = go.pitch + (go.goal.pitch - go.pitch) * s;
-      if (go.moon) go.moon.body.dir.copy(go.moon.from).applyQuaternion(new Quaternion().slerp(new Quaternion().setFromUnitVectors(go.moon.from, go.moon.to), s));
       if (go.k >= 1) this.turning = null;
       if (this.slider) this.slider.value = String(((((this.hour * 180) / Math.PI + 540) % 360) + 360) % 360 - 180);
       this.turnSky();
@@ -1679,16 +1708,24 @@ export class SurfaceView {
     this.frameOf = this.frameAt(this.hour);
     if (this.flight) this.skyAt.set(this.flight.x, this.flight.z);
     const sun = (this.u.uSun.value as Vector3).copy(this.toLocal(l.toStar));
+    const high = this.flight && this.aboard ? Math.max(0, this.flight.height) / this.r : 0;
     (this.u.uToScene.value as Matrix3).setFromMatrix4(this.frameOf.clone().transpose());
     const first = this.frameAt(0);
     let glow = 0;
     const big = this.bodies.reduce<(typeof this.bodies)[number] | null>((a, b) => (b.angle > (a?.angle ?? 0) ? b : a), null);
     const veil = this.u.uBigMoon.value as Vector4;
     veil.w = 0;
-    for (const b of this.bodies) {
+    for (const b of this.borrowed ? [] : this.bodies) {
       // a moon keeps one face to its planet, which therefore hangs still while the stars go round
       const f = b.fixed ? first : this.frameOf;
       const at = b.dir.clone().transformDirection(f);
+      if (b.at) {
+        // as far off and as wide as it is out there, seen from where you are
+        at.multiplyScalar(b.at.length()).y -= 1 + high;
+        b.angle = Math.asin(Math.min(0.95, b.size / at.length()));
+        at.normalize();
+        b.object.group.scale.setScalar(b.dist * Math.sin(Math.max(b.angle, 0.0004)));
+      }
       b.object.group.position.copy(at).multiplyScalar(b.dist);
       if (b === big && b.object.group.visible && !b.object.look.rings && !b.odd) veil.set(at.x, at.y, at.z, b.angle);
       const tilt = new Quaternion().setFromEuler(new Euler(0, 0, b.object.look.tilt));
@@ -1710,6 +1747,40 @@ export class SurfaceView {
     }
     (this.u.uGlow.value as Color).setRGB(glow, glow, glow * 1.05);
     this.shadowKey = '';
+  }
+
+  /** What hangs round this world out in space hangs here too: places from its middle, in its radii, in the directions of the scene. */
+  hang(what: Hung): void {
+    for (const [i, b] of this.bodies.entries()) {
+      const h = what.get(this.landing!.sky[i].name);
+      if (!h) continue;
+      const far = h.at.length();
+      // a planet hangs still over its moon, where that one's map has it
+      if (!b.fixed) b.dir.copy(h.at).normalize();
+      b.at = b.dir.clone().multiplyScalar(far);
+      b.size = h.size;
+      if (h.toStar) b.toStar = h.toStar.clone();
+    }
+  }
+  /** what hangs in this sky belongs to another land for now */
+  private borrowed = false;
+  /** the Death Star: its picture in the sky, and where it hangs (radii, directions of the globe) */
+  private station: Mesh | null = null;
+  stationSpot: Vector3 | null = null;
+  private stationSeen(): ReturnType<typeof stationFrom> | null {
+    const { flight: f, round, stationSpot: at } = this;
+    if (!f || !round || !at) return null;
+    const g = this.aboard ? round.geo(f.x, f.z) : round.geo(this.pos.x, this.pos.z);
+    return stationFrom(at, g.lat, g.lon, this.aboard ? f.height / this.r : 0);
+  }
+  /** Turn to the Death Star; from too far away it comes over. */
+  private findStation(): void {
+    const { flight: f, round } = this;
+    if (!f || !round || !this.stationSpot) return;
+    const g = this.aboard ? round.geo(f.x, f.z) : round.geo(this.pos.x, this.pos.z);
+    if (!this.stationSeen()!.up) this.stationSpot = stationOver(g.lat, g.lon);
+    const { dir } = this.stationSeen()!;
+    this.headFor = Math.atan2(-dir.x, -dir.z);
   }
 
   /** What bad weather is like here at this time of the year. */
@@ -1834,11 +1905,12 @@ export class SurfaceView {
   }
 
   /** Where you are on the real Earth, or null elsewhere. `up`: m above the ground; `heading`: from north, clockwise; `out`: m from the middle of this land. */
-  get over(): (Geo & { up: number; heading: number; speed: number; out: number }) | null {
+  get over(): (Geo & { up: number; heading: number; speed: number; out: number; /** which way the Death Star is, when it can be seen */ station: number | null }) | null {
     const { round: earth, flight: f } = this;
     if (!earth || !f || !this.landing) return null;
     const [x, z] = this.aboard ? [f.x, f.z] : [this.pos.x, this.pos.z];
-    return { ...earth.geo(x, z), up: this.aboard ? f.height : 0, heading: -(this.aboard ? f.lookYaw : this.yaw), speed: this.aboard ? f.speed : 0, out: Math.hypot(x, z) };
+    const s = this.stationSeen();
+    return { ...earth.geo(x, z), station: s?.up ? Math.atan2(s.dir.x, -s.dir.z) : null, up: this.aboard ? f.height : 0, heading: -(this.aboard ? f.lookYaw : this.yaw), speed: this.aboard ? f.speed : 0, out: Math.hypot(x, z) };
   }
   /** How the ship goes on once the ground is gone: where it is (straight up from the middle of the world) and how it points, in the
    *  directions of the scene, which side is up for it, and where that is on a real globe. */
@@ -1855,8 +1927,8 @@ export class SurfaceView {
     return { up: out(new Vector3(0, 1, 0)), toStar: l.toStar.clone().normalize(), speed: f.speed / r, way: out(new Vector3(0, 0, -1).applyQuaternion(turn)), top: out(new Vector3(0, 1, 0).applyQuaternion(turn)), north: out(new Vector3(0, 0, -1)), go: f.speed / f.topSpeed(f.ceiling), rolled: f.rolled, at: this.round?.geo(f.x, f.z) ?? null, high: f.height / r, keys: [...this.keys] };
   }
   /** This world has turned and moved on since its ground was made: sun, stars and moons stand as they do out there now. `body`: how its globe lies; `up`: for
-   *  ground that isn't round; `spots`: where its moons and neighbours are. */
-  face(body: Quaternion, toStar: Vector3, up: Vector3, spots: ReadonlyMap<string, Vector3>): void {
+   *  ground that isn't round; `hung`: its moons and neighbours; `station`: the Death Star. */
+  face(body: Quaternion, toStar: Vector3, up: Vector3, hung: Hung, station: Vector3 | null): void {
     const l = this.landing;
     if (!l) return;
     const turn = body.clone().multiply(l.body.getWorldQuaternion(new Quaternion()).invert());
@@ -1867,11 +1939,9 @@ export class SurfaceView {
     const [a, o] = at ? [(at.lat * Math.PI) / 180, (at.lon * Math.PI) / 180] : [0, 0];
     this.landing = { ...l, body: globe, toStar: toStar.clone(), up: at ? new Vector3(Math.cos(a) * Math.cos(o), Math.sin(a), -Math.cos(a) * Math.sin(o)).applyQuaternion(body) : up.clone() };
     if (at) this.pole.set(0, 1, 0).applyQuaternion(body).normalize();
-    for (const [i, b] of this.bodies.entries()) {
-      const spot = b.fixed ? null : spots.get(l.sky[i]?.name);
-      if (spot) b.dir.copy(spot).normalize();
-      else if (b.fixed) b.dir.applyQuaternion(turn);
-    }
+    for (const b of this.bodies) if (b.fixed) b.dir.applyQuaternion(turn);
+    this.hang(hung);
+    if (station) this.stationSpot = station.clone();
     this.hour = 0;
     this.turning = null;
     this.turnSky();
@@ -1958,7 +2028,13 @@ export class SurfaceView {
     this.exit = o.exit;
     this.aside = o.aside;
     // and the moons stay where they stood
-    this.bodies.forEach((b, i) => o.bodies[i] && b.dir.copy(o.bodies[i].dir));
+    this.bodies.forEach((b, i) => o.bodies[i] && (b.dir.copy(o.bodies[i].dir), (b.at = o.bodies[i].at?.clone()), (b.size = o.bodies[i].size)));
+    this.stationSpot = o.stationSpot?.clone() ?? null;
+    if (this.borrowed) {
+      this.borrowed = false;
+      for (const b of this.bodies) this.sky.add(b.object.group);
+      o.bodies = [];
+    }
     if (this.weather && o.weather) this.weather.resume(o.weather);
     Object.assign(this, { throttle: o.throttle, gear: o.gear, fov: o.fov, fovGoal: o.fovGoal, backOff: o.backOff, pull: o.pull, night: o.night, rightNow: o.rightNow, aboard: true, drop: 0, glide: 0, course_: o.course_ });
     if (o.traffic) this.traffic ? this.traffic.resume(o.traffic) : (this.joined = o.traffic);
@@ -2004,7 +2080,7 @@ export class SurfaceView {
     if (deck) {
       const cover = weather ? weather.cover : air!.clouds;
       deck.mesh.position.set(this.camera.position.x, deck.height, this.camera.position.z);
-      deck.cover.value = cover;
+      deck.cover.value = cover * (1 - 0.55 * this.nearSpace); // from up in space you don't see these
       deck.show.value = smooth(deck.height - 260, deck.height + 60, y);
       deck.mesh.visible = deck.show.value > 0 && cover > 0.05;
       u.uClouds.value *= 1 - above;
@@ -3016,7 +3092,7 @@ export class SurfaceView {
     };
     this.seatButton = act('Cockpit view', () => this.sit(!this.seat));
     this.seatButton.title = 'V';
-    if (this.earth) act('Death Star', () => (this.headFor = -STATION_AT));
+    if (this.earth) act('Death Star', () => this.findStation());
     this.nowButton = this.earth ? act('Real time and weather', () => this.goLive()) : null;
     this.nowLine = el('p', 'sky-line');
     this.nightButton = this.canStargaze ? act('Night sky', () => this.stargaze()) : null;
@@ -3060,7 +3136,7 @@ export class SurfaceView {
       : 'The shape of the land is real, with a height every 18 m, worked out by a computer from photos and laser measurements. The light and dark of the ground come from photos by NASA’s Mars Reconnaissance Orbiter, 6 m to a point, and the colour from the map of all of Mars.';
     const fine = `${moon ? 'Craters under about 200 m, bumps and stones are made up.' : 'Stones, ripples, small bumps and craters under about 60 m are made up.'}`;
     const where = live ? 'It loads as you fly; until it is there, and without a connection, only the large shapes are right.' : 'This page knows only the large shapes, to about 10 km; what lies between is made up.';
-    return `${live ? `${what} ${where}` : where} ${fine} Nearby stars are where they really are, seen from here. ${moon ? 'The Earth hangs where it really does, but is drawn three times as large. ' : ''}${moon ? 'Sources: NASA, GSFC, Arizona State University (LRO), US Geological Survey.' : 'Sources: MESA (Mitchell and others, 2026, CC BY 4.0), NASA, JPL, MSSS (CTX).'}`;
+    return `${live ? `${what} ${where}` : where} ${fine} Nearby stars are where they really are, seen from here. ${moon ? 'The Earth hangs where it really does, but is drawn much larger and closer, as on the map of the planets. ' : ''}${moon ? 'Sources: NASA, GSFC, Arizona State University (LRO), US Geological Survey.' : 'Sources: MESA (Mitchell and others, 2026, CC BY 4.0), NASA, JPL, MSSS (CTX).'}`;
   }
 
   /** What is real here and what is not. */

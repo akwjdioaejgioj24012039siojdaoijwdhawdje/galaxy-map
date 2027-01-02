@@ -1,7 +1,6 @@
 import {
   BoxGeometry, BufferGeometry, CanvasTexture, Color, CylinderGeometry, DirectionalLight, DoubleSide, Float32BufferAttribute, Group, HemisphereLight, IcosahedronGeometry, LatheGeometry, Mesh, MeshBasicMaterial,
-  MeshStandardMaterial, type Object3D, PCFShadowMap, PMREMGenerator, RepeatWrapping, Scene, SphereGeometry, SRGBColorSpace, TorusGeometry, Vector2, Vector3, type Material, type Texture, type WebGLRenderer,
-} from 'three';
+  MeshStandardMaterial, type Object3D, PCFShadowMap, PMREMGenerator, RepeatWrapping, Scene, SphereGeometry, SRGBColorSpace, TorusGeometry, Vector2, Vector3, type Material, type Texture, type WebGLRenderer, Euler, Quaternion } from 'three';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { SmallBody } from '../data/smallBodies';
 import type { CraftModel } from '../data/spacecraft';
@@ -752,6 +751,13 @@ export class CraftObject {
   /** Turn its best side to someone looking along `viewDir`. */
   face(viewDir: Vector3): void {
     this.group.rotation.y = Math.atan2(-viewDir.x, -viewDir.z);
+    this.aimSun();
+  }
+
+  /** Stand just like this; the Death Star turns its hollow a little to the left of whoever looks along q's -z, as in the sky over the ground. */
+  stand(q: Quaternion): void {
+    const d = AIM.clone().applyEuler(new Euler(...this.pose));
+    this.group.quaternion.copy(q).multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), Math.atan2(-0.34, 0.82) - Math.atan2(d.x, d.z) - this.spin));
     this.aimSun();
   }
 
