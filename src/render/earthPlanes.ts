@@ -181,7 +181,7 @@ export class EarthPlanes {
     this.fillFacts();
     return [
       hide, el('h2', '', 'Planes in the sky'), this.lead, find, found, this.chosen, ...this.clock.controls(),
-      el('p', 'note', 'Not live: no free source tells a website where planes are right now. Airlines, flight numbers and routes are real, from a public list made by plane spotters. When each one takes off, and so where it is, is worked out.'),
+      el('p', 'note', 'Not live: no free source tells a website where planes are right now. Airlines, flight numbers and routes are real, from a public list made by plane spotters, so some are a few years old. When each one takes off, and so where it is, is worked out.'),
     ];
   }
 

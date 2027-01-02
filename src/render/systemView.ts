@@ -1756,7 +1756,7 @@ export class SystemView {
         const high = toStar.clone().normalize().dot(pole);
         if (Math.abs(at.lat) + (Math.asin(Math.min(1, Math.abs(high))) * 180) / Math.PI > 72 && high * at.lat < 0) toStar.addScaledVector(pole, -2 * toStar.dot(pole));
         globe = { map, patch: new Patch(at, map.radius) };
-        await liveGlobe(world)?.scout(at, '', wait);
+        await liveGlobe(world)?.scout(at, '', wait && 15000); // what stands there stands on the fine heights, not on the coarse ones
       }
     }
     if (city && !earth) up.copy(siteAt(earthPlace(place)!)).transformDirection(seen.body.matrixWorld);

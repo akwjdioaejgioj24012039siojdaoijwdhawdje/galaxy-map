@@ -5,6 +5,9 @@ import { el, factNodes } from '../ui/plain';
 import { markAt, type EarthClock } from './earthClock';
 import { SatelliteLayer } from './satelliteLayer';
 
+/** what people call them: number of the satellite, names */
+const SHORT: Record<number, string> = { 25544: 'iss zarya', 48274: 'css tianhe', 20580: 'hst' };
+
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 export const dayText = (yyyymmdd: number): string => {
   const [y, m, d] = [Math.floor(yyyymmdd / 10000), Math.floor(yyyymmdd / 100) % 100, yyyymmdd % 100];
@@ -140,7 +143,7 @@ export class EarthOrbit {
     const look = (): number[] => {
       const q = find.value.trim().toLowerCase();
       const hits: number[] = [];
-      if (q.length > 1) for (let i = 0; i < data.count; i++) if (data.names[i].toLowerCase().includes(q)) hits.push(i);
+      if (q.length > 1) for (let i = 0; i < data.count; i++) if (data.names[i].toLowerCase().includes(q) || SHORT[data.id[i]]?.split(' ').some((w) => w.startsWith(q))) hits.push(i);
       const famous = (i: number): number => (SPACECRAFT.some((c) => c.craft.norad === data.id[i]) ? 0 : data.names[i].length);
       return hits.sort((a, b) => famous(a) - famous(b)).slice(0, 6);
     };

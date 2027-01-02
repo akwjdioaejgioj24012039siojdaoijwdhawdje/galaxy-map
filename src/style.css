@@ -161,6 +161,7 @@ body:has(#note:not([hidden])) #intro { display: none; }
 
 /* foot of the page */
 #legend { position: relative; display: flex; flex-wrap: wrap; gap: 0 12px; padding: 7px 12px 9px; border-top: 1px solid var(--rule); color: var(--quiet); font-size: 12.5px; }
+#about-open { display: none; }
 #legend-gen { color: var(--invented); }
 #legend-gen:empty { display: none; }
 .about { position: absolute; left: 8px; bottom: calc(100% + 6px); display: grid; gap: 8px; width: min(360px, calc(100vw - 32px)); max-height: 72vh; overflow: auto; padding: 14px; border: 1px solid var(--rule); border-radius: 10px; background: #1d1e21; color: var(--text); font-size: 13.5px; }
@@ -267,6 +268,7 @@ body[data-view='surface'] .planet-panel:not(.surface-panel) { display: none; }
   #search-results { left: 0; right: 0; }
   #tools { position: fixed; z-index: 3; top: 52px; right: 8px; display: flex; padding: 0; border-radius: 10px; background: var(--slip); }
   #tools button { width: 38px; height: 38px; justify-content: center; }
+  #tools #about-open { display: flex; }
   #tools svg { width: 19px; height: 19px; }
   #tools span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   body:is([data-view='system'], [data-view='planet'], [data-view='object'], [data-view='surface']) #tools { top: 8px; }
@@ -277,7 +279,9 @@ body[data-view='surface'] .planet-panel:not(.surface-panel) { display: none; }
   body[data-menus='off'] :is(#side-body, #tools, #top, #legend) { display: none; }
   #legend { position: fixed; z-index: 2; left: 0; bottom: 0; border: 0; text-shadow: 0 0 4px #000; }
   .about { text-shadow: none; }
-  body:has(#side-body > :not([hidden])) :is(#legend, #intro) { display: none; }
+  body:has(#side-body > :not([hidden])) :is(#legend > span, #legend summary, #intro) { display: none; }
+  body:has(#side-body > :not([hidden])) #legend { inset: 54px 8px auto; padding: 0; z-index: 6; }
+  body:has(#side-body > :not([hidden])) .about { position: static; width: auto; }
   #note { flex-wrap: wrap; top: 98px; bottom: auto; height: max-content; }
   #intro { bottom: 36px; width: calc(100vw - 24px); }
   #share-link { top: 98px; left: auto; right: 8px; }

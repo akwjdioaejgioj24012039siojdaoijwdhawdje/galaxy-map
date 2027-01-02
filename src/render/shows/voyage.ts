@@ -38,7 +38,7 @@ const STOPS: Record<Voyager, Stop[]> = {
     { place: 'Jupiter', title: 'Past Jupiter', day: '1979-03-05T12:05:00Z', planet: 'Jupiter', text: 'It found volcanoes erupting on the moon Io, the first seen anywhere but on Earth. Jupiter’s pull swung it round and threw it on, much faster than it came.' },
     { place: 'Saturn', title: 'Past Saturn', day: '1980-11-12T23:46:00Z', planet: 'Saturn', text: 'First it went close by the big moon Titan. That way led under Saturn and then up, out of the plane of the planets, so there were no more planets to visit.' },
     { place: 'The pale blue dot', title: 'One look back', day: '1990-02-14T04:48:00Z', text: 'Six billion kilometres from home it turned its camera round and took a last picture of the planets. In it the Earth is a pale blue dot.' },
-    { place: 'Out of the Sun’s wind', title: 'Between the stars', day: '2012-08-25T00:00:00Z', text: 'Here the wind from the Sun stops, and the thin gas between the stars begins. Nothing people have made had ever got this far.' },
+    { place: 'Out of the Sun’s wind', title: 'Between the stars', day: '2012-08-25T12:00:00Z', text: 'Here the wind from the Sun stops, and the thin gas between the stars begins. Nothing people have made had ever got this far.' },
     { place: 'Where it is now', title: 'Where it is now', day: '2026-12-26T00:00:00Z', text: 'It’s still calling home. A radio message takes a whole day to get here. In about 40,000 years it will drift past the star Gliese 445.' },
   ],
   'Voyager 2': [

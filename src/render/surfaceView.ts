@@ -41,7 +41,7 @@ import { airOf, AIR_TEXT, gravityOf, massFromSize, terrainOf, type Air, type RGB
 import { actual, climateOf, earthClimate, isDesert, type Climate, type WeatherMode } from '../data/weather';
 import { Newsroom, sunHour, wordFor, type Now } from '../live/now';
 import type { Moon } from '../data/moons';
-import { earthPlace } from '../data/places';
+import { EARTH_PLACES, earthPlace } from '../data/places';
 import { type WorldPlace, WORLD_PLACES, worldPlace, type World } from '../data/worldPlaces';
 import type { GlobeMap } from '../data/globe';
 import type { City } from './city';
@@ -403,6 +403,7 @@ export class SurfaceView {
       uFarMatrix: { value: new Matrix4() },
       uFarOn: { value: 0 },
       uLoose: { value: 0 },
+      uBare: { value: new Vector3() },
       uDrift: { value: new Vector3() },
       uDeck: { value: new Vector4() },
       uTall: { value: null },
@@ -1747,6 +1748,10 @@ export class SurfaceView {
     const { round: earth, map: live, u } = this;
     if (!live || !earth) return;
     const at = earth.geo(eye.x, eye.z);
+    if (this.earth) {
+      const next = EARTH_PLACES.find((q) => Math.abs(q.lat - at.lat) < 0.4 && Math.abs(q.lon - at.lon) < 0.6 && q.id !== this.city?.id);
+      (u.uBare.value as Vector3).set(...(next ? earth.patch.local(next) : ([0, 0] as [number, number])), next ? (next.id === 'giza' ? 1100 : 130) : 0);
+    }
     const o = this.over;
     live.update({ ...at, up, speed: o?.speed ?? 0, heading: o?.heading ?? 0 }, this.land, this.share > 0.45 ? 2048 : 1024);
     this.read();

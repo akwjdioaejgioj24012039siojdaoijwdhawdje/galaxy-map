@@ -212,12 +212,14 @@ export function findFlights(f: Flights, typed: string, minute: number, most = 8)
   if (q.length < 2) return [];
   const tight = q.replace(/[\s-]/g, '');
   const two = q.split(/\s*(?:→|->|\bto\b|-)\s*|\s{2,}/).filter((w) => w.length > 1);
-  const cities = new Set(f.airports.flatMap((a, i) => (a.code.toLowerCase() === q || plain(a.city).startsWith(q) ? [i] : [])));
+  // "delhi" finds New Delhi too
+  const called = (city: string, w: string): boolean => ` ${plain(city)}`.includes(` ${w}`);
+  const cities = new Set(f.airports.flatMap((a, i) => (a.code.toLowerCase() === q || called(a.city, q) ? [i] : [])));
   const lines = new Set(f.airlines.flatMap((a, i) => (a.iata.toLowerCase() === q || a.icao.toLowerCase() === q || (q.length > 2 && plain(a.name).startsWith(q)) ? [i] : [])));
   // "new york london": every way to cut it in two cities
   const words = q.split(' ');
   const cutUps = two.length === 2 ? [two] : words.slice(1).map((_, n) => [words.slice(0, n + 1).join(' '), words.slice(n + 1).join(' ')]);
-  const starts = (w: string): Set<number> => new Set(f.airports.flatMap((a, i) => (a.code.toLowerCase() === w || plain(a.city).startsWith(w) ? [i] : [])));
+  const starts = (w: string): Set<number> => new Set(f.airports.flatMap((a, i) => (a.code.toLowerCase() === w || called(a.city, w) ? [i] : [])));
   const pairs = cutUps.filter(([a, b]) => a.length > 1 && b.length > 1).map(([a, b]) => [starts(a), starts(b)]).filter(([a, b]) => a.size && b.size);
   const score = (i: number): number => {
     const line = f.airlines[f.airline[i]];

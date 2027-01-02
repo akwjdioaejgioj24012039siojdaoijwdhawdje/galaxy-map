@@ -169,6 +169,7 @@ attribute vec4 iSize;  // width, height, depth, height of the roof
 attribute vec4 iWall;  // colour, and a number of its own
 attribute vec4 iRoof;  // colour, and what the walls are
 uniform float uReach;
+uniform vec3 uBare; // a landmark whose own model is still on its way: x, z and how wide. Plain blocks would stand in for it
 ${TOWN_GLSL}
 #endif
 #ifdef USE_INSTANCING
@@ -208,6 +209,7 @@ void main() {
     #ifdef BEYOND
     grown = 1.0 - grown; // nearer than this the real trees stand
     #endif
+    if (distance(iPlace.xz, uBare.xy) < uBare.z) grown = 0.0;
     vP = iPlace.xyz + town_(position, aFace, aPaint, grown);
     mat2 turn = mat2(cos(iPlace.w), -sin(iPlace.w), sin(iPlace.w), cos(iPlace.w));
     vec3 m = vN / vec3(iSize.x, max(vN.y > 0.01 && length(vN.xz) > 0.01 ? iSize.w * grown : 1.0, 0.01), iSize.z);

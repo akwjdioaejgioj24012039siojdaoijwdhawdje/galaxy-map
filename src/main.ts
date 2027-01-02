@@ -549,8 +549,10 @@ window.addEventListener('keydown', (e) => {
 });
 
 const about = document.querySelector<HTMLDetailsElement>('#legend details')!;
+const aboutOpen = document.querySelector<HTMLButtonElement>('#about-open')!; // on phones, where the panel lies over the line below
+aboutOpen.addEventListener('click', () => (about.open = !about.open));
 window.addEventListener('pointerdown', (e) => {
-  if (about.open && !about.contains(e.target as Node)) about.open = false;
+  if (about.open && !about.contains(e.target as Node) && !aboutOpen.contains(e.target as Node)) about.open = false;
 }, true);
 
 // --- hide and show the menus ------------------------------------------------------------------
