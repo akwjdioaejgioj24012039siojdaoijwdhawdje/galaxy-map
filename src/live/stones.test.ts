@@ -35,7 +35,9 @@ it('parts without a height get one from the others', () => {
 });
 
 it('nothing hangs in the air', () => {
-  expect(grounded([f({ min_height: 45, height: 62 }, square(0, 0, 8)), f({ min_height: 62, height: 84 }, square(0, 0, 5))])!.map((p) => p.facts.min_height)).toEqual([0, 62]);
+  expect(grounded([f({ height: 20 }, square(40, 0, 8)), f({ min_height: 45, height: 62 }, square(0, 0, 8)), f({ min_height: 62, height: 84 }, square(0, 0, 5))])!.map((p) => p.facts.min_height)).toEqual([undefined, 0, 62]);
+  // nothing but domes: the outline carries them
+  expect(grounded([f({ min_height: 12, height: 30 }, square(0, 0, 8))])).toBeNull();
   // a bridge between two piers is fine
   expect(grounded([f({ min_height: 26, height: 38 }, square(0, 0, 50)), f({ height: 27 }, square(-40, 0, 8)), f({ height: 27 }, square(40, 0, 8))])).toBeNull();
 });

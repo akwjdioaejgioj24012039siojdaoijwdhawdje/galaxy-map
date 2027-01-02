@@ -107,6 +107,9 @@ export class App {
   readonly galaxyLabels: LabelLayer;
   private galaxiesPromise: Promise<GalaxyLayer> | null = null;
   private cosmosAsked = false;
+  private cosmosEarly = false;
+  /** once, when so much is in view that its empty wedges show */
+  onWedges: (() => void) | null = null;
   /** Andromeda from within, made when you come near */
   andromeda: Andromeda | null = null;
   private andromedaAsked = false;
@@ -259,6 +262,8 @@ export class App {
       this.galaxies = layer;
       loadSheet().then(({ shapes, sheet }) => layer.setShapes(shapes, sheet)).catch((err) => console.error('galaxy pictures failed to load', err));
       this.scene.add(layer.group);
+      // 6 MB, in a quiet moment, unless someone counts their data
+      if (!(navigator as { connection?: { saveData?: boolean } }).connection?.saveData) setTimeout(() => (this.cosmosEarly = true), 9000);
       // those with a name of their own, not only a number
       this.galaxyLabels.setCandidates(all.flatMap((g, index) => (/^(NGC|IC|PGC|UGC|ESO|HCG)/.test(g.name) ? [] : [{ index, name: g.name, x: g.pos[0], y: g.pos[1], z: g.pos[2], absMag: g.absMag, radius: g.radiusPc }])));
       return layer;
@@ -307,7 +312,8 @@ export class App {
     const [x, y, z] = GALACTIC_CENTER_SCENE;
     const d = Math.hypot(p.x - x, p.y - y, p.z - z);
     const outside = d > OUTSIDE_PC;
-    if (outside && !this.cosmosAsked && this.galaxies) {
+    // the far galaxies are on their way long before you can see them
+    if ((Math.hypot(p.x, p.y, p.z) > 1500 || this.cosmosEarly) && !this.cosmosAsked && this.galaxies) {
       this.cosmosAsked = true;
       loadCosmos().then((c) => {
         this.galaxies!.addCosmos(c);
@@ -316,6 +322,10 @@ export class App {
         this.cosmosAsked = false;
         console.error('far galaxies failed to load', err);
       });
+    }
+    if (d > 2.5e8 && this.onWedges && !this.abroad) {
+      this.onWedges();
+      this.onWedges = null;
     }
     const abroad = (this.andromeda?.share ?? 0) > 0.5;
     if (outside !== this.outside || abroad !== this.abroad) {

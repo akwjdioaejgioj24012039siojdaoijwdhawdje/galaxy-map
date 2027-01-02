@@ -61,7 +61,8 @@ const extent = (f: Feature): [number, number, number, number] => {
 
 /** A part that the map leaves hanging in the air, with nothing of its building below, comes down to what is there. Null where all of them stand. */
 export function grounded(parts: readonly Feature[]): Feature[] | null {
-  if (!parts.some((p) => low(p.facts) > 2.5)) return null;
+  // (where all of them hang, the whole outline is drawn as walls under them)
+  if (!parts.some((p) => low(p.facts) > 2.5) || parts.every((p) => low(p.facts) > 2.5)) return null;
   const all = parts.map((p) => { const e = extent(p); return { lo: low(p.facts), hi: known(p.facts), e, x: (e[0] + e[1]) / 2, y: (e[2] + e[3]) / 2 }; });
   const over = (a: (typeof all)[number], b: (typeof all)[number]): boolean => a.x >= b.e[0] && a.x <= b.e[1] && a.y >= b.e[2] && a.y <= b.e[3];
   let moved = false;
@@ -409,7 +410,8 @@ export function stonesOf(list: readonly Feature[], parts: readonly Feature[], ti
     const sort = fame ? 'plain' : sortOf(f.facts, high, around, thick(f.parts) * k);
     const fixed = settle(f, of, k);
     const down = group.length ? grounded(fixed) : null;
-    const gaps = group.length ? !!down || of.some((p) => !known(p.facts)) : !!f.facts.has_parts;
+    const lowest = fixed.length ? Math.min(...fixed.map((p) => low(p.facts))) : 0;
+    const gaps = group.length ? !!down || lowest > 2.5 || of.some((p) => !known(p.facts)) : !!f.facts.has_parts;
     if (!sort && !gaps) return;
     skip.add(i);
     for (const g of group) skip.add(list.length + g);
@@ -420,6 +422,7 @@ export function stonesOf(list: readonly Feature[], parts: readonly Feature[], ti
     }
     if (down) fixed.splice(0, fixed.length, ...down);
     if (!sort) {
+      if (lowest > 2.5) open[0].push({ ...f, facts: { ...f.facts, has_parts: false, height: lowest, min_height: 0, min_floor: 0 } });
       if (fixed.length) open[1].push(...fixed);
       else open[0].push({ ...f, facts: { ...f.facts, has_parts: false } });
       return;
@@ -441,8 +444,7 @@ export function stonesOf(list: readonly Feature[], parts: readonly Feature[], ti
     // all its parts as one, so that they stand on the same ground
     const solids: Solid[] = [];
     // only its domes are drawn on the map: walls under them
-    const lowest = Math.min(...fixed.map((p) => low(p.facts)));
-    const walls = lowest > 1 ? f.parts.map(metres) : null;
+    const walls = lowest > 2.5 ? f.parts.map(metres) : null;
     if (walls) solids.push(solid(walls, lowest, ink, n));
     const round_: (() => void)[] = [];
     let to: Bricks | null = null;

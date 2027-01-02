@@ -197,6 +197,7 @@ const thrownOut = (text: string): void => {
   document.body.append(el);
   sound.boom();
 };
+app.onWedges = () => hint('Each dot is a galaxy. Dark wedges: hidden by the Milky Way, or not mapped yet.', 9000);
 app.onSlow = (text) => (text || document.getElementById('hint')!.textContent!.endsWith('…') ? hint(text, text.endsWith('…') ? 90_000 : 8000) : undefined);
 app.onFrame = (camera, w, h) => {
   document.body.toggleAttribute('data-jump', app.controls.warp > 0.05);

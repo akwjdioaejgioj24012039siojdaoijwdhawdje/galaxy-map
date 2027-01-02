@@ -455,6 +455,9 @@ export class GalaxyLayer {
   private readonly cloud: Points;
   private readonly cloudLook: ShaderMaterial;
   private cosmos: Points | null = null;
+  /** 0..1 as it fades in, if it came late; and pictures it is drawn in unseen, to have it on the graphics card in time */
+  private cosmosIn = 0;
+  private cosmosWarm = 3;
   private readonly cosmosLook = new ShaderMaterial({ vertexShader: COSMOS_V, fragmentShader: POINT_F, uniforms: { uShow: { value: 0 }, uPixelRatio: { value: 1 }, uBefore: { value: new Vector4() }, uBeforePole: { value: new Vector3() } }, ...additive,
     // laid over each other instead of added up: where they crowd, their colours mix and don't burn out to white
     blending: NormalBlending });
@@ -689,8 +692,12 @@ export class GalaxyLayer {
     // it is there before the stars are gone
     u.uHome.value = smooth(90_000, 200_000, home);
     u.uFloor.value = 0.03 + 0.4 * out * (1 - 0.93 * smooth(2e8, 2.5e9, home));
-    this.cosmosLook.uniforms.uShow.value = out;
-    if (this.cosmos) this.cosmos.visible = out > 0;
+    // the crowd comes slowly, over ten times the distance
+    const crowd = smooth(150_000, 1_800_000, home) * (1 - this.deep);
+    if (this.cosmos) {
+      this.cosmos.visible = crowd > 0 || this.cosmosWarm-- > 0;
+      this.cosmosIn = crowd > 0 ? Math.min(1, this.cosmosIn + 0.012) : 1;
+    }
 
     let best = 0;
     let least = Infinity;
@@ -704,7 +711,7 @@ export class GalaxyLayer {
     const show = best === 0 ? 0 : smooth(60, 380, px);
     (u.uLeave.value as Vector2).set(this.inside ? this.tiles[this.andromeda] : -9, this.inside);
     // the crowd steps back behind a galaxy you are visiting
-    this.cosmosLook.uniforms.uShow.value = out * (1 - 0.75 * show) * (1 - 0.7 * this.inside);
+    this.cosmosLook.uniforms.uShow.value = crowd * this.cosmosIn * (1 - 0.75 * show) * (1 - 0.7 * this.inside);
     u.uDim.value = 0.34 + 0.66 * Math.max(out, show * (1 - this.inside));
     const flat = show && g.kind !== 'elliptical' && g.kind !== 'irregular';
     const middle = new Vector3(...g.pos).applyMatrix4(camera.matrixWorldInverse);
