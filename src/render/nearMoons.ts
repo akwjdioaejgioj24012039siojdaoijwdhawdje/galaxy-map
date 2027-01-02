@@ -4,6 +4,7 @@ import { el } from '../ui/plain';
 import { planetSeed } from '../core/planetClass';
 import { PlanetObject } from './planetMaterial';
 
+const NORTH = new Vector3(0, 1, 0);
 interface Near { o: MoonOrbit; obj: PlanetObject; size: number; label: HTMLElement; screen: { x: number; y: number; r: number; front: boolean } }
 
 /** The moons of the one planet that the camera is close to in the system view: real maps, lit by the Sun, with their
@@ -60,13 +61,14 @@ export class NearMoons {
     this.group.clear();
   }
 
-  place(i: number, at: Vector3, size: number, real: number, tilt: Quaternion, dt: number, time: number): void {
+  /** `way`: where it is on its path (rad). A moon keeps one face, the middle of its map, to its planet. */
+  place(i: number, at: Vector3, size: number, real: number, tilt: Quaternion, way: number, dt: number, time: number): void {
     const m = this.moons[i];
     if (!m) return;
     m.obj.group.position.copy(at);
     m.obj.group.scale.setScalar(size);
     m.size = real;
-    m.obj.group.quaternion.copy(tilt);
+    m.obj.group.quaternion.setFromAxisAngle(NORTH, Math.PI - way).premultiply(tilt);
     m.obj.setLight(this.toStar.copy(at).negate(), this.light!);
     m.obj.update(dt, time, 0);
   }

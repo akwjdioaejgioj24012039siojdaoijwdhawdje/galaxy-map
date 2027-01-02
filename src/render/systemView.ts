@@ -44,13 +44,13 @@ import { PlanetObject } from './planetMaterial';
 import { BattleView, type Noise } from './battle';
 import { Cruise } from './cruise';
 import { StarFlight, type Sky, type World } from './starFlight';
-import { dipOf, facing, standing, turnFor } from '../core/spaceFlight';
+import { dipOf, facing, moonAt, standing, turnFor } from '../core/spaceFlight';
 import { earthTurn, loadSatellites, sunAt, type Satellites } from '../data/satellites';
 import { SatelliteLayer } from './satelliteLayer';
 import { sunFrame } from './earthClock';
 import type { Target } from './smash';
 import { CRAFT_M, SPACECRAFT } from '../data/spacecraft';
-import { Crossfade } from './crossfade';
+import { Crossfade, Flash } from './crossfade';
 import { ObjectView, type CloseUp } from './objectView';
 import { DEATH_VIEW, DeathView, type DyingStar } from './deathView';
 import { airborne, geoOf, heightAt, minuteOf, pointAt, wayDone, type Flights } from '../data/planes';
@@ -482,6 +482,7 @@ export class SystemView {
 
   constructor(private readonly host: LocalViewHost) {
     this.fade = new Crossfade(host.renderer);
+    this.flash = new Flash(host.renderer.domElement);
     this.labels = el('div', 'sys-labels');
     this.hoverRing = el('div', 'sys-hover-ring');
     this.hoverRing.hidden = true;
@@ -697,20 +698,48 @@ export class SystemView {
         if (this.spaceAsked === at) this.spaceOpen = true;
       });
     }
-    if (this.spaceOpen) this.queued = () => this.rise();
+    const s = this.slots[this.selected];
+    if (this.spaceOpen && s) this.flare(this.airOf(this.selectedMoon || s.obj, s), this.surface.daylight, () => this.mode === 'surface' && this.surface.flying, () => this.rise());
   }
   private spaceOpen = false;
   private spaceAsked = 0;
   private lookUp = 0;
 
-  /** From the air into space, still flying: the ground melts into the globe below. */
+  private readonly flash: Flash;
+  /** A flash in the colour of this air; the views change when it is brightest. `still`: is the change wanted then? */
+  private flare(color: readonly number[], day: number, still: () => boolean, change: () => void): void {
+    if (this.flash.on) return;
+    const lit = 0.3 + 0.7 * day; // no glare at night
+    void this.flash.rise(color.map((v) => v * lit)).then(() => {
+      if (!still() || this.busy) this.flash.fall(300);
+      else this.queued = () => {
+        try {
+          change();
+        } finally {
+          this.flash.fall();
+        }
+      };
+    });
+  }
+  /** The colour of the flash, 0..1 as on screen. */
+  private airOf(what: string | { look?: unknown }, s: PlanetSlot): number[] {
+    const obj = typeof what === 'string' ? this.nearMoons.all.find((m) => m.name === what)?.obj : s.obj;
+    const mix = (c: readonly number[], white: number): number[] => c.map((v) => v + (1 - v) * white);
+    if (!(obj instanceof PlanetObject)) return [0.74, 0.74, 0.76];
+    if (obj.look.atmStrength > 0.05) return mix(obj.look.atmosphere, 0.42);
+    const t = obj.tint;
+    const top = Math.max(t.x, t.y, t.z, 0.01);
+    return mix([t.x / top, t.y / top, t.z / top], 0.3).map((v) => v * 0.8);
+  }
+
+  /** From the air into space, still flying: the globe lies below where the ground was. */
   private rise(): void {
     const s = this.slots[this.selected];
     const out = this.surface.outbound;
     const c = this.controls;
     if (!s || !out || !c || this.mode !== 'surface') return;
     const moon = this.selectedMoon;
-    this.fade.hold(() => this.draw(0));
+    if (!this.flash.hides) this.fade.hold(() => this.draw(0));
     this.voyage.stop();
     // the ground you leave stays ready, in case you turn round
     const land = this.surface;
@@ -718,6 +747,7 @@ export class SystemView {
     if (this.otherLand) this.otherLand.close();
     this.surface = this.otherLand ?? new SurfaceView(this.host.renderer, this.host.canvas, () => this.back());
     this.otherLand = land;
+    this.pass(land, this.surface); // or nothing would take you up again the next time
     this.planetView.close();
     this.systemSaved = null;
     this.next = null;
@@ -731,17 +761,33 @@ export class SystemView {
         this.earthLean.copy(standing(out.up, out.north, out.at.lat, out.at.lon).multiply(s.obj.body.getWorldQuaternion(new Quaternion()).invert()));
       } else if (s.obj instanceof PlanetObject) s.obj.spin = turnFor(s.obj.group.quaternion, out.up, out.at.lon);
     } else this.earthLean.identity();
+    const o = s.moons.find((m) => m.moon.name === moon);
+    const lay = moon && out.at ? standing(out.up, out.north, out.at.lat, out.at.lon).invert() : null; // from the ground you leave to its globe
+    if (lay && o) {
+      // a moon keeps its face to its planet, so it goes to where on its path the sun stands over you as it did
+      const noon = out.toStar.clone().applyQuaternion(lay);
+      const star = s.obj.group.position.clone().negate().applyQuaternion((s.p.name === 'Earth' ? MOON_PLANE : s.obj.group.quaternion).clone().invert());
+      o.phase = moonAt(star, Math.atan2(-noon.z, noon.x)) + this.time * o.rate;
+    }
     this.placePlanets(0);
     this.survey();
-    const w = this.worlds_.find((q) => q.key === `${this.slots.indexOf(s)}/${moon}`);
+    const key = `${this.slots.indexOf(s)}/${moon}`;
+    const w = this.worlds_.find((q) => q.key === key);
+    const me = lay && this.targets.find((t) => `${t.slot}/${t.moon}` === key);
+    if (me) {
+      me.obj.group.updateMatrixWorld(true);
+      const now = me.obj.body.getWorldQuaternion(new Quaternion()).multiply(lay);
+      for (const v of [out.up, out.way, out.top]) v.applyQuaternion(now);
+    }
     const [at, size] = w ? [w.at, w.size] : [s.obj.group.position, s.size];
     this.ship.low = out.high;
-    this.ship.start(at.clone().addScaledVector(out.up, size * (1 + out.high)), facing(out.way, out.top), out.go, out.rolled);
+    this.ship.start(at.clone().addScaledVector(out.up, size * (1 + out.high)), facing(out.way, out.top), out.go, out.rolled, out.speed * size);
+    this.ship.home = key;
     if (w) this.down = { key: w.key, spot: out.up.clone(), surface: land, failed: 0 };
     this.ship.take(out.keys);
     this.shift.w = 0;
     this.draw(0);
-    this.fade.release(1, 1100);
+    this.fade.release(1, 500);
   }
 
   /** The controls let go of the camera: something is being flown. */
@@ -782,6 +828,7 @@ export class SystemView {
     const up = away.clone().negate().applyAxisAngle(new Vector3(0, 1, 0), -0.75).setY(0.3).normalize();
     const way = new Vector3(0, 1, 0).cross(up).normalize().addScaledVector(up, -0.2).normalize();
     this.survey();
+    this.ship.home = `${this.slots.indexOf(s)}/`;
     this.ship.start(at.clone().addScaledVector(up, s.size * (isBarred(s.p) ? 2.6 : 1.35)), facing(way, up), 0.35);
     this.shift.w = 0;
     this.draw(0);
@@ -823,7 +870,7 @@ export class SystemView {
       const s = this.slots[t.slot];
       const moon = t.moon ? MOONS.find((m) => m.name === t.moon) : undefined;
       return {
-        key: `${t.slot}/${t.moon}`, name: t.name, at: t.obj.group.position, size: t.size,
+        key: `${t.slot}/${t.moon}`, kind: t.moon ? 'moon' : s.p.small ? 'small' : 'planet', name: t.name, at: t.obj.group.position, size: t.size,
         km: moon?.radiusKm ?? (s.p.small ? smallKm(s.p.small) : 6371 * drawSizeE(s.p)),
         barred: isBarred(s.p), solid: canLand(s.p, moon, solar ? s.p.name : undefined), tint: t.obj instanceof PlanetObject ? t.obj.tint : GREY, air: t.obj instanceof PlanetObject && t.obj.look.atmStrength > 0.05,
       };
@@ -882,7 +929,9 @@ export class SystemView {
     }
     ship.landReady = land.below(round ? this.geoBelow(s, moon, ship.pos.clone().sub(near.at).normalize()) : null, ship.low);
     if (!ship.landReady && !this.digging) this.down = null;
-    if (ship.landReady && aim.gap <= ship.low && ship.forward.dot(ship.pos.clone().sub(near.at)) < 0) this.queued = () => this.goDown(land, i, moon);
+    // the flash takes a moment to come up, and the ship goes on meanwhile
+    const sink = (-ship.speed * ship.forward.dot(ship.pos.clone().sub(near.at).normalize())) / near.size;
+    if (ship.landReady && sink > 0 && aim.gap - sink * 0.19 <= ship.low) this.flare(this.airOf(moon || s.obj, s), ship.daylight, () => ship.on && this.down?.surface === land && ship.landReady, () => this.goDown(land, i, moon));
   }
 
   /** The place on the globe of a world that lies in this direction from its middle. */
@@ -953,11 +1002,13 @@ export class SystemView {
     const s = this.slots[i];
     const { ship } = this;
     if (!c || !s || !ship.on || !next.landed) return;
-    this.fade.hold(() => this.draw(0));
-    const { holding, forward, rolled } = ship;
+    if (!this.flash.hides) this.fade.hold(() => this.draw(0));
+    const { holding, forward, rolled, tilt } = ship;
     const speed = (ship.speed / ship.near!.size) * ship.near!.km * 1000;
     const from = ship.pos.clone();
     const at = ship.near!.at.clone();
+    const seen = this.around(s, moon);
+    if (seen) next.face(seen.body.quaternion, s.obj.group.position.clone().negate().normalize(), from.clone().sub(at).normalize(), new Map(seen.spots.map((q) => [q.name === 'Moon' ? 'the Moon' : q.name || s.p.name, q.at])));
     ship.stop();
     if (this.swarm) this.swarm.group.visible = false;
     this.down = null;
@@ -974,14 +1025,14 @@ export class SystemView {
     this.pass(this.surface, next);
     this.otherLand = this.surface;
     this.surface = next;
-    next.arrive(forward, speed, rolled, holding);
+    next.arrive(forward, speed, rolled, holding, tilt);
     this.spaceReady = null;
     this.spaceOpen = false;
     this.spaceAsked = 0;
     this.setMode('surface');
     next.start();
     this.draw(0);
-    this.fade.release(1, 1300);
+    this.fade.release(1, 500);
   }
 
   /** A fight beside the planet you are looking at, or the finest one there is. */
@@ -2021,6 +2072,8 @@ export class SystemView {
     const size = r.getSize(this.size2);
     this.place(size.x, size.y, dt);
     this.time += dt;
+    // moons hardly go round while you fly among them, or their ground would run away below you
+    if (this.ship.on) for (const s of this.slots) for (const o of s.moons) o.phase += dt * o.rate * 0.985;
     if (this.mode === 'surface') {
       this.onRumble?.(0, 0);
       this.surface.frame(dt, this.time, size.x, size.y);
@@ -2075,7 +2128,7 @@ export class SystemView {
     }
     this.fadeOrbits();
     const off = c ? c.offset(this.tmp).multiplyScalar(toGalaxy(1) * far) : this.tmp.set(0, 0, 0);
-    this.onSky(HAZE + (1 - HAZE) * far, () => this.render(), off, this.camera, this.flying ? 0.55 : c ? starlight(c.distance, this.overview) : 1);
+    this.onSky(HAZE + (1 - HAZE) * far, () => this.render(), off, this.camera, this.ship.on ? this.ship.starlight : this.flying ? 0.55 : c ? starlight(c.distance, this.overview) : 1);
     this.updateLabels(size.x, size.y);
   }
 
@@ -2147,7 +2200,9 @@ export class SystemView {
   /** However far away, the star stays at least a point of light: that is what it is in the galaxy. */
   private sizeStar(): void {
     const px = this.host.renderer.getPixelRatio() / this.pxScale();
-    const r = Math.max(this.starR, STAR_PX * px * this.camera.position.length());
+    // from your ship it is small in the sky, as from the ground, and grows as you come near
+    const small = this.ship.on ? 0.24 + 0.76 * (1 - between(this.camera.position.length() / this.starR, 3, 12)) : 1;
+    const r = Math.max(this.starR * small, STAR_PX * px * this.camera.position.length());
     if (!this.star || Math.abs(r / this.starDrawn - 1) < 0.01) return;
     this.starDrawn = r;
     this.star.set(teffColor(this.model!.star.teff), r, r * 4.5);
@@ -2650,7 +2705,7 @@ export class SystemView {
         const dot = this.tmp.set(Math.cos(a) * o.orbit, 0, Math.sin(a) * o.orbit).applyQuaternion(plane).multiplyScalar(s.size).add(s.obj.group.position);
         // at least a pixel or so wide, however far away
         const size = near2 ? 0 : Math.max(o.size * s.size, dotRadius(0, perPx * 1.4, this.camera.position.distanceTo(dot), this.overview, this.seen));
-        if (near2) this.nearMoons.place(k, dot, Math.max(o.size * s.size, this.camera.position.distanceTo(dot) * perPx * 1.5), o.size * s.size, plane, dt, this.time);
+        if (near2) this.nearMoons.place(k, dot, Math.max(o.size * s.size, this.camera.position.distanceTo(dot) * perPx * 1.5), o.size * s.size, plane, a, dt, this.time);
         this.moonDots!.setMatrixAt(moon++, this.dotAt.makeScale(size, size, size).setPosition(dot));
       }
     }

@@ -1,5 +1,5 @@
 import { AdditiveBlending, BufferAttribute, DoubleSide, DynamicDrawUsage, InstancedBufferAttribute, InstancedBufferGeometry, InstancedMesh, Matrix4, Mesh, PerspectiveCamera, Quaternion, Scene, ShaderMaterial, Vector3, Vector4, type Color, type IUniform, type Object3D, type WebGLRenderer } from 'three';
-import { FAMOUS, inLight, KINDS, leanOf, landfall, levelling, Lookout, looksLike, pullOf, shipSpeed, steepest } from '../core/spaceFlight';
+import { facing, FAMOUS, flyingTime, inLight, KINDS, leanOf, landfall, levelling, Lookout, looksLike, pullOf, evening, shipSpeed, steepest, waiting, wayRound } from '../core/spaceFlight';
 import { trueWay } from '../core/scale';
 import { elementsAt, EARTH_KM, ownerName, placeOn, semiMajorKm, type Satellites } from '../data/satellites';
 import { CRAFT_M, type CraftModel } from '../data/spacecraft';
@@ -18,7 +18,7 @@ import { trimSheet } from './trimSheet';
  *  measured in metres around it and drawn over the system with its own depth, like the battle. */
 
 /** A world or moon as it stands now. `at`: in the system; `km`: its true radius. */
-export interface World { key: string; name: string; at: Vector3; size: number; km: number; /** throws everyone out */ barred?: boolean; solid: boolean; /** too small or too odd to go down to */ tint: Vector3; air: boolean }
+export interface World { key: string; kind: 'planet' | 'moon' | 'small'; name: string; at: Vector3; size: number; km: number; /** throws everyone out */ barred?: boolean; solid: boolean; /** too small or too odd to go down to */ tint: Vector3; air: boolean }
 export interface StarHost {
   canvas: HTMLCanvasElement;
   leave(): void;
@@ -36,7 +36,7 @@ export interface StarHost {
 /** How the sky's axes lie now, and what time it is there. */
 export interface Sky { q: Quaternion; ms: number; earth: World }
 
-const KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'KeyJ', 'KeyK', 'KeyV', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'ShiftLeft', 'ShiftRight']);
+const KEYS = new Set(['KeyF', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'KeyJ', 'KeyK', 'KeyV', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'ShiftLeft', 'ShiftRight']);
 const DUST = 220;
 const BOX = 420;
 const MOST = 420;
@@ -52,6 +52,15 @@ const smooth = (a: number, b: number, v: number): number => {
 };
 const number = (n: number): string => Math.round(n).toLocaleString('en-GB');
 /** 412.3 → "412 km", 35786 → "35,800 km" */
+const AU_KM = 149_597_871;
+/** the same for what lies between planets: "225 million km" */
+export const farKm = (km: number): string => (km < 1e6 ? roughKm(km) : km < 1e9 ? `${Number((km / 1e6).toPrecision(3)).toLocaleString('en-GB')} million km` : `${Number((km / 1e9).toPrecision(3))} billion km`);
+/** how far from the star (AU) something really is that is drawn this far from it; the other way round than `orbitDisplayRadius` in systemView.ts */
+const trueAu = (drawn: number): number => (10 ** (Math.max(0, drawn - 2) / 6) - 1) / 10;
+const TURN_S = 0.65;
+const JUMP_S = 2.3;
+/** how many worlds get a sign */
+const SIGNS = 14;
 export const roughKm = (km: number): string => `${number(km < 1000 ? Math.max(1, km) : Number(km.toPrecision(3)))} km`;
 
 interface Met { i: number; model: CraftModel; own: boolean; size: number; grown: boolean; obj: CraftObject; scene: Scene; at: Vector3; km: number; age: number; up: Quaternion; /** how far off it goes by, m */ pass: number }
@@ -114,6 +123,16 @@ export class StarFlight {
   private readonly round = { yaw: 0.7, pitch: 0.22 };
 
   // --- controls and what is written ---
+  /** the world you left last: there is always an arrow back to it */
+  home = '';
+  /** the world you point at, and the jump to it */
+  private lock: World | null = null;
+  private jump: { key: string; t: number; from: Vector3; q: Quaternion; ways: [Vector3, Vector3]; to: Vector3 } | null = null;
+  private warp = 0;
+  /** how fast the view turns level now, rad/s */
+  private even = 0;
+  /** s since you last steered */
+  private quiet = 9;
   private readonly keys = new Set<string>();
   private readonly touch = new Map<number, { x: number; y: number }>();
   private readonly push = { x: 0, y: 0 };
@@ -139,6 +158,15 @@ export class StarFlight {
   private readonly mark = el('div', 'meet-mark');
   private readonly signs = FAMOUS.map(() => el('div', 'sat-sign'));
   private readonly glow = el('div', 'air-glow');
+  private readonly worldSigns = Array.from({ length: SIGNS }, () => {
+    const [box, text, name, far] = [el('div', 'world-sign'), el('span'), el('b'), el('small')];
+    text.append(name, far);
+    box.append(el('i'), text);
+    box.hidden = true;
+    return { box, name, far, wide: 0, tall: 0, said: '' };
+  });
+  /** what the sidebar leaves free, px; measured now and then */
+  private room = { left: 0, bottom: 0, at: -1, slip: [0, 0, 0, 0] as [number, number, number, number], hands: [] as [number, number, number, number][] };
   private seat = false;
   private cockpit: Cockpit | null = null;
   private climb = 0;
@@ -188,13 +216,14 @@ export class StarFlight {
     sidebar().append(this.panel);
     this.stopBtn.addEventListener('click', () => {
       this.stopBtn.blur();
-      if (this.visiting) this.flyOn();
+      if (!this.met) this.leap();
+      else if (this.visiting) this.flyOn();
       else this.stopBeside();
     });
     this.slip.append(this.word, ...this.lines, this.stopBtn);
     this.stick.append(el('i'));
     this.mark.append(el('span'));
-    this.ui.append(this.glow, ...this.signs, this.mark, this.slip, this.fastBtn, this.stick);
+    this.ui.append(this.glow, ...this.worldSigns.map((s) => s.box), ...this.signs, this.mark, this.slip, this.fastBtn, this.stick);
     this.ui.hidden = true;
     document.body.append(this.ui);
     this.fastBtn.addEventListener('pointerdown', (e) => {
@@ -285,13 +314,13 @@ export class StarFlight {
     return !!this.sats && this.wanted;
   }
 
-  /** Take the ship at `at`, pointing as `q` says. */
-  start(at: Vector3, q: Quaternion, go: number, rolled = 0): void {
+  /** Take the ship at `at`, pointing as `q` says, already `speed` fast. */
+  start(at: Vector3, q: Quaternion, go: number, rolled = 0, speed = 0): void {
     this.pos.copy(at);
     this.q.copy(q).normalize();
     this.head.copy(this.q);
     this.coarse = matchMedia('(pointer: coarse)').matches;
-    Object.assign(this, { go: clamp(go, 0.25, 1), speed: 0, lean: 0, rolled, landReady: false, on: true, boost: 0, visit: 0, visiting: false, heat: 0, calm: 2, held: null, fast: false });
+    Object.assign(this, { go: clamp(go, 0.25, 1), speed, lean: 0, jump: null, lock: null, warp: 0, even: 0, rolled, landReady: false, on: true, boost: 0, visit: 0, visiting: false, heat: 0, calm: 2, held: null, fast: false });
     this.rate.set(0, 0, 0);
     this.drag.x = this.drag.y = 0;
     this.drop();
@@ -304,7 +333,7 @@ export class StarFlight {
     this.sit(savedSeat());
     this.head_();
     this.lead.textContent = this.coarse ? 'Drag to steer. Push the round stick up to go faster, down to slow down.' : 'Drag to steer. W faster, S slower, A and D to turn, Q and E to roll, Shift to boost.';
-    if (!this.told) this.host.hint(this.coarse ? 'You are in space. Push the stick up to go, drag to steer. Fly down at any solid world to enter its air.' : 'You are in space. W goes, S brakes, drag or A and D steer, Shift boosts. Fly down at any solid world to enter its air.');
+    if (!this.told) this.host.hint(this.coarse ? 'You are in space. Point at a world to jump there, or fly down to land.' : 'You are in space. Point at a world and press F to jump there, or fly down to land.');
     this.told = true;
     window.addEventListener('keydown', this.onKey);
     window.addEventListener('keyup', this.onKeyUp);
@@ -347,6 +376,10 @@ export class StarFlight {
       return;
     }
     if (e.target instanceof HTMLButtonElement) e.target.blur();
+    if (e.code === 'KeyF') {
+      if (!e.repeat) this.leap();
+      return;
+    }
     this.keys.add(e.code);
     e.preventDefault();
   };
@@ -409,24 +442,30 @@ export class StarFlight {
     this.drag.x -= dx;
     this.drag.y -= dy;
     const air = levelling(this.gap);
-    if (!this.visiting) {
+    if (this.jump && gas < -0.5) this.jump = null;
+    if (!this.visiting && !this.jump) {
       // at the edge of the air you turn about what is up there, in space about the ship's own axis
       const yaw = this.rate.y * dt + dx;
       const own = new Vector3(0, 1, 0).applyQuaternion(this.q);
-      const about = this.up.clone().multiplyScalar(own.dot(this.up) < 0 ? -1 : 1).lerp(own, 1 - air * 0.85).normalize();
+      const side = clamp(own.dot(this.up) * 2.5);
+      const about = own.clone().multiplyScalar(1 - air * 0.85 * Math.abs(side)).addScaledVector(this.up, air * 0.85 * side).normalize();
       this.q.premultiply(new Quaternion().setFromAxisAngle(about, yaw));
       this.q.multiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), this.rate.x * dt + dy));
       // a roll stays as you left it; only a tiny rest of one goes away
       this.rolled = Math.atan2(Math.sin(this.rolled + this.rate.z * dt), Math.cos(this.rolled + this.rate.z * dt));
       if (!roll && Math.abs(this.rolled) < 0.1) this.rolled *= Math.exp(-dt * 2.2);
       const down = this.forward.dot(this.up);
-      // close to a world the view comes level with it
-      if (down < 0.3) this.q.multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), leanOf(this.q, this.up) * (1 - Math.exp(-dt * 2 * air))));
-      const most = this.near?.solid ? steepest(this.gap, this.low, this.landReady) : -1;
+      // on the way to a world the view slowly comes level with it
+      // (not on the way out, and hardly while you steer: a loop is yours to fly)
+      this.quiet = turn || nose || roll || Math.abs(dx) + Math.abs(dy) > 1e-4 ? 0 : this.quiet + dt;
+      const calm = (0.25 + 0.75 * smooth(0.3, 1.2, this.quiet)) * (1 - smooth(-0.1, 0.25, down));
+      this.even += (evening(leanOf(this.q, this.up), this.gap) * calm - this.even) * (1 - Math.exp(-dt * 2.5));
+      this.q.multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), this.even * dt));
+      const most = this.near?.solid ? steepest(this.gap, this.low) : -1;
       if (down < most) {
         const way = this.forward;
         const side = way.clone().cross(this.up);
-        this.q.premultiply(new Quaternion().setFromAxisAngle(side.lengthSq() > 0.001 ? side.normalize() : new Vector3(1, 0, 0).applyQuaternion(this.q), (Math.asin(most) - Math.asin(Math.max(-1, down))) * (1 - Math.exp(-dt * 2.4))));
+        this.q.premultiply(new Quaternion().setFromAxisAngle(side.lengthSq() > 0.001 ? side.normalize() : new Vector3(1, 0, 0).applyQuaternion(this.q), (Math.asin(most) - Math.asin(Math.max(-1, down))) * (1 - Math.exp(-dt * 1.4))));
       }
     }
     const swing = clamp(-(this.rate.y + dx / Math.max(dt, 1e-3) * 0.6) * 0.7, -0.9, 0.9);
@@ -434,20 +473,112 @@ export class StarFlight {
     // --- the way ---
     const meet = this.met && !this.visiting ? 0.1 + 0.9 * smooth(260, 1000, this.met.at.length()) : this.visiting ? 0 : 1;
     const goal = this.go * this.top(worlds, sun) * (1 + 1.5 * this.boost) * (0.7 + 0.3 * ship.speed) * meet;
+    const was = this.speed;
     this.speed += (goal - this.speed) * (1 - Math.exp(-dt * (goal < this.speed ? 9 : 2.2)));
+    // close to a world the ship gathers speed little by little, so that you see it grow small below you
+    if (this.near) this.speed = Math.min(this.speed, Math.max(was, this.near.size * 0.003) * Math.exp(dt * (0.6 * ship.pull * (1 + 0.8 * this.boost) + 2.5 * smooth(1.5, 6, this.gap))));
     const before = this.pos.clone();
-    this.pos.addScaledVector(this.forward, this.speed * dt);
+    const leaping = this.leaping(dt, worlds, sun);
+    if (!leaping) {
+      const step = this.forward.multiplyScalar(this.speed * dt);
+      const w = this.near;
+      const sink = step.dot(this.up);
+      // the ground isn't there yet: fly along above it, and look down at it
+      if (w?.solid && !w.barred && !this.landReady && sink < 0) step.addScaledVector(this.up, -sink * (1 - waiting(this.gap, this.low)));
+      this.pos.add(step);
+    }
+    this.warp += ((leaping ? 1 : 0) - this.warp) * (1 - Math.exp(-dt * (leaping ? 3 : 4.5)));
     if (this.flung.lengthSq() > 1e-8) {
       this.pos.addScaledVector(this.flung, dt);
       this.flung.multiplyScalar(Math.exp(-2.4 * dt));
     }
-    this.solid(worlds, sun);
+    if (!leaping) this.solid(worlds, sun);
     this.sense(worlds, before, sun);
     this.local(dt, share);
     this.look(dt, camera);
+    this.pick(worlds);
     this.dress(dt, share, gas);
     this.write();
     if (this.inside) this.pilot(dt, turn, nose, share);
+  }
+
+  // --- lock on and jump -----------------------------------------------------------------------------------
+
+  /** The world you point at, unless you are right beside it. */
+  private pick(worlds: readonly World[]): void {
+    if (this.jump) return;
+    const f = this.forward;
+    let best: World | null = null;
+    let least = 1;
+    for (const w of worlds) {
+      const to = w.at.clone().sub(this.pos);
+      const far = to.length();
+      if (w.barred || (w === this.near && this.gap < 2.5) || (w.kind === 'small' && far > 2)) continue;
+      const off = Math.acos(clamp(to.dot(f) / far)) - Math.asin(Math.min(1, w.size / far));
+      // the one you have stays a little longer
+      const k = Math.max(0, off) / (w.key === this.lock?.key ? 0.3 : 0.17) + (w.kind === 'planet' ? 0 : 0.15);
+      if (k < least && !this.hides(w.at)) [best, least] = [w, k];
+    }
+    this.lock = this.met ? null : best;
+  }
+  /** Jump to the world you point at; while you are on the way, stop there. */
+  leap(): void {
+    if (this.jump) {
+      this.jump = null;
+      return;
+    }
+    const w = this.lock;
+    if (!w || this.met) return;
+    this.jump = { key: w.key, t: 0, from: this.pos.clone(), q: this.q.clone(), ways: [new Vector3(), new Vector3()], to: new Vector3() };
+    this.plan(this.jump, w);
+  }
+  get jumping(): boolean {
+    return !!this.jump;
+  }
+  private starSize = 0.1;
+  private plan(j: NonNullable<StarFlight['jump']>, w: World): void {
+    // in front of it, a little to the side of its star, so that you see its day
+    const out = j.from.clone().sub(w.at).normalize().addScaledVector(w.at.clone().negate().normalize(), 0.35).normalize();
+    j.to.copy(w.at).addScaledVector(out, w.size * (w.solid ? 3.1 : 3.9));
+    const others = this.host.worlds().filter((q) => q.key !== w.key && q.key !== this.near?.key && q.kind === 'planet');
+    j.ways = wayRound(j.from, j.to, this.near && this.near.key !== w.key && this.gap < 4 ? this.near : null, [{ at: new Vector3(), size: this.starSize }, ...others]);
+  }
+  /** One step of the jump. False when there is none. */
+  private leaping(dt: number, worlds: readonly World[], sun: number): boolean {
+    this.starSize = sun;
+    const j = this.jump;
+    const w = j && worlds.find((q) => q.key === j.key);
+    if (!j || !w) {
+      this.jump = null;
+      return false;
+    }
+    const held = this.near && this.held?.key === this.near.key && j.t === 0;
+    if (held) j.from.copy(this.pos);
+    j.t += dt;
+    const turn = smooth(0, TURN_S, j.t);
+    const k = clamp((j.t - TURN_S * 0.7) / JUMP_S, 0, 1);
+    const s = k * k * k * (k * (k * 6 - 15) + 10);
+    const [a, [b, c], d] = [j.from, j.ways, j.to];
+    const r = 1 - s;
+    this.pos.set(0, 0, 0).addScaledVector(a, r * r * r).addScaledVector(b, 3 * r * r * s).addScaledVector(c, 3 * r * s * s).addScaledVector(d, s * s * s);
+    const way = b.clone().sub(a).multiplyScalar(r * r).addScaledVector(c.clone().sub(b), 2 * r * s).addScaledVector(d.clone().sub(c), s * s);
+    // the nose follows the way, and comes to rest on the world
+    way.normalize().lerp(w.at.clone().sub(this.pos).normalize(), smooth(0.7, 1, s)).normalize();
+    const own = new Vector3(0, 1, 0).applyQuaternion(this.q);
+    this.q.copy(turn < 1 ? j.q.clone().slerp(facing(way, new Vector3(0, 1, 0).applyQuaternion(j.q)), turn) : facing(way, own));
+    this.speed = w.size * 0.35;
+    this.go = Math.max(this.go, 0.5);
+    if (k < 1) return true;
+    this.jump = null;
+    return false;
+  }
+  /** How far off a world is for real, km. Near it that is measured in its own size, between planets in the true size of their paths. */
+  private way(w: World): number {
+    const far = this.pos.distanceTo(w.at);
+    const near = (far / w.size - 1) * w.km;
+    if (far < w.size * 14 || (w.kind === 'moon' && this.near && w.key.split('/')[0] === this.near.key.split('/')[0])) return near;
+    const real = (v: Vector3): Vector3 => v.clone().setLength(Math.max(0.01, trueAu(v.length())));
+    return Math.max(near, real(this.pos).distanceTo(real(w.at)) * AU_KM);
   }
 
   /** Worlds move on their way: whoever is close to one goes with it. */
@@ -666,7 +797,7 @@ export class StarFlight {
     this.eye.copy(this.behind());
   }
   private behind(): Vector3 {
-    const back = (21 + 9 * clamp(this.go * (1 + this.boost * 0.4), 0, 1.3)) * this.ship.back;
+    const back = (27 + 6 * clamp(this.go * (1 + this.boost * 0.4), 0, 1.3)) * this.ship.back;
     return new Vector3(0, 0, back).applyQuaternion(this.head).add(new Vector3(0, 3.6, 0).applyQuaternion(this.head));
   }
 
@@ -700,7 +831,7 @@ export class StarFlight {
 
   /** How wide the view is, as over the ground. */
   lensFor(w: number, h: number): number {
-    const f = FOV * (1 + 0.16 * this.boost + 0.1 * this.heat);
+    const f = FOV * (1 + 0.16 * this.boost + 0.1 * this.heat + 0.34 * this.warp);
     return w < h ? Math.min(100, f * 1.25) : f;
   }
 
@@ -734,7 +865,7 @@ export class StarFlight {
     const hull = this.hull(this.ship);
     hull.visible = !this.inside;
     hull.quaternion.copy(this.q).multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), this.rolled - this.lean * 0.9)).multiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), this.rate.x * 0.16));
-    const power = clamp(0.12 + 0.5 * this.go + 0.25 * Math.max(0, gas) + 0.45 * this.boost, 0.1, 1.2) * (1 - 0.85 * smooth(0, 1, this.visit));
+    const power = clamp(0.12 + 0.5 * this.go + 0.25 * Math.max(0, gas) + 0.45 * Math.max(this.boost, this.warp), 0.1, 1.2) * (1 - 0.85 * smooth(0, 1, this.visit));
     this.power_ = power;
     this.state.setXYZW(0, power, 0, 0, 0.37);
     this.state.needsUpdate = true;
@@ -746,15 +877,17 @@ export class StarFlight {
     }
     // --- dust, so that you see how fast you go ---
     const a = new Vector3();
-    const rush = Math.max(this.boost, 0.6 * smooth(0.15, 1.2, this.near ? this.speed / this.near.size : 0));
-    const vel = this.forward.multiplyScalar(-this.pace * (1 + this.boost + 4 * rush));
+    const rush = Math.max(this.boost, 0.6 * smooth(0.15, 1.2, this.near ? this.speed / this.near.size : 0), this.warp);
+    const { warp } = this;
+    const vel = this.forward.multiplyScalar(-Math.max(this.pace, 210 * warp) * (1 + this.boost + 4 * rush) * (1 + 5 * warp));
+    const glint = [0.62, 0.7 + 0.12 * warp, 0.85 + 0.15 * warp];
     const wrap = (v: number, e: number): number => v - Math.floor((v - e) / BOX + 0.5) * BOX;
     for (let i = 0; i < DUST * (share > 0.5 ? 1 : 0.6); i++) {
       const d = this.dust[i];
       a.set(wrap(d.x - this.ran.x, this.eye.x), wrap(d.y - this.ran.y, this.eye.y), wrap(d.z - this.ran.z, this.eye.z));
       const far = a.distanceTo(this.eye) / (BOX / 2);
       if (far < 0.05 || far > 1) continue;
-      this.thread(a, a.clone().addScaledVector(vel, 0.03), [0.62, 0.7, 0.85], (0.3 + 0.3 * rush) * (1 - far) * Math.min(1, far * 5) * Math.min(1, this.pace / 60), 0.07);
+      this.thread(a, a.clone().addScaledVector(vel, 0.03), glint, (0.3 + 0.3 * rush + 0.9 * warp) * (1 - far) * Math.min(1, far * 5) * Math.min(1, this.pace / 60 + warp), 0.07 + 0.17 * warp);
     }
     // --- the air glows where the ship hits it ---
     const hot = w?.air && w.solid && this.forward.dot(this.up) < 0 ? (1 - smooth(this.low, this.low * 4, this.gap)) * smooth(0.1, 0.5, this.go) : 0;
@@ -784,6 +917,18 @@ export class StarFlight {
     }
   }
   private power_ = 0;
+  /** how far the view leans against the world below, rad to the left */
+  get tilt(): number {
+    return leanOf(this.q, this.up);
+  }
+  /** How bright the stars look: next to a world in sunlight the eye hardly sees them. */
+  get starlight(): number {
+    return 0.5 - 0.24 * this.daylight * (1 - smooth(0.3, 4, this.gap));
+  }
+  /** 0 by night, 1 by day, where the ship is */
+  get daylight(): number {
+    return smooth(-0.12, 0.25, this.up.dot(this.pos.clone().negate().normalize()));
+  }
   get power(): number {
     return this.power_ * 0.62 + this.heat * 0.3;
   }
@@ -849,7 +994,7 @@ export class StarFlight {
     const w = this.near && this.gap < 14 ? this.near : null;
     this.put(this.title, w ? `Near ${w.name.replace(/^The /, 'the ')}` : 'Open space');
     this.put(this.line, !w ? 'Fly toward any planet or moon.' : w.solid && !w.barred ? 'Fly down and you come out over its ground.' : '');
-    this.satsBtn.hidden = !this.sats;
+    this.satsBtn.hidden = !this.sats || !this.sky || this.pos.distanceTo(this.sky.earth.at) > this.sky.earth.size * 9;
   }
   private put(e: HTMLElement, text: string): void {
     if (e.textContent !== text) e.textContent = text;
@@ -861,7 +1006,7 @@ export class StarFlight {
     const w = this.near;
     this.tell();
     this.ui.toggleAttribute('data-meet', !!m);
-    this.stopBtn.hidden = !m;
+    this.stopBtn.hidden = !m && !this.lock;
     if (m && s) {
       const days = (this.sky ? this.sky.ms - s.epoch : 0) / 86_400_000;
       const e = elementsAt(s, m.i, days);
@@ -876,6 +1021,22 @@ export class StarFlight {
       this.put(this.stopBtn, this.visiting ? 'Fly on' : 'Stop beside it');
       return;
     }
+    const l = this.lock;
+    if (l) {
+      const on = !!this.jump;
+      this.put(this.word, on ? `On the way to ${l.name.replace(/^The /, 'the ')}` : l.name);
+      if (this.now - this.counted > 0.25 || this.timed !== l.key) {
+        this.counted = this.now;
+        this.timed = l.key;
+        const s = flyingTime(this.pos.distanceTo(l.at), l.size, Math.max(0.05, this.go) * (1 + 1.5 * this.boost) * (0.7 + 0.3 * this.ship.speed));
+        this.toGo = `${farKm(this.way(l))}, about ${s < 99 ? `${Math.max(1, Math.round(s))} s` : `${Math.round(s / 60)} min`} away`;
+      }
+      this.put(this.lines[0], on ? farKm(this.way(l)) : this.toGo);
+      this.put(this.lines[1], '');
+      this.put(this.lines[2], '');
+      this.put(this.stopBtn, on ? 'Stop here' : this.coarse ? 'Jump there' : 'Jump there (F)');
+      return;
+    }
     if (!w || this.gap > 14) {
       this.put(this.word, 'Open space');
       this.put(this.lines[0], w ? `${w.name} is nearest` : '');
@@ -886,7 +1047,88 @@ export class StarFlight {
     this.put(this.lines[1], '');
     this.put(this.lines[2], '');
   }
+  private counted = 0;
+  private timed = '';
+  private toGo = '';
+
+  /** Names beside the worlds you can see, and arrows at the edge to those you can't. */
+  private pointOut(w: number, h: number): void {
+    if (this.now - this.room.at > 0.5) {
+      const upright = innerWidth <= 720;
+      const box = this.panel.parentElement!.getBoundingClientRect();
+      const s = this.slip.getBoundingClientRect();
+      const open = box.width > 0 && !this.panel.hidden && document.body.dataset.menus !== 'off';
+      this.room = { left: open && !upright ? box.right : 0, bottom: open && upright ? h - box.top : 0, at: this.now, slip: [s.left, s.top, s.right, s.bottom], hands: this.coarse ? [this.stick, this.fastBtn].map((e) => e.getBoundingClientRect()).map((r) => [r.left, r.top, r.right, r.bottom]) : [] };
+    }
+    const { left, bottom } = this.room;
+    const high = innerWidth <= 720 ? 54 : 6;
+    const [mx, my] = [(left + w) / 2, (h - bottom + high) / 2];
+    const near = this.near;
+    const family = near && this.gap < 12 ? `${near.key.split('/')[0]}/` : '-';
+    const list = this.met || this.jump ? [] : this.host.worlds()
+      .filter((q) => (q.kind === 'planet' || (q.kind === 'moon' && q.key.startsWith(family)) || q.key === this.home) && !(q === near && this.gap < 0.8))
+      .map((q) => ({ q, far: this.pos.distanceTo(q.at) }))
+      .sort((a, b) => Number(b.q.key === this.home) - Number(a.q.key === this.home) || a.far - b.far).slice(0, SIGNS);
+    const taken: [number, number, number, number][] = [this.room.slip, ...this.room.hands];
+    const v = new Vector3();
+    let arrows = 0;
+    const half = Math.tan((this.lens.fov * Math.PI) / 360);
+    const e = this.lens.projectionMatrix.elements; // it also holds how far the picture is moved for the sidebar
+    this.worldSigns.forEach((sign, i) => {
+      const it = list[i];
+      const hide = (): void => void (sign.box.hidden = true);
+      if (!it) return hide();
+      const { q, far } = it;
+      v.copy(q.at).sub(this.pos).applyMatrix4(this.turned);
+      const front = v.z < 0;
+      const deep = Math.max(1e-6, Math.abs(v.z));
+      let [x, y] = [(0.5 + 0.5 * ((e[0] * v.x) / deep - e[8])) * w, (0.5 - 0.5 * ((e[5] * v.y) / deep - e[9])) * h];
+      const r = ((q.size / far) / half) * (h / 2);
+      const off = !front || x < left + 8 || x > w - 8 || y < high || y > h - bottom - 8;
+      if (q === near && r > 45) return hide(); // the card says it
+      if (off ? arrows >= 4 : this.hides(q.at)) return hide();
+      const name = q.name;
+      const text = `${name}|${off ? '' : farKm(this.way(q))}`;
+      if (sign.said !== text) {
+        sign.said = text;
+        sign.name.textContent = name;
+        sign.far.textContent = text.slice(name.length + 1);
+        sign.far.hidden = off;
+        sign.wide = 0;
+      }
+      sign.box.hidden = false;
+      if (!sign.wide) [sign.wide, sign.tall] = [sign.box.offsetWidth, sign.box.offsetHeight];
+      let flip = false;
+      if (off) {
+        arrows++;
+        // for what is behind you the straight way on the screen points away from it
+        let [dx, dy] = [v.x, -v.y];
+        if (Math.hypot(dx, dy) < 1e-6) [dx, dy] = [1, 0];
+        const a = Math.atan2(dy, dx);
+        [x, y] = [mx + Math.cos(a) * ((w - left) / 2 - 20), my + Math.sin(a) * ((h - bottom - high) / 2 - 14)];
+        flip = Math.cos(a) > 0;
+        sign.box.style.setProperty('--turn', `${a}rad`);
+      } else if (r > 7) x += Math.min(r, h) * 0.72 + 6;
+      sign.box.classList.toggle('off', off);
+      sign.box.classList.toggle('left', flip);
+      sign.box.classList.toggle('big', !off && r > 7);
+      const edge = off ? 8 : 5;
+      const bx = clamp(flip ? x - sign.wide + edge : x - edge, left + 4, w - sign.wide - 22);
+      let by = clamp(y - (off ? sign.tall / 2 : 9), high, h - bottom - sign.tall - 4);
+      const clash = (): [number, number, number, number] | undefined => taken.find((t) => bx < t[2] + 4 && bx + sign.wide > t[0] - 4 && by < t[3] + 2 && by + sign.tall > t[1] - 2);
+      // an arrow moves on to the next free place, toward the middle
+      for (let k = 0, t = clash(); off && t && k < 5; k++, t = clash()) by = by < my ? t[3] + 4 : t[1] - sign.tall - 4;
+      if (clash()) return hide();
+      const mine: [number, number, number, number] = [bx, by, bx + sign.wide, by + sign.tall];
+      taken.push(mine);
+      sign.box.style.transform = `translate(${bx.toFixed(1)}px, ${by.toFixed(1)}px)`;
+    });
+  }
+  private readonly turned = new Matrix4();
+
   private signsOn(camera: PerspectiveCamera): void {
+    this.turned.makeRotationFromQuaternion(this.lens.quaternion).invert();
+    this.pointOut(this.host.canvas.clientWidth, this.host.canvas.clientHeight);
     const [w, h] = [this.host.canvas.clientWidth, this.host.canvas.clientHeight];
     const m = this.met;
     const v = new Vector3();

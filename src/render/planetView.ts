@@ -766,6 +766,7 @@ export class PlanetView {
       if (!s.orbit) continue;
       const a = s.start! - this.moonTime * s.orbit.rate; // anticlockwise seen from the north, like the planets
       s.obj.group.position.set(Math.cos(a) * s.orbit.orbit, 0, Math.sin(a) * s.orbit.orbit);
+      if (s.obj instanceof PlanetObject) s.obj.group.rotation.y = Math.PI - a; // one face to its planet, always
       s.obj.group.scale.setScalar(Math.max(s.size, dot * this.camera.position.distanceTo(s.obj.group.getWorldPosition(this.v))));
     }
   }

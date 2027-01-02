@@ -591,9 +591,9 @@ vec3 bumpNormal(vec3 n, float h, float strength) {
  *  `mu`: how steeply you look at it, `high`: 1 for the ground, less for what stands above part of the air, `day`: -1..1, how high the sun stands. */
 const VEIL_GLSL = /* glsl */ `
 vec3 veil(vec3 c, float mu, float high, float day) {
-  vec3 through = exp(-vec3(0.045, 0.095, 0.21) * high / (mu + 0.1));
+  vec3 through = exp(-vec3(0.045, 0.078, 0.128) * high / (mu + 0.075));
   float lit = smoothstep(-0.16, 0.55, day);
-  vec3 air = mix(vec3(0.62, 0.42, 0.34), vec3(0.42, 0.64, 1.0), smoothstep(-0.05, 0.3, day)) * lit;
+  vec3 air = mix(vec3(0.62, 0.42, 0.34), vec3(0.5, 0.68, 0.94) * mix(0.72, 1.0, 1.0 - smoothstep(0.0, 0.35, mu)), smoothstep(-0.05, 0.3, day)) * lit;
   return c * through + air * (1.0 - through);
 }
 `;
@@ -903,7 +903,11 @@ void main() {
   // atmosphere rim (Fresnel) on the lit side
   float fres = pow(1.0 - mu, 3.0);
   float dayRim = smoothstep(-0.25, 0.4, ndl0);
-  if (home) lit = veil(lit, mu, 1.0, ndl0);
+  if (home) {
+    // right above the air it looks as it did from inside: brighter ground, less blue in front of it
+    float low = 1.0 - smoothstep(0.012, 0.16, length(cameraPosition - vPosW) / vSize * max(mu, 0.12));
+    lit = veil(lit * (1.0 + 0.55 * low * (1.0 - wet)), mu + 0.14 * low, 1.0 - 0.35 * low, ndl0);
+  }
   else lit += uAtm * uLightColor * fres * uAtmStrength * dayRim * 0.9;
   lit = mix(lit, uAtm * uLightColor * diff, uHaze * 0.25 * (0.4 + 0.6 * fres));
   if (uHurt > 0.0) {
@@ -1046,15 +1050,17 @@ void main() {
   // close by, the air is a thin bright line on the horizon: how low does this line of sight pass over the ground?
   vec3 eye = (cameraPosition - modelMatrix[3].xyz) * uShell / length(modelMatrix[0].xyz);
   float high = length(eye) - 1.0;
-  float close = 1.0 - smoothstep(0.1, 0.9, high);
+  float close = 1.0 - smoothstep(0.1, 0.9, high), white = 0.0;
   if (close > 0.0) {
     float down = dot(eye, V);
     float low = down > 0.0 ? sqrt(max(dot(eye, eye) - down * down, 0.0)) - 1.0 : high;
-    float thin = 0.75 * exp(-max(low, 0.0) / 0.0045) + 0.3 * exp(-max(low, 0.0) / 0.012) * smoothstep(0.0, 0.03, high);
+    // white where it is thick, blue above, and soon black
+    float thin = 0.85 * exp(-max(low, 0.0) / 0.0042) + 0.28 * exp(-max(low, 0.0) / mix(0.009, 0.013, smoothstep(0.01, 0.08, high)));
     glow = mix(glow, thin, close);
+    white = 0.6 * close * exp(-max(low, 0.0) / 0.003);
   }
   float day = smoothstep(-0.35, 0.45, dot(N, normalize(uLightDir)));
-  vec3 col = uAtm * uLightColor * glow * day * uAtmStrength;
+  vec3 col = mix(uAtm, vec3(max(uAtm.r, max(uAtm.g, uAtm.b))), white) * uLightColor * glow * day * uAtmStrength;
   gl_FragColor = vec4(col, 1.0);
   #include <logdepthbuf_fragment>
 }

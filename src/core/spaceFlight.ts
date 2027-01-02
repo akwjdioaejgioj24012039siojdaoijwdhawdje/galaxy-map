@@ -13,20 +13,25 @@ const smooth = (a: number, b: number, v: number): number => {
 /** Top speed near a world of radius `size`, `gap` above it, in lengths of the scene a second. You close in on it by the same share of the way
  *  each second, less and less near the ground, so that it grows all the time and nothing ever stops you. `way`: -1 straight down .. 1 straight up;
  *  `miss`: how far past its middle you are heading, in its radii. */
+/** the fastest it goes by itself, far from everything; for long ways there is the jump */
+export const CRUISE = 1.3;
 export function shipSpeed(gap: number, size: number, way = -1, miss = 0): number {
   const g = Math.max(0, gap / size);
-  const share = (0.85 + 0.85 * smooth(0.012, 0.4, g)) * (way < 0 ? 1 / Math.max(0.5, -way) : 1);
-  const free = way > 0 ? 1 + 2.5 * way + g : 1 + Math.min(60, Math.max(0, miss - 1.1) * smooth(0.1, 0.8, g));
-  return Math.min(7, size * Math.max(0.0025 + 0.01 * smooth(-0.12, 0.25, way), share * g * free));
+  const share = way < 0 ? 0.42 / Math.max(0.6, -way) : 0.34;
+  const free = way > 0 ? 1 + 0.6 * g : 1 + Math.min(40, Math.max(0, miss - 1.1) * smooth(0.1, 0.8, g));
+  return Math.min(CRUISE, size * Math.max(0.0025 + 0.003 * smooth(-0.12, 0.25, way), share * g * free));
 }
 
 /** How much a world's own up and down count for the ship: all near the ground, not at all far away. `gap` in its radii. */
 export const pullOf = (gap: number): number => 1 - smooth(0.06, 0.7, gap);
 /** How much the view levels itself with the world below: not out in space, all of it just above the air. */
 export const levelling = (gap: number): number => 1 - smooth(0.06, 0.6, gap);
-/** The steepest way down, as the sine of the angle: the horizon comes into the picture before the ground does. `low`: where the ground takes
- *  over, in radii; as long as that isn't `ready`, the ship flies on along the curve of the world instead of stopping. */
-export const steepest = (gap: number, low: number, ready: boolean): number => -1 + (ready ? 0.4 : 1.02) * (1 - smooth(low * 1.5, low * (ready ? 5 : 8), gap));
+/** The steepest way down, as the sine of the angle: the horizon comes into the picture before the ground does. `low`: where the ground takes over, in radii. */
+export const steepest = (gap: number, low: number): number => -1 + 0.28 * (1 - smooth(low * 1.5, low * 8, gap));
+/** How much of its way down the ship may go on with while the ground below isn't ready: less and less, so that it glides along above it, nose down. */
+export const waiting = (gap: number, low: number): number => smooth(low * 1.25, low * 5, gap);
+/** How fast the view turns level with the world ahead (rad/s, to the left). It starts far off and stays slow, so that the world never spins in front of you. */
+export const evening = (lean: number, gap: number): number => -clamp(lean * 1.1, -0.6, 0.6) * (1 - smooth(0.5, 2.6, gap));
 
 const X = new Vector3(1, 0, 0);
 const Y = new Vector3(0, 1, 0);
@@ -74,6 +79,57 @@ export function standing(up: Vector3, north: Vector3, lat: number, lon: number):
   const u = new Vector3(Math.cos(a) * Math.cos(o), Math.sin(a), -Math.cos(a) * Math.sin(o));
   const n = new Vector3(-Math.sin(a) * Math.cos(o), Math.cos(a), Math.sin(a) * Math.sin(o));
   return frame(up, north).multiply(frame(u, n).invert());
+}
+
+/** Where on its path (rad) a moon has to be, so that someone at home on it sees its star over the meridian `noon` (rad, east). `star`: toward the star, in the
+ *  plane of the path, where the moon stands at (cos, 0, sin) and keeps its middle to its planet. */
+export const moonAt = (star: Vector3, noon: number): number => Math.PI - Math.atan2(-star.z, star.x) + noon;
+
+/** How long it takes (s) to fly `way` lengths straight to a world of radius `size`, at a share `go` of what the ship can do. */
+export function flyingTime(way: number, size: number, go: number): number {
+  let t = 0;
+  let left = way - size;
+  const end = size * 0.5;
+  for (let i = 0; i < 60 && left > end; i++) {
+    const v = Math.max(1e-6, go * shipSpeed(left, size));
+    const dt = Math.max(0.2, (left - end) / v / 12);
+    left -= v * dt;
+    t += dt;
+  }
+  return t;
+}
+
+/** A way from `a` to `b` that starts off clear of the ball at `near` and goes round the other `balls`: a cubic curve, its two inner points. */
+export function wayRound(a: Vector3, b: Vector3, near: { at: Vector3; size: number } | null, balls: readonly { at: Vector3; size: number }[]): [Vector3, Vector3] {
+  const long = a.distanceTo(b);
+  const way = b.clone().sub(a).normalize();
+  const c1 = way.clone();
+  if (near) {
+    // not through the world you are at, but off over its edge
+    const up = a.clone().sub(near.at);
+    const edge = -Math.sqrt(Math.max(0, 1 - Math.min(1, (near.size * 1.08) / up.length()) ** 2)) + 0.12;
+    up.normalize();
+    const now = way.dot(up);
+    if (now < edge) {
+      const flat = way.clone().addScaledVector(up, -now);
+      if (flat.lengthSq() < 1e-6) flat.set(up.y, up.z, up.x).cross(up);
+      c1.copy(flat.normalize()).multiplyScalar(Math.sqrt(1 - Math.min(1, edge * edge))).addScaledVector(up, edge).normalize();
+    }
+  }
+  c1.multiplyScalar(long * 0.33).add(a);
+  const c2 = b.clone().addScaledVector(way, -long * 0.33);
+  for (const o of balls) {
+    const t = Math.max(0.02, Math.min(0.98, o.at.clone().sub(a).dot(way) / long));
+    const off = a.clone().addScaledVector(way, long * t).sub(o.at);
+    const d = off.length();
+    const room = o.size * 2.6;
+    if (d >= room) continue;
+    if (d < 1e-6 * long) off.set(way.z, 0.3, -way.x);
+    off.setLength((room - d) * Math.min(4, 1 / (3 * t * (1 - t))));
+    c1.add(off);
+    c2.add(off);
+  }
+  return [c1, c2];
 }
 
 /** How far below level the edge of a world lies, `high` radii above it (rad). */

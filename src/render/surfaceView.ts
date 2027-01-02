@@ -675,6 +675,8 @@ export class SurfaceView {
     this.sky.add(stars, airMesh);
     if (earth) this.sky.add(stationInSky(mat(STATION_V, STATION_F, { uniforms: { uSun: u.uSun, uHigh: this.stationHigh, uRight: { value: new Vector3() }, uBack: { value: new Vector3() } }, transparent: true, depthWrite: false, depthTest: false })));
 
+    this.flight = null; // the one over other land
+    this.tilt = 0;
     this.pole.set(0, 1, 0).applyQuaternion(l.body.getWorldQuaternion(new Quaternion())).normalize();
     if (l.guide?.sight) {
       // an invented world turns so that, when it's night, the galaxy stands over this place
@@ -1044,11 +1046,11 @@ export class SurfaceView {
       eye.copy(this.freeEye);
       this.turn.setFromEuler(new Euler(this.pitch, this.yaw, 0, 'YXZ'));
     } else if (this.aboard && this.seated) {
-      this.turn.setFromEuler(new Euler(flight.lookPitch, flight.lookYaw, flight.roll, 'YXZ'));
-      eye.set(0, 1.1, -2.6).applyQuaternion(new Quaternion().setFromEuler(new Euler(flight.pitch, flight.yaw, flight.roll, 'YXZ')));
+      this.turn.setFromEuler(new Euler(flight.lookPitch, flight.lookYaw, flight.roll + this.tilt, 'YXZ'));
+      eye.set(0, 1.1, -2.6).applyQuaternion(new Quaternion().setFromEuler(new Euler(flight.pitch, flight.yaw, flight.roll + this.tilt, 'YXZ')));
       eye.add(new Vector3(flight.x, flight.y, flight.z));
     } else if (this.aboard) {
-      this.turn.setFromEuler(new Euler(flight.lookPitch, flight.lookYaw, Math.sin(flight.roll) * 0.3, 'YXZ'));
+      this.turn.setFromEuler(new Euler(flight.lookPitch, flight.lookYaw, Math.sin(flight.roll) * 0.3 + this.tilt, 'YXZ'));
       const back = (21 + 9 * Math.min(1, flight.speed / 500)) * this.ship!.design.back;
       const ship = new Vector3(flight.x, flight.y + 3.6, flight.z);
       const behind = new Vector3(0, 0, 1).applyQuaternion(this.turn);
@@ -1078,6 +1080,10 @@ export class SurfaceView {
     for (const c of [this.camera, this.skyCamera]) {
       c.fov = w < h ? Math.min(100, this.fov * 1.25) : this.fov;
       c.aspect = w / Math.max(1, h);
+      // the sidebar covers the left side: the ship stays in the middle of what is free, as in space
+      const side = this.aboard && w > 720 && document.body.dataset.menus !== 'off' ? -134 : 0;
+      if (c === this.camera) this.aside += (side - this.aside) * (1 - Math.exp(-dt * 5));
+      c.setViewOffset(w, h, this.aside, 0, w, h);
       c.quaternion.copy(this.turn);
       c.updateProjectionMatrix();
     }
@@ -1120,7 +1126,7 @@ export class SurfaceView {
     const s = this.ship!;
     s.group.visible = true;
     s.group.position.set(flight.x, flight.y, flight.z);
-    s.group.rotation.set(flight.pitch, flight.yaw, flight.roll);
+    s.group.rotation.set(flight.pitch, flight.yaw, flight.roll + this.tilt);
     this.gear += ((flight.state === 'flying' && flight.height > 14 ? 0 : 1) - this.gear) * (1 - Math.exp(-dt * 3));
     const H = flight.ceiling;
     const rush = this.aboard ? smooth(0.25, 0.7, flight.speed / (H / 18) / s.design.speed) : 0;
@@ -1321,7 +1327,7 @@ export class SurfaceView {
       const e = camera.projectionMatrix.elements;
       const air = Math.min(1, 0.25 + 1.2 * (u.uVeil.value as number));
       post.sun = {
-        x: 0.5 + (0.5 * ahead.x * e[0]) / -ahead.z, y: 0.5 + (0.5 * ahead.y * e[5]) / -ahead.z,
+        x: 0.5 + (0.5 * ahead.x * e[0]) / -ahead.z - 0.5 * e[8], y: 0.5 + (0.5 * ahead.y * e[5]) / -ahead.z,
         strength: (u.uDim.value as number) * air * (0.45 + 0.55 * (1 - smooth(0.1, 0.5, sun.y))) * ((u.uClouds.value as number) > 0.98 ? 0.2 : 1),
       };
     }
@@ -1625,14 +1631,30 @@ export class SurfaceView {
 
   /** Matrix from scene directions to the walker's (x east, y up, -z north), at `hour` (radians of turning). */
   private frameAt(hour: number): Matrix4 {
-    const l = this.landing!;
-    const up = l.up.clone().normalize().applyAxisAngle(this.pole, hour);
+    const up = this.upHere().applyAxisAngle(this.pole, hour);
     const east = new Vector3().crossVectors(this.pole, up);
     if (east.lengthSq() < 1e-4) east.set(1, 0, 0).cross(up);
     east.normalize();
     const south = new Vector3().crossVectors(east, up);
     return new Matrix4().makeBasis(east, up, south).transpose();
   }
+
+  /** Which way is up where you are: on a round world it turns as you fly on, and the sun with it. */
+  private upHere(): Vector3 {
+    const up = this.landing!.up.clone().normalize();
+    const [f, patch] = [this.flight, this.round?.patch];
+    if (!f || !patch) return up;
+    const g = patch.geo(f.x, f.z);
+    const [a, b] = [(patch.at.lat * Math.PI) / 180, (g.lat * Math.PI) / 180];
+    return up.addScaledVector(this.pole, -Math.sin(a)).normalize().applyAxisAngle(this.pole, ((g.lon - patch.at.lon) * Math.PI) / 180).multiplyScalar(Math.cos(b)).addScaledVector(this.pole, Math.sin(b)).normalize();
+  }
+  /** The sky goes along with the way you have flown. */
+  private goAlong(): void {
+    const { flight: f, round } = this;
+    if (!f || !round || this.turning) return;
+    if (Math.hypot(f.x - this.skyAt.x, f.z - this.skyAt.y) > round.patch.r * 0.0012) this.turnSky();
+  }
+  private readonly skyAt = new Vector2();
 
   private toLocal(d: Vector3): Vector3 {
     return d.clone().transformDirection(this.frameOf);
@@ -1642,6 +1664,7 @@ export class SurfaceView {
   private turnSky(): void {
     const l = this.landing!;
     this.frameOf = this.frameAt(this.hour);
+    if (this.flight) this.skyAt.set(this.flight.x, this.flight.z);
     const sun = (this.u.uSun.value as Vector3).copy(this.toLocal(l.toStar));
     (this.u.uToScene.value as Matrix3).setFromMatrix4(this.frameOf.clone().transpose());
     const first = this.frameAt(0);
@@ -1805,27 +1828,52 @@ export class SurfaceView {
   }
   /** How the ship goes on once the ground is gone: where it is (straight up from the middle of the world) and how it points, in the
    *  directions of the scene, which side is up for it, and where that is on a real globe. */
-  get outbound(): { up: Vector3; way: Vector3; top: Vector3; north: Vector3; go: number; rolled: number; at: Geo | null; high: number; keys: readonly string[] } | null {
+  get outbound(): { up: Vector3; toStar: Vector3; /** in radii of this world a second */ speed: number; way: Vector3; top: Vector3; north: Vector3; go: number; rolled: number; at: Geo | null; high: number; keys: readonly string[] } | null {
     const f = this.flight;
     const l = this.landing;
     if (!f || !l) return null;
     const back = this.frameOf.clone().transpose();
-    const r = this.round?.patch.r ?? 0.5 / (this.u.uBend.value as number);
-    const up = new Vector3(f.x / r, 1, f.z / r).normalize();
-    // north and up here, not in the middle of this land
-    const turn = new Quaternion().setFromUnitVectors(new Vector3(0, 1, 0), up).multiply(new Quaternion().setFromEuler(new Euler(f.lookPitch, f.lookYaw, 0, 'YXZ')));
-    const out = (v: Vector3): Vector3 => v.transformDirection(back);
-    return { up: out(up.clone()), way: out(new Vector3(0, 0, -1).applyQuaternion(turn)), top: out(new Vector3(0, 1, 0).applyQuaternion(turn)), north: out(new Vector3(0, 0, -1).addScaledVector(up, up.z).normalize()), go: f.speed / f.topSpeed(f.ceiling), rolled: f.rolled, at: this.round?.geo(f.x, f.z) ?? null, high: f.height / r, keys: [...this.keys] };
-  }
-  /** In from space this moment: the ship points as it did out there, and goes on as fast. */
-  arrive(way: Vector3, speed: number, rolled: number, keys: Iterable<string>): void {
-    const f = this.flight!;
+    this.turnSky(); // north and up here, not in the middle of this land
+    back.copy(this.frameOf).transpose();
     const { r } = this;
-    const tip = new Quaternion().setFromUnitVectors(new Vector3(f.x / r, 1, f.z / r).normalize(), new Vector3(0, 1, 0));
-    const { yaw, pitch } = aimOf(this.toLocal(way).applyQuaternion(tip));
+    const turn = new Quaternion().setFromEuler(new Euler(f.lookPitch, f.lookYaw, this.tilt, 'YXZ'));
+    const out = (v: Vector3): Vector3 => v.transformDirection(back);
+    return { up: out(new Vector3(0, 1, 0)), toStar: l.toStar.clone().normalize(), speed: f.speed / r, way: out(new Vector3(0, 0, -1).applyQuaternion(turn)), top: out(new Vector3(0, 1, 0).applyQuaternion(turn)), north: out(new Vector3(0, 0, -1)), go: f.speed / f.topSpeed(f.ceiling), rolled: f.rolled, at: this.round?.geo(f.x, f.z) ?? null, high: f.height / r, keys: [...this.keys] };
+  }
+  /** This world has turned and moved on since its ground was made: sun, stars and moons stand as they do out there now. `body`: how its globe lies; `up`: for
+   *  ground that isn't round; `spots`: where its moons and neighbours are. */
+  face(body: Quaternion, toStar: Vector3, up: Vector3, spots: ReadonlyMap<string, Vector3>): void {
+    const l = this.landing;
+    if (!l) return;
+    const turn = body.clone().multiply(l.body.getWorldQuaternion(new Quaternion()).invert());
+    const globe = new Group();
+    globe.quaternion.copy(body);
+    globe.updateMatrixWorld();
+    const at = this.round?.patch.at;
+    const [a, o] = at ? [(at.lat * Math.PI) / 180, (at.lon * Math.PI) / 180] : [0, 0];
+    this.landing = { ...l, body: globe, toStar: toStar.clone(), up: at ? new Vector3(Math.cos(a) * Math.cos(o), Math.sin(a), -Math.cos(a) * Math.sin(o)).applyQuaternion(body) : up.clone() };
+    if (at) this.pole.set(0, 1, 0).applyQuaternion(body).normalize();
+    for (const [i, b] of this.bodies.entries()) {
+      const spot = b.fixed ? null : spots.get(l.sky[i]?.name);
+      if (spot) b.dir.copy(spot).normalize();
+      else if (b.fixed) b.dir.applyQuaternion(turn);
+    }
+    this.hour = 0;
+    this.turning = null;
+    this.turnSky();
+  }
+  /** how far the middle of the picture is moved for the sidebar, px */
+  private aside = 0;
+  /** what is left of how the view leaned out there; it goes away little by little */
+  private tilt = 0;
+  /** In from space this moment: the ship points as it did out there, and goes on as fast. */
+  arrive(way: Vector3, speed: number, rolled: number, keys: Iterable<string>, tilt = 0): void {
+    this.tilt = tilt;
+    const f = this.flight!;
+    const { yaw, pitch } = aimOf(this.toLocal(way));
     Object.assign(f, { yaw, lookYaw: yaw, pitch: Math.min(0, Math.max(-1.3, pitch)), rolled });
     f.lookPitch = f.pitch;
-    f.speed = Math.min(0.6 * f.height, Math.max(f.topSpeed() * 0.3, speed));
+    f.speed = Math.min((0.9 * f.height) / Math.max(0.45, -Math.sin(f.pitch)), Math.max(f.topSpeed() * 0.3, speed)); // it slows down little by little
     for (const k of keys) this.keys.add(k);
   }
   /** m from the middle of this world to its ground */
@@ -1852,6 +1900,10 @@ export class SurfaceView {
   /** Out into space: the ground stays as it is, out of sight, in case you turn round. */
   rest(): void {
     this.hush();
+  }
+  /** 0 at night, 1 by day */
+  get daylight(): number {
+    return smooth(-0.12, 0.25, (this.u.uSun.value as Vector3).y);
   }
   /** how far up the ship is, as a share of the air */
   get rising(): number {
@@ -1886,9 +1938,10 @@ export class SurfaceView {
     const f = this.flight!;
     f.resume(o.flight!, x, y, z);
     this.pos.set(x, this.floor(x, z), z);
-    // it stays the same time of day, however far you fly
-    const turn = ((this.round!.patch.at.lon - o.round!.patch.at.lon) * Math.PI) / 180;
-    this.hour = o.hour - turn;
+    // the sun stands where it stood: it has already come along on the way here
+    this.hour = o.hour;
+    this.tilt = o.tilt;
+    this.aside = o.aside;
     // and the moons stay where they stood
     this.bodies.forEach((b, i) => o.bodies[i] && b.dir.copy(o.bodies[i].dir));
     if (this.weather && o.weather) this.weather.resume(o.weather);
@@ -2069,6 +2122,8 @@ export class SurfaceView {
     const push = f.state === 'landing' ? 0.25 : Math.min(1, 0.12 + 0.45 * share + 0.25 * Math.max(0, go) + (boost ? 0.3 : 0) + 0.2 * on('Space', 'KeyJ'));
     this.throttle += (push - this.throttle) * (1 - Math.exp(-dt * 4));
     this.pos.set(f.x, this.floor(f.x, f.z), f.z);
+    this.goAlong();
+    this.tilt -= Math.max(-0.6 * dt, Math.min(0.6 * dt, this.tilt * (1 - Math.exp(-dt))));
     if (down) {
       this.climbOut();
       const by = this.landers?.near.find((l) => Math.hypot(l.x - f.x, l.z - f.z) < 90);
