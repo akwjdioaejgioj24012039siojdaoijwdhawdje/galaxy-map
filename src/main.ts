@@ -33,9 +33,10 @@ import type { MakeShow } from './render/showView';
 import { loadSolarMaps } from './render/solarMaps';
 import { galaxyBeside } from './render/andromeda';
 import { ANDROMEDA } from './gen/andromeda';
-import { andromedaShow, bigBangShow, cometShow, constellationShow, holesShow, kilonovaShow, LIGHT_PLANETS, lightShow, radioShow, sizesShow, tornShow, VOYAGE_MAPS, voyageShow } from './render/shows';
+import { agesShow, andromedaShow, bigBangShow, cometShow, constellationShow, holesShow, kilonovaShow, LIGHT_PLANETS, lightShow, radioShow, sizesShow, tornShow, VOYAGE_MAPS, voyageShow } from './render/shows';
 import { TourBar } from './ui/tourBar';
 import type { TourStop } from './data/tours';
+import { loadAges } from './data/ages';
 import { TimePanel } from './ui/timePanel';
 import { galaxyArrival } from './render/galaxyLayer';
 import { KIND_WORDS } from './data/galaxies';
@@ -375,7 +376,9 @@ async function watch(id: string): Promise<void> {
   if (kind === 'sizes') await loadSolarMaps(['Moon', 'Earth', 'Jupiter']);
   if (kind === 'voyager') await loadSolarMaps(VOYAGE_MAPS);
   if (kind === 'light') await loadSolarMaps(LIGHT_PLANETS);
+  const ages = kind === 'ages' ? (await Promise.all([loadAges(), loadSolarMaps(['Earth'])]))[0] : null;
   const makers: Record<string, () => MakeShow> = {
+    ages: () => agesShow(ages!),
     holes: () => holesShow(version),
     torn: () => tornShow(() => void app.local?.toRemnant(sgr)),
     kilonova: () => kilonovaShow,
@@ -392,7 +395,7 @@ async function watch(id: string): Promise<void> {
     web: () => void visit({ title: '', text: '', place: { kind: 'galaxy', id: 'milky-way', radii: 160_000, dir: [0.2, -0.5, 0.6] } }, () => true),
   });
   const [x, y, z] = sgr.pos;
-  const at = kind === 'torn' ? sgr.pos : kind === 'comet' || kind === 'light' || kind === 'sizes' || kind === 'voyager' ? ([0, 0, 0] as const) : ([x * 0.72, y * 0.72, z * 0.72] as const);
+  const at = kind === 'torn' ? sgr.pos : kind === 'ages' || kind === 'comet' || kind === 'light' || kind === 'sizes' || kind === 'voyager' ? ([0, 0, 0] as const) : ([x * 0.72, y * 0.72, z * 0.72] as const);
   await app.openShow(make, at);
   const s = app.local!.showView;
   s.onBang = () => sound.boom();

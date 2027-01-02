@@ -1,0 +1,5 @@
+{
+  "North America": [45, -100], "South America": [-10, -58], "Africa": [5, 20], "India": [21, 79], "Antarctica": [-80, 60], "Australia": [-25, 134], "Siberia": [63, 105], "Europe": [55, 30], "China": [32, 108], "Arabia": [23, 46], "Greenland": [72, -40], "Madagascar": [-19, 46.5],
+  "Mumbai": [19.08, 72.9], "Delhi": [28.61, 77.21], "Bengaluru": [12.97, 77.59], "Kolkata": [22.57, 88.36], "London": [51.51, -0.13], "Paris": [48.86, 2.35], "Berlin": [52.52, 13.4], "Rome": [41.9, 12.5], "Madrid": [40.42, -3.7], "Moscow": [55.76, 37.62], "Cairo": [30.04, 31.24], "Lagos": [6.6, 3.4], "Nairobi": [-1.29, 36.82], "Cape Town": [-33.92, 18.6], "Dubai": [25.1, 55.4], "Beijing": [39.9, 116.4], "Tokyo": [35.68, 139.7], "Singapore": [1.35, 103.82], "Sydney": [-33.87, 151.0], "New York": [40.8, -74.2], "Chicago": [41.88, -87.7], "Los Angeles": [34.05, -118.1], "Mexico City": [19.43, -99.13], "São Paulo": [-23.55, -46.63], "Buenos Aires": [-34.6, -58.5],
+  "_crater": [21.3, -89.6], "_traps": [66, 100], "_deccan": [19, 75]
+}

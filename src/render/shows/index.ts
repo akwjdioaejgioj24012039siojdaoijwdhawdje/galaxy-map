@@ -1,3 +1,4 @@
+export { agesShow } from './ages';
 export { andromedaShow } from './andromeda';
 export { bigBangShow } from './bigBang';
 export { cometShow } from './comet';

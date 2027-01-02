@@ -315,6 +315,16 @@ body[data-time] #intro, body:is([data-view='system'], [data-view='planet'], [dat
 .death .lead { min-height: 4.4em; }
 .death input[type='range'] { width: 100%; margin-top: 10px; accent-color: var(--text); }
 .death .actions { margin-top: 12px; }
+.death .run { flex-wrap: nowrap; align-items: center; gap: 12px; }
+.death .run button { flex: none; }
+.death .run input[type='range'] { flex: 1; min-width: 60px; margin: 0; }
+@media (max-width: 760px), (max-height: 480px) {
+  .death .of-star { display: none; }
+  .death .lead { min-height: 0; }
+  .death .actions { margin-top: 8px; }
+  .death .show-jumps { flex-wrap: nowrap; overflow-x: auto; margin: 4px 0 10px; }
+  .death .show-jumps button { flex: none; }
+}
 
 /* guided tours */
 #tour { left: calc(50% + var(--side) / 2); bottom: 14px; z-index: 3; transform: translateX(-50%); width: min(500px, calc(100vw - var(--side) - 28px)); padding: 12px 14px; border-radius: 10px; background: var(--slip); animation: appear 0.4s ease both; }
@@ -372,6 +382,11 @@ body[data-photo] .sites, body[data-view='surface'] .sites, body[data-menus='off'
 .show-choices button { padding: 5px 10px; border: 0; border-radius: 8px; background: var(--raised); text-align: left; }
 .show-choices button:hover { background: rgba(255, 255, 255, 0.17); }
 .show-choices [aria-pressed] { background: var(--text); color: #161719; }
+.show-jumps { display: flex; flex-wrap: wrap; gap: 4px; margin: 8px 0 14px; }
+.show-jumps button, .planet-panel select { padding: 5px 10px; border: 0; border-radius: 8px; background: var(--raised); color: inherit; font: inherit; }
+.show-jumps button:hover, .planet-panel select:hover { background: rgba(255, 255, 255, 0.17); }
+.planet-panel select { width: 100%; margin-top: 8px; }
+.planet-panel select option { background: #1c1d20; color: var(--text); }
 .ride-map { margin: 18px 0 0; }
 .ride-map canvas { display: block; width: 100%; height: 190px; }
 .ride-map figcaption { margin-top: 6px; color: var(--quiet); font-size: 13px; }

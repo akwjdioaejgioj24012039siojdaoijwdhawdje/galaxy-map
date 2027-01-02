@@ -39,8 +39,8 @@ export interface Show {
   /** It doesn't play until told to; this is on the button. */
   waits?: string;
   onStart?(): void;
-  /** set by the view: go to that second, and hold there */
-  onSeek?: (t: number) => void;
+  /** set by the view: go to that second, and hold there or play on */
+  onSeek?: (t: number, play?: boolean) => void;
   /** seconds in which the zoom goes back to the show's own distance */
   settle?: number;
   /** something extra for the panel, kept up to date by `frame` */
@@ -107,8 +107,9 @@ export class ShowView implements CloseUp {
     this.show = s;
     this.playing = !s.waits;
     this.waiting = !!s.waits;
-    s.onSeek = (t) => {
-      this.playing = this.waiting = false;
+    s.onSeek = (t, play = false) => {
+      this.playing = play;
+      this.waiting = false;
       this.go(t);
     };
     this.slider.max = String(s.seconds);
@@ -185,8 +186,8 @@ export class ShowView implements CloseUp {
     this.shown = -1;
     const back = el('button', 'back', 'Back to the galaxy');
     back.addEventListener('click', this.onBack);
-    const actions = el('div', 'actions');
-    actions.append(this.play, ...(s.actions ?? []));
+    const actions = el('div', 'actions run');
+    actions.append(this.play, this.slider, ...(s.actions ?? []));
     this.after.replaceChildren(
       ...(s.after ?? []).map((a) => {
         const b = el('button', '', a.label);
@@ -202,7 +203,7 @@ export class ShowView implements CloseUp {
       choices.append(b);
     }
     this.panel.replaceChildren(
-      back, el('p', 'of-star', s.name), this.title, ...(s.clock ? [this.clock] : []), this.text, actions, this.slider, this.after,
+      back, el('p', 'of-star', s.name), this.title, ...(s.clock ? [this.clock] : []), this.text, actions, this.after,
       ...(s.extra ? [s.extra] : []), ...(s.facts ? factNodes(s.facts) : []), ...(s.choices ? [el('h3', '', 'Watch another one'), choices] : []), ...s.notes.map((n) => el('p', 'note', n)),
     );
     this.panel.scrollTop = 0;
