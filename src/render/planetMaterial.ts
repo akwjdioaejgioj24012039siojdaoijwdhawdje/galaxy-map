@@ -513,6 +513,7 @@ float relief(vec3 o, vec3 sun, float here, float east, float north) {
 
 /** What the maps are too coarse for: finer and finer noise, each step coming in as the camera gets near enough to see it. */
 const CLOSE_GLSL = /* glsl */ `
+uniform float uGrain; // how many sizes of it there are
 // .xyz: which way it rises, the same for every step; .w: how high
 vec4 snoiseG(vec3 v) {
   const vec2 C = vec2(1.0 / 6.0, 1.0 / 3.0);
@@ -557,11 +558,11 @@ vec4 snoiseG(vec3 v) {
   vec3 grad = -8.0 * (t.x * x0 + t.y * x1 + t.z * x2 + t.w * x3) + m4.x * p0 + m4.y * p1 + m4.z * p2 + m4.w * p3;
   return 42.0 * vec4(grad, dot(m4, along));
 }
-vec4 closeUp(vec3 o, float from, float px) {
+vec4 closeUp(vec3 o, float from, float px, float most) {
   vec4 s = vec4(0.0);
   float a = 0.5, f = from;
   for (int i = 0; i < 6; i++) {
-    if (i > 3 && uDetail < 0.9) break; // phones
+    if (float(i) >= min(most, uGrain) || (i > 3 && uDetail < 0.9)) break; // phones
     float seen = 1.0 - smoothstep(0.15, 0.45, f * px);
     if (seen <= 0.0) break;
     s += a * seen * snoiseG(o * f + float(i) * 3.7);
@@ -670,8 +671,8 @@ void main() {
       vec3 g = vec3(o.x * 0.5, o.y * 2.2, o.z * 0.5);
       vec3 slow = vec3(snoise(g * 9.0), snoise(g.zxy * 9.0 + 4.0), snoise(g.yzx * 9.0 + 8.0));
       float near_ = 1.0 - smoothstep(0.0012, 0.007, px);
-      float eddy = closeUp(g + slow * 0.05, 14.0, px * 2.0).w, other = closeUp(g.zxy + slow * 0.05 + 9.0, 17.0, px * 2.0).w;
-      vec4 thread = closeUp(g * vec3(0.6, 1.8, 0.6) + vec3(eddy, other, -eddy) * 0.06, 30.0, px * 2.6);
+      float eddy = closeUp(g + slow * 0.05, 14.0, px * 2.0, 6.0).w, other = closeUp(g.zxy + slow * 0.05 + 9.0, 17.0, px * 2.0, 4.0).w;
+      vec4 thread = closeUp(g * vec3(0.6, 1.8, 0.6) + vec3(eddy, other, -eddy) * 0.06, 30.0, px * 2.6, 6.0);
       muv += vec2(eddy * 0.010, other * 0.0042) * near_;
       gas = (0.16 * eddy + 0.2 * thread.w) * near_ * min(1.0, uBandContrast * 1.3);
       rise = 0.06 * thread.xyz * near_ * min(1.0, uBandContrast * 1.3);
@@ -686,7 +687,9 @@ void main() {
     icy = uMode == 0 ? smoothstep(0.62, 0.9, dot(col, LUM)) * smoothstep(-0.02, 0.04, col.b - col.r + 0.03) : 0.0;
     if (uMode == 0) {
       vec3 bent = o + 0.0007 * snoiseG(o * 17.0 + uSeedOff).xyz; // or the noise would show as even spots
-      vec4 ground = uDetail > 0.5 ? closeUp(bent, 48.0, px) : vec4(0.0);
+      // satellites have seen the real Earth: there it only breaks up the blur
+      bool real = uUseMap > 1.5;
+      vec4 ground = uDetail > 0.5 ? closeUp(bent, real ? 90.0 : 48.0, px, real ? 3.0 : 6.0) : vec4(0.0);
       float fine = ground.w;
       if (uUseMap > 1.5) {
         // a coast that is a blur on the map becomes a line with bays and capes
@@ -698,11 +701,11 @@ void main() {
         col = mix(col, vec3(0.02, 0.055, 0.13), clamp(wet - was, 0.0, 1.0) * crisp);
         col = mix(col, vec3(0.16, 0.17, 0.09), clamp(was - wet, 0.0, 1.0) * crisp * 0.8);
       }
-      float patchy = uDetail > 0.5 ? closeUp(bent.zxy + 5.0, 21.0, px).w : 0.0;
-      col *= 1.0 + (0.22 * fine + 0.2 * patchy) * (1.0 - wet) * (uCraters > 0.0 ? 0.5 : 1.0);
-      col = mix(col, col * vec3(1.08, 1.0, 0.88), clamp(patchy * 1.6, -0.7, 0.7) * (uUseMap > 1.5 ? 1.0 - wet : 0.3));
+      float patchy = uDetail > 0.5 ? closeUp(bent.zxy + 5.0, 21.0, px, real ? 2.0 : 6.0).w : 0.0;
+      col *= 1.0 + (0.22 * fine + 0.2 * patchy) * (real ? 0.4 : 1.0) * (1.0 - wet) * (uCraters > 0.0 ? 0.5 : 1.0);
+      col = mix(col, col * vec3(1.08, 1.0, 0.88), clamp(patchy * 1.6, -0.7, 0.7) * (real ? 0.35 * (1.0 - wet) : 0.3));
       // the maps carry their own shading, so only the fine grain is lit
-      rise = (uCraters > 0.0 ? 0.05 : 0.16) * ground.xyz * (1.0 - wet);
+      rise = (uCraters > 0.0 ? 0.05 : real ? 0.045 : 0.16) * ground.xyz * (1.0 - wet);
       if (uCraters > 0.0 && uDetail > 0.5) {
         for (int i = 0; i < 4; i++) {
           if (i > 1 && uDetail < 0.9) break;
@@ -787,8 +790,8 @@ void main() {
       col *= 1.0 - 0.6 * crack;
     }
     if (uDetail > 0.5) {
-      vec4 near_ = closeUp(o + 0.02 * q, 34.0, px);
-      float blot = closeUp(o.yzx + 3.0, 21.0, px).w;
+      vec4 near_ = closeUp(o + 0.02 * q, 34.0, px, 6.0);
+      float blot = closeUp(o.yzx + 3.0, 21.0, px, 4.0).w;
       hl += 0.03 * near_.w;
       rise = 0.16 * near_.xyz;
       col *= 1.0 + 0.2 * near_.w + 0.16 * blot;
@@ -885,8 +888,8 @@ void main() {
   if (uUseMap > 1.5) {
     // the lights of cities, as satellites saw them; clouds drift by above
     float town = texture2D(uCloudsWater, vMapUv).b;
-    float grainy = uDetail > 0.5 ? closeUp(o.yzx, 190.0, px).w : 0.0;
     float late = 1.0 - smoothstep(-0.14, 0.04, ndl0);
+    float grainy = uDetail > 0.5 && town * late > 0.004 ? closeUp(o.yzx, 190.0, px, 4.0).w : 0.0;
     lit += col * vec3(0.022, 0.03, 0.05) * late; // by the light of the Moon
     // from low down a town is not one bright patch: streets and districts with the dark land between them
     float towns = 1.0, low = (1.0 - smoothstep(0.00008, 0.0006, px)) * step(0.01, town * late);
@@ -978,31 +981,36 @@ void main() {
   float slope = 0.0;
   float px = length(fwidth(o));
   vec4 heap = vec4(0.0);
-  if (uDetail > 0.5) {
-    vec3 pull = vec3(snoise(o * 31.0), snoise(o.zxy * 31.0), snoise(o.yzx * 31.0)) * 0.006;
-    heap = closeUp(o + pull, 48.0, px);
-  }
-  vec3 p = o * 2.4 + uSeedOff.yzx * 1.7;
-  // latitude-dependent drift and swirls
-  vec3 w = vec3(fbm(p + vec3(uTime * 0.01, 0.0, 0.0), 3), fbm(p + vec3(4.1, 2.2, uTime * 0.008), 3), 0.0);
-  float c = fbm(vec3(p.x, p.y * 1.8, p.z) + 0.7 * vec3(w.x, w.y, w.x * w.y), uDetail > 0.5 ? 6 : 4);
-  float streak = fbm(vec3(o.x * 3.0, o.y * 18.0, o.z * 3.0) + uSeedOff, 3);
-  float thr = (0.5 - uCover) * 0.55;
-  float a = smoothstep(thr, thr + 0.28, c + 0.15 * streak + 0.3 * heap.w) * 0.92;
+  float c, a;
   if (uUseMap > 1.5) {
     c = texture2D(uCloudsWater, vMapUv).r;
-    // from close by the blur of the map breaks up into heaps and threads with gaps between them
+    vec2 by = vec2(texture2D(uCloudsWater, vMapUv + vec2(0.0012, 0.0)).r, texture2D(uCloudsWater, vMapUv + vec2(0.0, 0.0024)).r);
+    if (c < 0.03) discard; // clear sky
+    slope = 0.9 * relief(o, vSun, c, by.x, by.y);
+    if (uDetail > 0.5) heap = closeUp(o + 0.0035 * snoiseG(o * 31.0).xyz, 60.0, px, 4.0);
+    // from close by the blur of the map breaks up into heaps with gaps between them
     float crisp = uDetail * (1.0 - smoothstep(0.0008, 0.004, px));
-    c += heap.w * (0.25 + 0.55 * crisp) * smoothstep(0.02, 0.3, c);
-    a = smoothstep(mix(0.08, 0.2, crisp), mix(0.85, 0.62, crisp), c) * 0.95;
-    slope = 0.9 * relief(o, vSun, c, texture2D(uCloudsWater, vMapUv + vec2(0.0012, 0.0)).r, texture2D(uCloudsWater, vMapUv + vec2(0.0, 0.0024)).r);
+    c += heap.w * (0.2 + 0.35 * crisp) * smoothstep(0.03, 0.3, c);
+    a = smoothstep(mix(0.08, 0.17, crisp), mix(0.85, 0.68, crisp), c) * 0.95;
+  } else {
+    if (uDetail > 0.5) {
+      vec3 pull = vec3(snoise(o * 31.0), snoise(o.zxy * 31.0), snoise(o.yzx * 31.0)) * 0.006;
+      heap = closeUp(o + pull, 48.0, px, 6.0);
+    }
+    vec3 p = o * 2.4 + uSeedOff.yzx * 1.7;
+    // latitude-dependent drift and swirls
+    vec3 w = vec3(fbm(p + vec3(uTime * 0.01, 0.0, 0.0), 3), fbm(p + vec3(4.1, 2.2, uTime * 0.008), 3), 0.0);
+    c = fbm(vec3(p.x, p.y * 1.8, p.z) + 0.7 * vec3(w.x, w.y, w.x * w.y), uDetail > 0.5 ? 6 : 4);
+    float streak = fbm(vec3(o.x * 3.0, o.y * 18.0, o.z * 3.0) + uSeedOff, 3);
+    float thr = (0.5 - uCover) * 0.55;
+    a = smoothstep(thr, thr + 0.28, c + 0.15 * streak + 0.3 * heap.w) * 0.92;
   }
   if (uCover >= 0.99) a = 0.92 + 0.08 * c;
   vec3 N = normalize(vNormalW);
   vec3 L = normalize(uLightDir);
   vec3 V = normalize(cameraPosition - vPosW);
   float ndl = dot(N, L);
-  slope += 0.4 * facing(heap.xyz, o, vSun) * smoothstep(0.1, 0.5, c);
+  slope += (uUseMap > 1.5 ? 0.2 : 0.4) * facing(heap.xyz, o, vSun) * smoothstep(0.1, 0.5, c);
   float diff = clamp((ndl + 0.1) / 1.1, 0.0, 1.0);
   diff *= 1.0 + clamp(slope, -0.5, 0.35) * (1.0 - 0.6 * smoothstep(0.2, 0.9, ndl));
   float shade = 0.8 + 0.2 * c;
@@ -1115,12 +1123,16 @@ function seedOffset(seed: number): Vector3 {
 const v3 = (c: RGB): Color => new Color(c[0], c[1], c[2]);
 
 /** Light uniforms shared by every layer of one planet. */
+/** How many sizes of fine grain planets show: one setting for all, fewer on a slow machine. */
+export const GRAIN = { value: 4 };
+
 export function lightUniforms(seed: number): Uniforms {
   return {
     uLightDir: { value: new Vector3(1, 0.2, 0.4).normalize() },
     uLightColor: { value: new Color(1, 1, 1) },
     uTime: { value: 0 },
     uSeedOff: { value: seedOffset(seed) },
+    uGrain: GRAIN,
   };
 }
 

@@ -38,6 +38,7 @@
         <details>
           <summary>About the map</summary>
           <div class="about">
+            <p>Drawing speed: <span id="fps">measuring</span><label class="check"><input id="speed-on" type="checkbox"> Keep showing it in the corner</label></p>
             <p id="install" hidden><button type="button">Put it on your home screen</button> It then opens like an app, without the browser around it.</p>
             <p>Near the Sun, every star is real. Farther out, surveys can’t see most stars, so a model of the Milky Way fills them in. Those are called invented here. The faintest specks of light are only a backdrop and can’t be selected.</p>
             <p>Black holes, nebulae and clusters are real and in their real places. Up close, their finer detail is invented.</p>
@@ -52,7 +53,6 @@
             <p>Colours come from real measurements, but they are stronger here than your eyes would see them.</p>
             <p>Values that say “about” or “probably” are estimates.</p>
             <p>Stars: <a href="https://www.cosmos.esa.int/gaia">ESA/Gaia/DPAC</a> and <a href="https://github.com/astronexus/HYG-Database">HYG</a> (CC BY-SA 4.0). Galaxies: <a href="https://github.com/mattiaverga/OpenNGC">OpenNGC</a> (CC BY-SA 4.0), <a href="https://data.desi.lbl.gov/doc/">DESI DR1</a> (CC BY 4.0) and <a href="https://www.sdss.org/">SDSS</a>. Planets: <a href="https://github.com/OpenExoplanetCatalogue/open_exoplanet_catalogue">Open Exoplanet Catalogue</a>. Maps of the planets and our Moon: <a href="https://www.solarsystemscope.com/textures">Solar System Scope</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, adapted). Maps of Pluto, Ceres, Vesta and the other moons: <a href="https://astrogeology.usgs.gov/">USGS Astrogeology</a>. Satellites: <a href="https://celestrak.org/">CelesTrak</a>. Far spacecraft: <a href="https://www.heavens-above.com/">Heavens-Above</a>. Collisions: LIGO, Virgo and KAGRA. Real places on Earth: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> and <a href="https://overturemaps.org/">Overture Maps</a> (ODbL), heights from <a href="https://registry.opendata.aws/terrain-tiles/">Terrain Tiles</a>, pictures with modified Copernicus Sentinel data. The Earth to fly over: <a href="https://www.naturalearthdata.com/">Natural Earth</a> and NASA Blue Marble.</p>
-            <p>Drawing speed: <span id="fps">measuring</span></p>
           </div>
         </details>
       </footer>
@@ -61,6 +61,7 @@
     <section id="tour" class="hud" aria-label="Guided tour" hidden></section>
     <div id="note" class="hud" role="status" hidden></div>
     <div id="hint" role="status"></div>
+    <div id="speed" hidden></div>
     <div id="intro" class="hud" hidden>
       <span>You’re at the Sun, facing the centre of the galaxy. <span id="intro-how">Drag to look, scroll to zoom (keep going to reach the planets), WASD to fly (hold Shift to go faster), J and K to climb and dive, Q and E to roll. Click any star to select it.</span></span>
       <button type="button" class="close" aria-label="Dismiss">&times;</button>

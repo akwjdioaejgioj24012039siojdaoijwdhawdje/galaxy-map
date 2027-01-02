@@ -77,6 +77,7 @@ import { HeightField, LEVELS, TileField } from './terrain';
 import { EarthField, earthTerrain } from './earthField';
 import { GlobeField, globeTerrain } from './globeField';
 import { FAR_TOWNS, live, onlyLive, type LiveMap } from '../live/liveMap';
+import { breath, drawAhead } from './readiness';
 import { LiveTowns } from '../live/liveTowns';
 import { lookOf } from '../live/lands';
 import { bearing, distance, type EarthMap, type Geo, placesNear, type Patch } from '../data/earth';
@@ -855,45 +856,20 @@ export class SurfaceView {
   async warm(): Promise<void> {
     const r = this.renderer;
     const land = this.landing;
-    const next = (): Promise<void> => new Promise((done) => {
-      const t = setTimeout(done, 60);
-      requestAnimationFrame(() => (clearTimeout(t), setTimeout(done)));
-    });
     const pictures = new Set<Texture>();
     for (const { value: v } of Object.values({ ...this.u, ...this.city?.uniforms })) if (v instanceof Texture && !v.isRenderTargetTexture && !(v instanceof DepthTexture) && v.image) pictures.add(v);
     for (const t of pictures) {
       r.initTexture(t);
       if (((t.image as { width?: number }).width ?? 0) < 900) continue;
-      await next();
+      await breath();
       if (this.landing !== land) return;
     }
-    const all: Mesh[] = [];
-    this.scene.traverseVisible((o) => void ((o as Mesh).isMesh && all.push(o as Mesh)));
-    const tiny = new WebGLRenderTarget(4, 4);
-    const shown = all.map((m) => m.frustumCulled);
-    try {
-      for (let i = 0; i < all.length; ) {
-        for (const m of all) m.visible = false;
-        for (let bytes = 0; i < all.length && bytes < 1.5e6; i++) {
-          const g = all[i].geometry;
-          for (const a of [g.index, ...Object.values(g.attributes)]) bytes += (a as BufferAttribute | null)?.array?.byteLength ?? 0;
-          all[i].visible = true;
-          all[i].frustumCulled = false;
-        }
-        const into = r.getRenderTarget();
-        r.setRenderTarget(tiny);
-        r.render(this.scene, this.camera);
-        r.setRenderTarget(into);
-        // nothing may stay hidden while others have their turn: the land may be shown or taken down meanwhile
-        all.forEach((m, k) => ([m.visible, m.frustumCulled] = [true, shown[k]]));
-        await next();
-        if (this.landing !== land) return;
-      }
-      this.castShadows();
-      await next();
-    } finally {
-      tiny.dispose();
-    }
+    await drawAhead(r, this.scene, this.camera, () => this.landing === land);
+    if (this.landing !== land) return;
+    await drawAhead(r, this.sky, this.skyCamera, () => this.landing === land);
+    if (this.landing !== land) return;
+    this.castShadows();
+    await breath();
   }
 
   /** How far round you things throw sharp shadows: farther from higher up, or they would only come on shortly before you land. */

@@ -69,6 +69,7 @@ import { loadGlobe } from '../data/globe';
 import { GLOBES, type GlobeName } from '../live/globes';
 import { liveGlobe } from '../live/liveMap';
 import { earthMap, loadEarth, Patch, type Geo } from '../data/earth';
+import { drawAhead } from './readiness';
 import { live } from '../live/liveMap';
 import { EarthFlight } from './earthFlight';
 import { GO_AWAY, isBarred } from '../gen/hidden';
@@ -312,10 +313,12 @@ export interface LocalViewHost {
   post: Post;
   /** the stars around a place (pc), as points of light on what is being drawn; `off`: how far from it the eye is (pc),
    *  `haze`: how bright the Milky Way's glow is, 0..1 */
-  paintSky(camera: PerspectiveCamera, at: Vector3, off: Vector3, haze: number, gain?: number): void;
+  paintSky(camera: PerspectiveCamera, at: Vector3, off: Vector3, haze: number, gain?: number, flying?: boolean): void;
   /** ask for the stars around a place (pc), then a picture of the sky from there */
   loadSky(at: Vector3): void;
   skyFrom(at: Vector3): CubeTexture;
+  /** the same ahead of time, a little in each picture */
+  skyReady(at: Vector3): Promise<void>;
   /** what to point out in that sky */
   guide(at: Vector3): SkyGuide | null;
 }
@@ -656,10 +659,13 @@ export class SystemView {
   private readySpace(): Promise<void> {
     return (this.spaceReady ??= (async () => {
       const s = this.slots[this.selected];
-      await this.warm(this.ship.ready());
       if (s?.obj instanceof PlanetObject) s.obj.refine();
+      await this.warm(this.ship.ready());
+      await drawAhead(this.host.renderer, this.ship.ready(), this.camera);
       if (s?.moons.length) await this.nearMoons.show(s.p.name, s.moons, this.lightCol, (n) => this.loadMaps(n), (o) => this.warm(o));
-      if (this.model?.solar) void this.fillSky();
+      if (this.model?.solar) await this.fillSky();
+      await this.warm(this.scene);
+      await drawAhead(this.host.renderer, this.scene, this.camera, () => this.mode === 'surface');
     })().catch((err) => console.error('space is not ready', err)));
   }
 
@@ -747,6 +753,7 @@ export class SystemView {
     if (!s) return;
     this.busy = true;
     try {
+      await this.host.skyReady(this.site);
       await this.warm(this.ship.ready());
     } finally {
       this.busy = false;
@@ -878,6 +885,7 @@ export class SystemView {
       const found = await this.ground(s, moon, here, up, toStar, { from: this.worldOf(s, moon) ? at : undefined, byShip: true, wait: 3500 });
       if (this.down !== d || !this.ship.on) return;
       this.host.loadSky(this.site);
+      await this.host.skyReady(this.site);
       const next = (this.otherLand ??= new SurfaceView(this.host.renderer, this.host.canvas, () => this.back()));
       const { p } = s;
       const au = p.small ? Math.hypot(...smallBodyAt(p.small, this.simDays)) : p.orbitKnown ? p.drawA : null;
@@ -1701,6 +1709,7 @@ export class SystemView {
       const up = this.camera.position.clone().normalize();
       const { earth, globe, sky } = await this.ground(s, this.selectedMoon, seen, up, toStar, { from, place, city, byShip });
       this.host.loadSky(this.site);
+      await this.host.skyReady(this.site);
       c.enabled = false;
       if (!fromGround) {
         const down = c.flyTo(new Vector3(), this.planetView.minDistance, 1100, up.clone().negate());
@@ -1834,6 +1843,11 @@ export class SystemView {
     }
     if (this.active) {
       this.draw(dt);
+      if (dt > 0 && !this.busy && !this.skyComing && (this.mode === 'system' || this.mode === 'planet')) {
+        // while you look round, one picture of the sky serves for all of it
+        this.skyComing = true;
+        void this.host.skyReady(this.site).finally(() => (this.skyComing = false));
+      }
       if (dt > 0 && !this.busy && this.mode === 'surface') {
         this.voyage.update(this.size2.x, this.size2.y);
         if (this.surface.rising > 0.4) void this.readySpace();
@@ -1842,6 +1856,7 @@ export class SystemView {
     else this.host.drawGalaxy();
   }
 
+  private skyComing = false;
   /** a change of view that a zoom has led to; it is made between two pictures */
   private queued: (() => void) | null = null;
 
@@ -1994,7 +2009,7 @@ export class SystemView {
   private onSky(haze: number, draw: () => void, off = ORIGIN, eye = this.camera, gain = 1): void {
     const r = this.host.renderer;
     r.clear();
-    this.host.paintSky(eye, this.site, off, haze, gain);
+    this.host.paintSky(eye, this.site, off, haze, gain, this.flying);
     const auto = r.autoClear;
     r.autoClear = false;
     try {

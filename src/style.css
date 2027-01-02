@@ -198,10 +198,10 @@ body:has(#note:not([hidden])) #intro { display: none; }
 .sys-hover-ring.selected { border: 2.5px solid var(--pick); box-shadow: 0 0 14px rgba(255, 198, 92, 0.45); }
 
 /* which parts show in which view */
-body[data-view='system'] :is(#top, #info, #labels, #legend, #intro),
-body[data-view='planet'] :is(#top, #info, #labels, #legend, #intro),
+body[data-view='system'] :is(#top, #info, #labels, #legend > span, #intro),
+body[data-view='planet'] :is(#top, #info, #labels, #legend > span, #intro),
 body[data-view='planet'] .system-only { display: none; }
-body:is([data-view='object'], [data-view='surface']) :is(#top, #info, #labels, #legend, #intro) { display: none; }
+body:is([data-view='object'], [data-view='surface']) :is(#top, #info, #labels, #legend > span, #intro) { display: none; }
 /* a still of the view being left, melting into the new one */
 .still { position: fixed; inset: 0; pointer-events: none; }
 .sys-ui, .planet-panel { animation: appear 0.45s ease both; }
@@ -540,3 +540,6 @@ body[data-battle] .sys-label { display: none !important; }
 #away { position: fixed; inset: 0; z-index: 9; display: grid; place-items: center; padding: 24px; text-align: center; pointer-events: none; font-size: clamp(30px, 7vw, 68px); font-weight: 700; line-height: 1.1; color: #fff; text-shadow: 0 0 24px rgba(0, 0, 0, 0.9), 0 2px 4px #000; background: radial-gradient(circle, rgba(20, 0, 0, 0.15) 20%, rgba(90, 6, 2, 0.75)); opacity: 0; animation: away 3.6s ease-out; }
 @keyframes away { 0% { opacity: 0; } 4% { opacity: 1; transform: scale(1.05); } 9% { transform: none; } 72% { opacity: 1; } 100% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { @keyframes away { 0%, 100% { opacity: 0; } 20%, 80% { opacity: 1; } } }
+
+#speed { position: fixed; z-index: 4; right: 8px; bottom: 6px; padding: 2px 7px; border-radius: 6px; background: rgba(16, 17, 19, 0.72); color: var(--quiet); font-size: 12px; font-variant-numeric: tabular-nums; pointer-events: none; }
+.about .check { display: flex; align-items: center; gap: 7px; margin-top: 6px; }

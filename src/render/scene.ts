@@ -21,6 +21,8 @@ import type { DyingStar } from './deathView';
 import type { MakeShow } from './showView';
 import { Post } from './post';
 import { pickBrightest } from '../core/brightest';
+import { breath } from './readiness';
+import { GRAIN } from './planetMaterial';
 import { AdaptiveQuality, BRIGHT_SHARE, pixelRatio, starCeiling } from './quality';
 import { StarField } from './starField';
 import { driftOf, setYears, starAt, storeSpeed } from '../core/time';
@@ -61,6 +63,8 @@ const FOV = 60;
 const FAR = 4e10;
 
 /** Owns renderer, scene, camera, controls and the real-star layer. */
+const placeOf = (at: Vector3): string => at.toArray().map((v) => v.toPrecision(7)).join();
+
 export class App {
   readonly renderer: WebGLRenderer;
   readonly scene = new Scene();
@@ -94,7 +98,7 @@ export class App {
   onFrame: ((camera: PerspectiveCamera, width: number, height: number) => void) | null = null;
   /** System / planet view (created on first use); while it is active the galaxy is not drawn. */
   local: SystemView | null = null;
-  private readonly quality = new AdaptiveQuality(starCeiling());
+  private readonly quality = new AdaptiveQuality(starCeiling(), 'stars');
   private hygCount = 0;
   private field: StarField | null = null;
   private readonly post: Post;
@@ -132,6 +136,8 @@ export class App {
 
   constructor(private readonly el: AppElements) {
     this.renderer = new WebGLRenderer({ canvas: el.canvas, antialias: false, powerPreference: 'high-performance', logarithmicDepthBuffer: true });
+    // asking after mistakes makes the page wait for each shader in turn
+    this.renderer.debug.checkShaderErrors = import.meta.env.DEV;
     this.renderer.setClearColor(0x000000, 1);
     this.post = new Post(this.renderer);
     // from 20 AU to the farthest quasars; log depth keeps precision across the range
@@ -477,7 +483,7 @@ export class App {
   onLocal: ((v: SystemView) => void) | null = null;
   private localView(): SystemView {
     if (this.local) return this.local;
-    const v = (this.local = new SystemView({ renderer: this.renderer, canvas: this.el.canvas, galaxyControls: this.controls, drawGalaxy: this.drawGalaxy, share: () => this.quality.current.growth, post: this.post, skyFrom: this.skyFrom, guide: (at) => (this.hyg && this.hygNames ? nightSky([at.x, at.y, at.z], this.hyg, this.hygNames) : null), loadSky: this.loadSky, paintSky: this.paintSky }));
+    const v = (this.local = new SystemView({ renderer: this.renderer, canvas: this.el.canvas, galaxyControls: this.controls, drawGalaxy: this.drawGalaxy, share: () => this.worlds.current.growth, post: this.post, skyFrom: this.skyFrom, guide: (at) => (this.hyg && this.hygNames ? nightSky([at.x, at.y, at.z], this.hyg, this.hygNames) : null), loadSky: this.loadSky, skyReady: this.skyReady, paintSky: this.paintSky }));
     this.onLocal?.(v);
     return v;
   }
@@ -564,10 +570,12 @@ export class App {
   }
 
   private walking = false;
-  private readonly ground = new AdaptiveQuality(starCeiling());
+  private readonly ground = new AdaptiveQuality(starCeiling(), 'ground');
+  private readonly worlds = new AdaptiveQuality(starCeiling(), 'worlds');
+  private near = false;
   /** what is being kept fast right now */
   private get speed(): AdaptiveQuality {
-    return this.walking ? this.ground : this.quality;
+    return this.walking ? this.ground : this.near ? this.worlds : this.quality;
   }
 
   private readonly frame = (): void => {
@@ -575,10 +583,12 @@ export class App {
     const dt = (now - this.last) / 1000;
     this.systemLayer?.update(dt);
     this.last = now;
-    // the ground and the stars are different work, so each finds its own limit
+    // the ground, planets and the stars are different work, so each finds its own limit
     const walking = this.local?.viewing === 'surface';
-    if (walking !== this.walking) {
+    const near = !!this.local?.active;
+    if (walking !== this.walking || near !== this.near) {
       this.walking = walking;
+      this.near = near;
       this.resize();
     }
     const clouds = !this.local?.active && this.objects?.keepUp(dt);
@@ -751,7 +761,17 @@ export class App {
 
   /** The stars from inside a system, as points of light on what is being drawn. They only move when the view turns, so
    *  until then the picture of last time is used again. */
-  private readonly paintSky = (camera: PerspectiveCamera, at: Vector3, off: Vector3, haze: number, gain = 1): void => {
+  private readonly paintSky = (camera: PerspectiveCamera, at: Vector3, off: Vector3, haze: number, gain = 1, flying = false): void => {
+    const turning = !this.skyTurned.equals(camera.quaternion);
+    this.skyTurned.copy(camera.quaternion);
+    if (flying || (turning && !this.shotRatio && off.lengthSq() === 0 && this.skyKnown(at))) {
+      // the view turns all the time: one picture of the whole sky serves for all of it
+      const cube = this.skyFrom(at);
+      this.keepSky();
+      if (this.skyTodo.length) this.skyFace(this.skyTarget!, this.skyTodo.shift()!);
+      (this.skyPicture ??= new SkyPicture()).round(this.renderer, cube, camera, gain);
+      return;
+    }
     const eye = this.eye;
     eye.position.copy(at).add(off);
     eye.quaternion.copy(camera.quaternion);
@@ -796,70 +816,112 @@ export class App {
   /** the ways of the far spacecraft, drawn by the marks */
   craftPaths: Object3D | null = null;
 
-  /** A picture of the whole sky as seen from a place in the galaxy. */
+  /** A picture of the whole sky as seen from a place in the galaxy. Made once for each place: it takes as long as six pictures of the galaxy. */
   private readonly skyFrom = (at: Vector3): CubeTexture => {
+    const [t, todo] = this.skyPlan(at);
+    for (const i of todo.splice(0)) this.skyFace(t, i);
+    return t.texture;
+  };
+  /** The same, one side in each picture, so that nothing stops. */
+  private readonly skyReady = async (at: Vector3): Promise<void> => {
+    const [t, todo] = this.skyPlan(at);
+    while (todo.length && t === this.skyTarget) {
+      this.skyFace(t, todo.shift()!);
+      await breath();
+    }
+  };
+  private readonly skyTurned = new Quaternion();
+  private skyKnown(at: Vector3): boolean {
+    return !!this.skyTarget && !this.skyTodo.length && this.skyOf === placeOf(at);
+  }
+  private skyOf = '';
+  private readonly skyAt = new Vector3();
+  /** stars that were on it */
+  private skyStars = 0;
+  /** sides that are still to be drawn */
+  private skyTodo: number[] = [];
+  private skyPlan(at: Vector3): [WebGLCubeRenderTarget, number[]] {
     // as fine as the screen shows it, or the stars turn into soft blobs
     const dots = this.renderer.getDrawingBufferSize(this.sizeNow);
     const most = Math.max(dots.x, dots.y);
-    const fine = most > 1900 ? 2048 : most > 1100 ? 1536 : 1024;
-    if (this.skyTarget?.width !== fine) {
+    const fine = this.shotRatio && this.skyTarget ? this.skyTarget.width : most > 1900 ? 2048 : most > 1100 ? 1536 : 1024;
+    const of = placeOf(at);
+    // a coarser one than could be is no reason to draw it again
+    if (!this.skyTarget || this.skyOf !== of || this.skyTarget.width < fine * 0.7) {
       const old = this.skyTarget;
-      this.skyTarget = new WebGLCubeRenderTarget(fine);
-      old?.dispose();
+      if (old?.width !== fine) {
+        this.skyTarget = new WebGLCubeRenderTarget(fine);
+        old?.dispose();
+      }
+      this.skyOf = of;
+      this.skyAt.copy(at);
+      this.skyTodo = [0, 1, 2, 3, 4, 5];
+      this.skyStars = -1;
     }
-    const faces = new CubeCamera(1e-7, FAR, this.skyTarget);
-    faces.coordinateSystem = this.renderer.coordinateSystem;
-    faces.updateCoordinateSystem();
-    faces.updateMatrixWorld(true);
-    const size = this.skyTarget.width;
-    const cam = this.skyCamera;
+    return [this.skyTarget!, this.skyTodo];
+  }
+  /** More stars have come since the sky was drawn: side by side it is brought up to date. */
+  private keepSky(): void {
+    if (!this.skyTarget || this.skyTodo.length || this.skyStars < 0) return;
+    if (this.gaia.shownStarCount > this.skyStars * 1.02 + 200) this.skyTodo = [0, 1, 2, 3, 4, 5];
+  }
+  private readonly faces = new CubeCamera(1e-7, FAR, new WebGLCubeRenderTarget(1));
+  private skyFace(target: WebGLCubeRenderTarget, i: number): void {
+    const { faces } = this;
     const r = this.renderer;
+    if (faces.coordinateSystem !== r.coordinateSystem) {
+      faces.coordinateSystem = r.coordinateSystem;
+      faces.updateCoordinateSystem();
+      faces.updateMatrixWorld(true);
+    }
+    const size = target.width;
+    const cam = this.skyCamera;
+    const at = this.skyAt;
     this.updateRealFade(at);
-    const rings = this.systemLayer?.points;
-    if (rings) rings.visible = false;
+    const hide = [this.systemLayer?.points, this.craftPaths, this.warp.lines, this.nova.mesh].filter((o) => o?.visible);
+    for (const o of hide) o!.visible = false;
     this.constellations?.update(null);
-    this.warp.lines.visible = this.nova.mesh.visible = false;
     // the glow is drawn at the size of a face, or its points would come out too big and too bright
     this.glow?.setSize(size, size, 1);
     this.andromeda?.setSize(size, size, 1);
     // a star is to cover as much of the sky here as it does in a picture the size of the screen
     const tall = Math.tan((FOV * (this.width < this.height ? 1.25 : 1) * Math.PI) / 360);
-    const grain = Math.max(0.9, Math.min(this.renderer.getPixelRatio(), (size * tall) / this.height));
+    const grain = Math.max(0.9, Math.min(r.getPixelRatio(), (size * tall) / this.height));
     const points = (pr: number): void => {
       for (const o of [this.gaia, this.generated, this.field, this.objects, this.galaxies]) o?.setPixelRatio(pr);
       for (const o of [this.hygPoints, this.hidden]) if (o) (o.material as ShaderMaterial).uniforms.uPixelRatio.value = pr;
     };
     points(grain);
+    const outer = r.getRenderTarget();
     try {
-      faces.children.forEach((f, i) => {
-        cam.position.copy(at);
-        cam.quaternion.copy(f.getWorldQuaternion(new Quaternion()));
-        cam.projectionMatrix.copy((f as PerspectiveCamera).projectionMatrix);
-        cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert();
-        cam.updateMatrixWorld();
-        if (i === 0) {
-          this.generated.update(cam);
-          this.gaia.update(cam, size);
-        }
-        this.field?.update(cam, this.realFade);
-        this.objects?.update(cam, size, true);
-        this.updateGalaxies(cam, size);
-        this.glow?.update(cam);
-        this.glow?.render(r, cam);
-        this.andromeda?.render(r);
-        r.setRenderTarget(this.skyTarget, i);
-        r.clear();
-        r.render(this.scene, cam);
-      });
+      const f = faces.children[i] as PerspectiveCamera;
+      cam.position.copy(at);
+      cam.quaternion.copy(f.getWorldQuaternion(new Quaternion()));
+      cam.projectionMatrix.copy(f.projectionMatrix);
+      cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert();
+      cam.updateMatrixWorld();
+      if (i === 0 || this.skyStars < 0) {
+        this.generated.update(cam);
+        this.gaia.update(cam, size);
+        this.skyStars = this.gaia.shownStarCount;
+      }
+      this.field?.update(cam, this.realFade);
+      this.objects?.update(cam, size, true);
+      this.updateGalaxies(cam, size);
+      this.glow?.update(cam);
+      this.glow?.render(r, cam);
+      this.andromeda?.render(r);
+      r.setRenderTarget(target, i);
+      r.clear();
+      r.render(this.scene, cam);
     } finally {
-      r.setRenderTarget(null);
+      r.setRenderTarget(outer);
       points(r.getPixelRatio());
       this.glow?.setSize(this.width, this.height, r.getPixelRatio());
       this.andromeda?.setSize(this.width, this.height, r.getPixelRatio());
-      if (rings) rings.visible = !this.photo;
+      for (const o of hide) o!.visible = true;
     }
-    return this.skyTarget.texture;
-  };
+  }
   private skyTarget: WebGLCubeRenderTarget | null = null;
   private readonly skyCamera = new PerspectiveCamera(90, 1, 1e-7, FAR);
 
@@ -868,6 +930,7 @@ export class App {
     this.height = window.innerHeight;
     const pr = this.shotRatio || pixelRatio(this.speed.current, this.width, this.height, window.devicePixelRatio);
     this.post.level = this.shotRatio ? 2 : this.speed.current.finish;
+    GRAIN.value = this.shotRatio ? 6 : this.speed.current.grain;
     if (!this.post.level) this.post.dispose();
     this.renderer.setPixelRatio(pr);
     this.renderer.setSize(this.width, this.height, false);

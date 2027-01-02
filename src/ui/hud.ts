@@ -49,12 +49,39 @@ export function legendCounts(c: StarCounts): { real: string; generated: string }
   };
 }
 
-/** On-screen FPS counter driven by its own animation-frame loop, with the size of the picture that is drawn. */
-export function startFpsCounter(el: HTMLElement, canvas: HTMLCanvasElement): void {
+/** "ANGLE (Intel, Intel(R) Arc(TM) Graphics (0x00007D55) Direct3D11 vs_5_0 ps_5_0, D3D11)" -> "Intel Arc Graphics" */
+export function cardName(raw: string): string {
+  const inner = /^ANGLE \([^,]*, (.*?)(?:,[^,]*)?\)$/.exec(raw)?.[1] ?? raw;
+  return inner.replace(/\((?:R|TM|0x[0-9a-f]+)\)/gi, '').replace(/ (?:Direct3D|OpenGL|Vulkan|vs_).*$/, '').replace(/^ANGLE Metal Renderer: /, '').replace(/\s+/g, ' ').trim();
+}
+
+const CORNER = 'map-speed';
+/** On-screen FPS counter driven by its own animation-frame loop, with the size of the picture that is drawn and what draws it. */
+export function startFpsCounter(el: HTMLElement, canvas: HTMLCanvasElement, card = ''): void {
   const meter = new FpsMeter();
+  const corner = document.getElementById('speed') as HTMLElement;
+  const box = document.getElementById('speed-on') as HTMLInputElement;
+  try {
+    box.checked = localStorage.getItem(CORNER) === 'on';
+  } catch {
+    // not allowed here
+  }
+  corner.hidden = !box.checked;
+  box.addEventListener('change', () => {
+    corner.hidden = !box.checked;
+    try {
+      localStorage.setItem(CORNER, box.checked ? 'on' : 'off');
+    } catch {
+      // only for now, then
+    }
+  });
   const loop = (t: number): void => {
     const fps = meter.tick(t);
-    if (fps !== null) el.textContent = `${fps < 10 ? fps.toFixed(1) : Math.round(fps)} fps at ${canvas.width} × ${canvas.height}`;
+    if (fps !== null) {
+      const text = `${fps < 10 ? fps.toFixed(1) : Math.round(fps)} fps at ${canvas.width} × ${canvas.height}`;
+      el.textContent = card ? `${text}, ${card}` : text;
+      corner.textContent = text;
+    }
     requestAnimationFrame(loop);
   };
   requestAnimationFrame(loop);

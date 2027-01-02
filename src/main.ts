@@ -49,7 +49,7 @@ import { SHAPES } from './data/constellationShapes';
 import { ENTER_PC } from './core/journey';
 import { starAt } from './core/time';
 import { LY_PER_PC } from './core/starPhysics';
-import { legendCounts, showIntroHint, startFpsCounter } from './ui/hud';
+import { cardName, legendCounts, showIntroHint, startFpsCounter } from './ui/hud';
 
 const app = new App({
   canvas: document.getElementById('c') as HTMLCanvasElement,
@@ -65,7 +65,8 @@ app.onCounts = (c) => {
   legendReal.textContent = t.real;
   legendGen.textContent = t.generated;
 };
-startFpsCounter(document.getElementById('fps') as HTMLElement, app.renderer.domElement);
+const glCard = app.renderer.getContext();
+startFpsCounter(document.getElementById('fps') as HTMLElement, app.renderer.domElement, cardName(String(glCard.getParameter(glCard.getExtension('WEBGL_debug_renderer_info')?.UNMASKED_RENDERER_WEBGL ?? glCard.RENDERER))));
 // the error itself is shown in the HUD status line by App
 app.ready.catch(() => {});
 

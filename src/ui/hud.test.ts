@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FpsMeter, legendCounts } from './hud';
+import { cardName, FpsMeter, legendCounts } from './hud';
 
 describe('FpsMeter', () => {
   it('reports frames per second over each window, null in between', () => {
@@ -31,5 +31,12 @@ describe('legendCounts', () => {
   });
   it('handles nothing loaded yet', () => {
     expect(legendCounts({ hyg: 0, gaia: 0, generated: 0 }).real).toBe('Loading stars…');
+  });
+});
+
+describe('cardName', () => {
+  it('leaves only the name of the graphics card', () => {
+    expect(cardName('ANGLE (Intel, Intel(R) Arc(TM) Graphics (0x00007D55) Direct3D11 vs_5_0 ps_5_0, D3D11)')).toBe('Intel Arc Graphics');
+    expect(cardName('Adreno (TM) 840')).toBe('Adreno 840');
   });
 });
