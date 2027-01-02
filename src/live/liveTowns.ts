@@ -69,6 +69,10 @@ export class LiveTowns {
     this.rich = houseShapes(style, true);
   }
 
+  /** Everything that is here stands. */
+  get settled(): boolean {
+    return this.puts.size > 0 && [...this.puts.values()].every((p) => p.next >= p.parts.length);
+  }
   /** Once a frame. */
   update(x: number, z: number, up: number, share: number): void {
     const { map } = this;

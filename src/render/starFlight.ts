@@ -1,5 +1,5 @@
 import { AdditiveBlending, BufferAttribute, DoubleSide, DynamicDrawUsage, InstancedBufferAttribute, InstancedBufferGeometry, InstancedMesh, Matrix4, Mesh, PerspectiveCamera, Quaternion, Scene, ShaderMaterial, Vector3, Vector4, type Color, type IUniform, type Object3D, type WebGLRenderer } from 'three';
-import { FAMOUS, inLight, KINDS, leanOf, landfall, Lookout, looksLike, pullOf, shipSpeed } from '../core/spaceFlight';
+import { FAMOUS, inLight, KINDS, leanOf, landfall, levelling, Lookout, looksLike, pullOf, shipSpeed } from '../core/spaceFlight';
 import { trueWay } from '../core/scale';
 import { elementsAt, EARTH_KM, ownerName, placeOn, semiMajorKm, type Satellites } from '../data/satellites';
 import { CRAFT_M, type CraftModel } from '../data/spacecraft';
@@ -383,16 +383,16 @@ export class StarFlight {
     const [dx, dy] = [this.drag.x * take, this.drag.y * take];
     this.drag.x -= dx;
     this.drag.y -= dy;
-    const pull = pullOf(this.gap);
+    const air = levelling(this.gap);
     if (!this.visiting && steer) {
-      // near the ground you turn about what is up there, far out about the ship's own axis
+      // at the edge of the air you turn about what is up there, in space about the ship's own axis, and a roll stays as you left it
       const yaw = this.rate.y * dt + dx;
       const own = new Vector3(0, 1, 0).applyQuaternion(this.q);
-      const about = this.up.clone().multiplyScalar(own.dot(this.up) < 0 ? -1 : 1).lerp(own, 1 - pull * 0.85).normalize();
+      const about = this.up.clone().multiplyScalar(own.dot(this.up) < 0 ? -1 : 1).lerp(own, 1 - air * 0.85).normalize();
       this.q.premultiply(new Quaternion().setFromAxisAngle(about, yaw));
       this.q.multiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), this.rate.x * dt + dy));
       this.q.multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), this.rate.z * dt));
-      if (!roll) this.q.multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), leanOf(this.q, this.up) * (1 - Math.exp(-dt * 1.5 * pull))));
+      if (!roll && this.speed > 0 && new Vector3(0, 0, -1).applyQuaternion(this.q).dot(this.up) < 0) this.q.multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), leanOf(this.q, this.up) * (1 - Math.exp(-dt * 3 * air))));
     }
     const swing = clamp(-(this.rate.y + dx / Math.max(dt, 1e-3) * 0.6) * 0.7, -0.9, 0.9);
     this.lean += (swing - this.lean) * (1 - Math.exp(-dt * 4));
@@ -566,6 +566,10 @@ export class StarFlight {
     return new Vector3(-(m.size * 1.15 + 15), -m.size * 0.15 - 1, -(m.size * 0.55 + 12)).applyQuaternion(this.q);
   }
 
+  /** The kinds of satellite that are met most, built ahead. */
+  async readyModels(): Promise<void> {
+    for (const m of ['iss', 'starlink', 'hubble', 'stage'] as const) await this.model(m).ready;
+  }
   /** Its model, built and sent to the graphics card out of sight. */
   private model(model: CraftModel): { obj: CraftObject; scene: Scene; ready: Promise<void> } {
     let m = this.models.get(model);

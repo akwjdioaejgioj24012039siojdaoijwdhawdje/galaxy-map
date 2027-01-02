@@ -17,6 +17,38 @@ const urlsOf = (name: string) => {
   return { surface: url(`${n}.jpg`), cloudsWater: url(`${n}_clouds_water.jpg`), ring: url(`${n}_ring.png`) };
 };
 
+/** Maps four times as fine, for who comes close. Where they can't be had, the others stay. */
+const fine = import.meta.glob<string>('../assets/solar/fine/*.jpg', { eager: true, import: 'default', query: '?url' });
+const closer = new Map<string, Promise<void>>();
+export function loadFineMaps(name: string): Promise<void> {
+  let job = closer.get(name);
+  if (!job) closer.set(name, (job = bringFine(name)));
+  return job;
+}
+async function bringFine(name: string): Promise<void> {
+  const n = name.toLowerCase();
+  const [a, b] = [`${n}.jpg`, `${n}_clouds_water.jpg`].map((f) => fine[`../assets/solar/fine/${f}`]);
+  if (!a || (navigator as { connection?: { saveData?: boolean } }).connection?.saveData) return;
+  await loadSolarMaps([name]);
+  await jobs.get(name);
+  const m = maps.get(name);
+  if (!m) return;
+  // one after the other, unpacked away from the drawing, so that no picture has to wait for it
+  for (const [t, url] of [[m.surface, a], [m.cloudsWater, b]] as const) {
+    if (!t || !url) continue;
+    try {
+      const r = await fetch(url);
+      if (!r.ok) return;
+      const bitmap = await createImageBitmap(await r.blob(), { imageOrientation: 'flipY', colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+      t.flipY = false;
+      replace(t, bitmap);
+    } catch {
+      closer.delete(name); // the next visit tries again
+      return;
+    }
+  }
+}
+
 /** Tiny copies of the maps, part of the program itself: a slow or lost connection never turns the Earth into another planet. */
 const small = import.meta.glob<string>('../assets/solar/small/*.jpg', { eager: true, import: 'default', query: '?inline' });
 
@@ -126,7 +158,7 @@ function smallRing(): HTMLCanvasElement {
 }
 
 /** Another picture in the same texture. Its size differs, so its place on the graphics card is given up first. */
-function replace(t: Texture, image: HTMLImageElement): void {
+function replace(t: Texture, image: HTMLImageElement | ImageBitmap): void {
   t.dispose();
   t.image = image;
   t.needsUpdate = true;
@@ -138,7 +170,7 @@ function texture(image: HTMLImageElement | HTMLCanvasElement): Texture {
   t.wrapS = RepeatWrapping;
   t.magFilter = LinearFilter;
   t.minFilter = LinearMipmapLinearFilter;
-  t.anisotropy = 8;
+  t.anisotropy = 4;
   t.needsUpdate = true;
   return t;
 }

@@ -77,7 +77,7 @@ import { HeightField, LEVELS, TileField } from './terrain';
 import { EarthField, earthTerrain } from './earthField';
 import { GlobeField, globeTerrain } from './globeField';
 import { FAR_TOWNS, live, onlyLive, type LiveMap } from '../live/liveMap';
-import { breath, drawAhead } from './readiness';
+import { holdPrograms, breath, drawAhead } from './readiness';
 import { LiveTowns } from '../live/liveTowns';
 import { lookOf } from '../live/lands';
 import { bearing, distance, type EarthMap, type Geo, placesNear, type Patch } from '../data/earth';
@@ -853,7 +853,7 @@ export class SurfaceView {
   }
 
   /** Send all of it to the graphics card before it is needed, a little in each frame: all at once, that is a standstill. */
-  async warm(): Promise<void> {
+  async warm(tell?: (share: number) => void): Promise<void> {
     const r = this.renderer;
     const land = this.landing;
     const pictures = new Set<Texture>();
@@ -864,12 +864,42 @@ export class SurfaceView {
       await breath();
       if (this.landing !== land) return;
     }
-    await drawAhead(r, this.scene, this.camera, () => this.landing === land);
+    await drawAhead(r, this.scene, this.camera, () => this.landing === land, tell);
     if (this.landing !== land) return;
     await drawAhead(r, this.sky, this.skyCamera, () => this.landing === land);
     if (this.landing !== land) return;
     this.castShadows();
     await breath();
+  }
+
+  /** Fly low over this land for a moment, out of sight: what only comes up there is then ready too. `go`: false to stop. */
+  async rehearse(go: () => boolean, draw: (dt: number, whole: boolean) => void): Promise<void> {
+    const f = this.flight;
+    if (!f || !this.field) return;
+    const low = (): void => void (f.y = this.field!.height(f.x, f.z) + 180);
+    low();
+    const until = performance.now() + 6000;
+    for (let i = 0; go() && this.landing && performance.now() < until; i++) {
+      draw(0.02, i === 0);
+      low();
+      await breath();
+      // real streets come in one after the other: a few pictures after the last one, all kinds of houses have been drawn
+      if (i > 12 && (!live || !this.liveTowns || (live.ready && this.liveTowns.settled))) break;
+    }
+    if (!go() || !this.landing) return;
+    // and once from the seat
+    const d = savedShip();
+    await (this.cockpit ??= new Cockpit()).prepare(d);
+    const was = this.seat;
+    this.seat = true;
+    this.seated = true;
+    this.glide = 0;
+    draw(0.02, true);
+    this.seat = was;
+    this.seated = false;
+    document.body.toggleAttribute('data-seated', false);
+    holdPrograms(this.renderer, this.scene);
+    holdPrograms(this.renderer, this.sky);
   }
 
   /** How far round you things throw sharp shadows: farther from higher up, or they would only come on shortly before you land. */

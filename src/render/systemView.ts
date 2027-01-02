@@ -19,6 +19,7 @@ import {
   SphereGeometry,
   Vector2,
   Vector3,
+  WebGLRenderTarget,
   type CubeTexture,
   type WebGLRenderer,
 } from 'three';
@@ -60,7 +61,7 @@ import { ShowView, type MakeShow } from './showView';
 import { lowOrbit } from '../data/spacecraft';
 import { CraftObject, mirrorSpace } from './craft';
 import { Belts, CometTail, RockObject } from './smallBodyObjects';
-import { loadSolarMaps, solarMap } from './solarMaps';
+import { loadFineMaps, loadSolarMaps, solarMap } from './solarMaps';
 import { City } from './city';
 import { siteAt } from './landingSites';
 import { earthPlace, loadPlace } from '../data/places';
@@ -969,6 +970,7 @@ export class SystemView {
       this.busy = false;
     }
     const mine = this.slots[this.selected];
+    this.foughtAt = this.mode === 'planet' && mine ? this.selectedMoon || mine.p.name : '';
     if (this.mode === 'planet') await this.leavePlanet();
     if (this.mode !== 'system' || !this.controls || this.busy) return;
     const big = this.slots.filter((s) => !s.p.small && !this.cruise.smash.gone(s.p.name));
@@ -1001,6 +1003,8 @@ export class SystemView {
   /** size of the planet you fight beside */
   private near = 1;
 
+  /** the planet or moon whose page the fight was started from: you come back to it */
+  private foughtAt = '';
   private endBattle(): void {
     const { controls: c } = this;
     if (!this.battle.on) return;
@@ -1011,7 +1015,9 @@ export class SystemView {
     c.enabled = true;
     c.setView(from.clone().addScaledVector(way, this.near * 3), this.near * 3, way);
     void c.flyTo(new Vector3(), this.overview, 1400, new Vector3(0.15, -0.5, -1)).then(() => {
-      if (!this.busy) this.setSpeedFromSlider();
+      if (this.busy) return;
+      this.setSpeedFromSlider();
+      if (this.foughtAt && this.mode === 'system' && !this.flying) void this.goToBody(this.foughtAt);
     });
   }
 
@@ -1114,6 +1120,85 @@ export class SystemView {
     job.done.then(over, over);
     this.making = job;
     return job.done;
+  }
+
+  /** Before you start: everything a first flight shows is built and drawn once, out of sight, so that nothing has to stop for it later.
+   *  `tell`: how far it is (0..1) and what is being made; `go`: false to stop. */
+  async rehearse(key: string, model: () => SystemModel, tell: (share: number, what: string) => void, go: () => boolean): Promise<void> {
+    const r = this.host.renderer;
+    const step = (from: number, to: number, what: string) => (share = 0): void => tell(from + (to - from) * share, what);
+    const still = (): boolean => go() && !this.isOpen && !this.busy && this.built === key;
+    let told = step(0, 0.16, 'Planets and moons');
+    told();
+    const maps = loadFineMaps('Earth').then(() => loadFineMaps('Moon'));
+    await this.prepare(key, model);
+    if (!still()) return;
+    this.placePlanets(0);
+    await drawAhead(r, this.scene, this.camera, still, told);
+    told = step(0.16, 0.3, 'Your ship');
+    told();
+    await this.warm(this.ship.ready());
+    await drawAhead(r, this.ship.ready(), this.camera, still, told);
+    await this.fillSky();
+    await this.ship.readyModels();
+    if (!still()) return;
+    const i = this.slots.findIndex((s) => s.p.name === 'Earth');
+    const s = this.slots[i];
+    if (!s) return;
+    if (s.obj instanceof PlanetObject) s.obj.refine();
+    told = step(0.3, 0.4, 'The Earth from above');
+    told();
+    await this.spare.open(...this.planetArgs(i, '')) ;
+    await this.warm(this.spare.scene);
+    await drawAhead(r, this.spare.scene, this.camera, still, told);
+    this.spare.close();
+    await this.nearMoons.show(s.p.name, s.moons, this.lightCol, (n) => this.loadMaps(n), (o) => this.warm(o));
+    this.placePlanets(0);
+    this.survey();
+    const lands: [string, string, Geo, number, number, string][] = [['', 'The ground, towns and clouds', { lat: 28.61, lon: 77.21 }, 0.4, 0.68, ''], ['', 'Famous places', { lat: 27.18, lon: 78.04 }, 0.68, 0.84, 'agra'], ['Moon', 'The Moon', { lat: 0.7, lon: 23.4 }, 0.84, 0.95, '']];
+    await this.host.skyReady(this.site);
+    for (const [moon, what, at, a, b, place] of lands) {
+      if (!still()) return;
+      told = step(a, b, what);
+      told();
+      const here = this.around(s, moon);
+      if (!here || !this.model) continue;
+      const toStar = s.obj.group.position.clone().negate().normalize();
+      const up = siteAt(at).transformDirection(here.body.matrixWorld);
+      const city = place ? await this.city(place, true) : undefined;
+      const found = await this.ground(s, moon, here, up, toStar, { from: at, byShip: true, wait: 3500, city });
+      if (!still()) return;
+      told(0.25);
+      const next = (this.otherLand ??= new SurfaceView(r, this.host.canvas, () => this.back()));
+      try {
+        next.open({ model: this.model, planet: s.p, moon: MOONS.find((m) => m.name === moon), toStar: up.clone(), up, light: this.lightCol, body: here.body, ...found, au: 1, stars: this.host.skyFrom(this.site), guide: this.host.guide(this.site), byShip: true, city });
+        await next.compile();
+        told(0.5);
+        await next.warm((k) => told(0.5 + 0.3 * k));
+        const tiny = new WebGLRenderTarget(64, 36);
+        try {
+          await next.rehearse(still, (dt, whole) => {
+            if (whole) return this.host.post.view(next.onEarth ? 'earth' : 'ground', () => (next.frame(dt, this.time, 64, 36), next.finish(this.host.post)));
+            r.setRenderTarget(tiny);
+            next.frame(dt, this.time, 64, 36);
+            r.setRenderTarget(null);
+          });
+        } finally {
+          r.setRenderTarget(null);
+          tiny.dispose();
+        }
+      } finally {
+        if (!this.isOpen) next.close();
+      }
+    }
+    told = step(0.95, 1, 'Sharp pictures of the Earth and the Moon');
+    told();
+    await Promise.race([maps, sleep(6000)]);
+    for (const n of ['Earth', 'Moon']) for (const t of [solarMap(n)?.surface, solarMap(n)?.cloudsWater]) if (t) {
+      r.initTexture(t);
+      await nextFrame();
+    }
+    tell(1, '');
   }
 
   /** Show this system, or go straight to one of its planets or moons. */

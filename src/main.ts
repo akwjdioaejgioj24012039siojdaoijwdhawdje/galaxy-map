@@ -49,6 +49,7 @@ import { SHAPES } from './data/constellationShapes';
 import { ENTER_PC } from './core/journey';
 import { starAt } from './core/time';
 import { LY_PER_PC } from './core/starPhysics';
+import { GetReady } from './ui/getReady';
 import { cardName, legendCounts, showIntroHint, startFpsCounter } from './ui/hud';
 
 const app = new App({
@@ -179,10 +180,9 @@ const craftMarks = new CraftMarks(labelRoot, app.renderer.domElement, (name) => 
 }, (name) => void watch(`voyager:${name.slice(-1)}`));
 app.scene.add(craftMarks.paths);
 app.craftPaths = craftMarks.paths;
-// zooming in from home is the first thing most people do: have the planets ready
-void app.ready.then(() => setTimeout(() => {
-  if (!app.local?.isOpen && !selected) void app.prepareSystem({ kind: 'hyg', index: 0 }).catch(() => {});
-}, 2500));
+// what a first flight needs is made ready before the map shows, or each new thing would stop the picture for a moment
+const ready = new GetReady(document.getElementById('ready')!);
+void app.rehearse(ready.tell, ready.wanted).catch((err) => console.error('could not get everything ready', err)).then(() => ready.end());
 const hint = (text: string, ms = Math.max(2500, 1000 + text.length * 50)): void => {
   tell(document.getElementById('hint')!, text, ms);
 };
@@ -646,7 +646,7 @@ async function followLink(hash: string, mine: number): Promise<void> {
     tell(statusLine, text, 8000);
   };
   try {
-    await app.ready;
+    await Promise.all([app.ready, ready.over]);
     statusLine.textContent = 'Opening the link…';
     const systems = await loadPlaces(hash);
     if (mine !== opening) return;

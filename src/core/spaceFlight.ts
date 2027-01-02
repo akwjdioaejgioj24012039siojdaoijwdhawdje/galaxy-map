@@ -15,6 +15,8 @@ export const shipSpeed = (gap: number, size: number): number => Math.min(7, Math
 
 /** How much a world's own up and down count for the ship: all near the ground, not at all far away. `gap` in its radii. */
 export const pullOf = (gap: number): number => 1 - smooth(0.06, 0.7, gap);
+/** How much the ship levels itself: not in space, only in the last bit before the air, so that you come in upright. */
+export const levelling = (gap: number): number => 1 - smooth(0.05, 0.11, gap);
 
 const X = new Vector3(1, 0, 0);
 const Y = new Vector3(0, 1, 0);

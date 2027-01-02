@@ -108,7 +108,7 @@ export class EarthFlight {
     const p = new Patch(at, r);
     const d = Math.min((REACH * 0.6 * r) / 6371000, at.speed * 20);
     const g = p.geo(Math.sin(at.heading) * d, -Math.cos(at.heading) * d);
-    return { lat: Math.max(-80, Math.min(80, g.lat)), lon: g.lon };
+    return { lat: Math.max(-88.5, Math.min(88.5, g.lat)), lon: g.lon };
   }
 
   private async move(to: Geo, id = ''): Promise<void> {

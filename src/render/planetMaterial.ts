@@ -15,6 +15,7 @@ import {
   type IUniform, type Quaternion, type Texture } from 'three';
 import type { PlanetClass } from '../core/planetClass';
 import { mulberry32 } from '../gen/rng';
+import { fineTexture, FINE_GLSL } from './fineTexture';
 import { solarMap, type SolarMap } from './solarMaps';
 
 type RGB = [number, number, number];
@@ -254,7 +255,7 @@ function nudgeSolar(L: PlanetLook, name: string): void {
       L.tilt = 0.05;
       break;
     case 'Earth':
-      L.mapTone = [1.06, 1.02, 0.98, 0.74];
+      L.mapTone = [1.16, 1.12, 1.06, 0.86];
       L.palette = [
         [0.12, 0.3, 0.1],
         [0.42, 0.38, 0.22],
@@ -571,26 +572,6 @@ vec4 closeUp(vec3 o, float from, float px, float most) {
   }
   return s;
 }
-// bowls with raised rims, at any size
-vec4 craterAt(vec3 p) {
-  vec3 i = floor(p), f = fract(p);
-  vec4 s = vec4(0.0);
-  for (int x = -1; x <= 1; x++)
-  for (int y = -1; y <= 1; y++)
-  for (int z = -1; z <= 1; z++) {
-    vec3 g = vec3(float(x), float(y), float(z));
-    vec3 k = hash33(i + g);
-    if (k.y < 0.5) continue;
-    float rad = 0.1 + 0.36 * k.z * k.z * k.z;
-    vec3 v = f - g - k;
-    float d = length(v) / rad;
-    if (d > 1.7) continue;
-    float e = (d - 1.0) / 0.2, rim = 0.35 * exp(-e * e);
-    s.w += (d < 1.0 ? d * d - 1.0 : 0.0) + rim;
-    s.xyz += v / max(d * rad, 1e-4) * ((d < 1.0 ? 2.0 * d : 0.0) - rim * 2.0 * e / 0.2);
-  }
-  return s;
-}
 // how much more light a slope gets than flat ground does
 float facing(vec3 rise, vec3 o, vec3 sun) { return -dot(rise - o * dot(rise, o), sun); }
 vec3 bumpNormal(vec3 n, float h, float strength) {
@@ -606,10 +587,20 @@ vec3 bumpNormal(vec3 n, float h, float strength) {
 
 `;
 
+/** The Earth's air in front of what it covers: it takes a little of its light and adds its own blue, more the longer the way through it is.
+ *  `mu`: how steeply you look at it, `high`: 1 for the ground, less for what stands above part of the air, `day`: -1..1, how high the sun stands. */
+const VEIL_GLSL = /* glsl */ `
+vec3 veil(vec3 c, float mu, float high, float day) {
+  vec3 through = exp(-vec3(0.045, 0.095, 0.21) * high / (mu + 0.1));
+  float lit = smoothstep(-0.16, 0.55, day);
+  vec3 air = mix(vec3(0.62, 0.42, 0.34), vec3(0.42, 0.64, 1.0), smoothstep(-0.05, 0.3, day)) * lit;
+  return c * through + air * (1.0 - through);
+}
+`;
+
 const SURFACE_FRAG = /* glsl */ `
 ${LOGDEPTH_FRAG_HEAD}
 ${LIGHT_UNIFORMS}
-uniform int uMode;
 uniform vec3 uPal0, uPal1, uPal2, uPal3;
 uniform vec3 uDeep, uShallow;
 uniform float uSea, uLavaSea, uIce, uCraters, uDunes, uCrevasses, uBiome;
@@ -620,7 +611,6 @@ uniform float uAtmStrength, uHaze;
 uniform float uBandFreq, uBandContrast, uTurb, uStorm;
 uniform vec3 uStormColor, uStormDir;
 uniform float uWarp, uFreq;
-uniform float uUseMap; // 1: real surface map, 2: also a water mask
 uniform sampler2D uMap, uCloudsWater;
 uniform vec4 uMapTone;
 varying vec2 vMapUv;
@@ -637,6 +627,8 @@ uniform float uDrift; // how far the clouds are ahead of the ground, in turns
 ${NOISE_GLSL}
 ${RING_GLSL}
 ${RELIEF_GLSL}
+${VEIL_GLSL}
+${FINE_GLSL}
 const vec3 LUM = vec3(0.3, 0.59, 0.11);
 
 ${CLOSE_GLSL}
@@ -682,41 +674,27 @@ void main() {
     col = max(mix(vec3(dot(col, LUM)), col, uMapTone.a), 0.0) * uMapTone.rgb;
     // the same way on the ground everywhere: toward the poles the map is drawn out
     vec2 off = vec2(0.0008 / max(0.06, length(o.xz)), 0.0016) * mix(1.6, 1.0, uDetail);
-    slope = relief(o, vSun, dot(col, LUM), dot(texture2D(uMap, vMapUv + vec2(off.x, 0.0)).rgb, LUM), dot(texture2D(uMap, vMapUv + vec2(0.0, off.y)).rgb, LUM));
-    slope *= uMode == 0 ? (uUseMap > 1.5 ? 1.6 : 3.4) : 1.1;
+    if (uUseMap < 1.5) slope = relief(o, vSun, dot(col, LUM), dot(texture2D(uMap, vMapUv + vec2(off.x, 0.0)).rgb, LUM), dot(texture2D(uMap, vMapUv + vec2(0.0, off.y)).rgb, LUM));
+    slope *= uMode == 0 ? 2.2 : 1.1;
     icy = uMode == 0 ? smoothstep(0.62, 0.9, dot(col, LUM)) * smoothstep(-0.02, 0.04, col.b - col.r + 0.03) : 0.0;
     if (uMode == 0) {
-      vec3 bent = o + 0.0007 * snoiseG(o * 17.0 + uSeedOff).xyz; // or the noise would show as even spots
-      // satellites have seen the real Earth: there it only breaks up the blur
       bool real = uUseMap > 1.5;
-      vec4 ground = uDetail > 0.5 ? closeUp(bent, real ? 90.0 : 48.0, px, real ? 3.0 : 6.0) : vec4(0.0);
-      float fine = ground.w;
-      if (uUseMap > 1.5) {
+      float big, small;
+      vec4 wide = fineAt(o, 3.1, px, big), ground = fineAt(o, 27.0, px, small);
+      float near_ = 1.0 - smoothstep(0.0008, 0.005, px);
+      if (real) {
         // a coast that is a blur on the map becomes a line with bays and capes
         wet = texture2D(uCloudsWater, vMapUv).g;
-        float crisp = uDetail * (1.0 - smoothstep(0.0008, 0.004, px));
-        float coast = smoothstep(0.42, 0.58, wet + 0.3 * fine);
         float was = wet;
-        wet = mix(wet, coast, crisp);
-        col = mix(col, vec3(0.02, 0.055, 0.13), clamp(wet - was, 0.0, 1.0) * crisp);
-        col = mix(col, vec3(0.16, 0.17, 0.09), clamp(was - wet, 0.0, 1.0) * crisp * 0.8);
+        wet = mix(wet, smoothstep(0.4, 0.6, wet + 0.16 * ground.w + 0.1 * wide.w), near_);
+        // deep water: nearly black, a little greener where it is rich in life
+        col = mix(col, mix(vec3(0.016, 0.05, 0.112), vec3(0.018, 0.066, 0.105), smoothstep(0.5, 0.8, abs(o.y))) * (1.0 + 0.12 * big), wet);
+        col = mix(col, vec3(0.16, 0.17, 0.09), clamp(was - wet, 0.0, 1.0) * near_ * 0.8);
       }
-      float patchy = uDetail > 0.5 ? closeUp(bent.zxy + 5.0, 21.0, px, real ? 2.0 : 6.0).w : 0.0;
-      col *= 1.0 + (0.22 * fine + 0.2 * patchy) * (real ? 0.4 : 1.0) * (1.0 - wet) * (uCraters > 0.0 ? 0.5 : 1.0);
-      col = mix(col, col * vec3(1.08, 1.0, 0.88), clamp(patchy * 1.6, -0.7, 0.7) * (real ? 0.35 * (1.0 - wet) : 0.3));
-      // the maps carry their own shading, so only the fine grain is lit
-      rise = (uCraters > 0.0 ? 0.05 : real ? 0.045 : 0.16) * ground.xyz * (1.0 - wet);
-      if (uCraters > 0.0 && uDetail > 0.5) {
-        for (int i = 0; i < 4; i++) {
-          if (i > 1 && uDetail < 0.9) break;
-          float f = i == 0 ? 17.0 : i == 1 ? 43.0 : i == 2 ? 107.0 : 263.0;
-          float seen = 1.0 - smoothstep(0.03, 0.11, f * px);
-          if (seen <= 0.0) break;
-          vec4 c = craterAt(o * f + uSeedOff) * seen * min(1.0, 0.5 + uCraters);
-          rise += 0.2 * c.xyz;
-          col *= 1.0 + 0.16 * c.w;
-        }
-      }
+      // the maps carry their own shading: this only breaks up the blur
+      col *= 1.0 + (0.16 * ground.w + 0.1 * wide.w + 0.16 * small) * near_ * (1.0 - wet);
+      col = mix(col, col * vec3(1.08, 1.0, 0.88), clamp(big, -0.7, 0.7) * 0.2 * (1.0 - wet) * near_);
+      rise = (uCraters > 0.0 ? 0.55 : real ? 0.2 : 0.35) * (ground.xyz + 0.4 * wide.xyz) * (1.0 - wet) * near_;
     }
   } else if (uMode == 0) {
     // ---- solid surface: domain-warped fBm continents ----
@@ -869,12 +847,14 @@ void main() {
   // soft terminator, scattered light reddens it on planets with air
   float diff = clamp((ndl + 0.04) / 1.04, 0.0, 1.0) * smoothstep(-0.12, 0.08, ndl0);
   float term = exp(-sq(ndl0 / 0.18)) * min(uAtmStrength, 1.0);
-  vec3 light = uLightColor * diff * mix(vec3(1.0), vec3(1.0, 0.55, 0.35), term * 0.6);
-  if (uUseMap > 1.5) {
+  bool home = uUseMap > 1.5; // the Earth, as cameras in space see it: sunlight is white there
+  vec3 sunC = home ? vec3(dot(uLightColor, LUM) * 1.06) : uLightColor;
+  vec3 light = sunC * diff * mix(vec3(1.0), vec3(1.0, 0.55, 0.35), term * (home ? 0.4 : 0.6));
+  if (home) {
     // the clouds' shadows fall away from the sun
     vec3 s = normalize(o + (vSun - o * ndl0) * 0.014 / max(ndl0, 0.16));
     vec2 at = vMapUv + vec2(dot(s - o, normalize(vec3(o.z, 1e-5, -o.x))) / (6.2832 * max(length(o.xz), 0.05)) - uDrift, (s.y - o.y) / (3.1416 * max(length(o.xz), 0.05)));
-    light *= 1.0 - 0.6 * smoothstep(0.1, 0.8, textureGrad(uCloudsWater, at, dFdx(vMapUv), dFdy(vMapUv)).r) * smoothstep(0.0, 0.2, ndl0);
+    if (ndl0 > 0.0) light *= 1.0 - 0.6 * smoothstep(0.1, 0.8, textureLod(uCloudsWater, at, log2(max(px * float(textureSize(uCloudsWater, 0).x) * 0.16, 1.0))).r) * smoothstep(0.0, 0.2, ndl0);
   }
   if (uOuter > 0.0 && vSun.y * o.y < 0.0) {
     // the rings stand between this place and the sun
@@ -889,12 +869,14 @@ void main() {
     // the lights of cities, as satellites saw them; clouds drift by above
     float town = texture2D(uCloudsWater, vMapUv).b;
     float late = 1.0 - smoothstep(-0.14, 0.04, ndl0);
-    float grainy = uDetail > 0.5 && town * late > 0.004 ? closeUp(o.yzx, 190.0, px, 4.0).w : 0.0;
+    float fine1, fine2, grainy = 0.0;
     lit += col * vec3(0.022, 0.03, 0.05) * late; // by the light of the Moon
     // from low down a town is not one bright patch: streets and districts with the dark land between them
     float towns = 1.0, low = (1.0 - smoothstep(0.00008, 0.0006, px)) * step(0.01, town * late);
     if (low > 0.0) {
-      float net = pow(1.0 - abs(snoise(o * 700.0)), 7.0) + 0.9 * pow(1.0 - abs(snoise(o.zxy * 2100.0)), 6.0) * (0.5 + 0.5 * snoise(o * 320.0)) + 0.25 * sq(max(snoise(o.yzx * 5200.0), 0.0));
+      float lanes = fineAt(o, 130.0, px, fine1).w, streets = fineAt(o, 410.0, px, fine2).w;
+      grainy = lanes;
+      float net = pow(1.0 - min(1.0, 1.6 * abs(fine1)), 6.0) + 0.9 * pow(1.0 - min(1.0, 1.6 * abs(streets)), 5.0) * (0.5 + 0.5 * lanes) + 0.3 * sq(max(fine2, 0.0));
       towns = mix(1.0, 0.03 + 0.5 * net * smoothstep(0.05, 0.5, town), low);
     }
     emis += vec3(1.0, 0.72, 0.4) * town * (0.25 + town) * (4.5 + 3.5 * grainy) * late * towns * mix(0.3, 1.0, smoothstep(0.02, 0.5, length(cameraPosition - vPosW) / vSize));
@@ -902,8 +884,12 @@ void main() {
   // water glint
   if (wet > 0.0) {
     vec3 H = normalize(L + V);
-    float spec = pow(max(dot(N, H), 0.0), 90.0) * (uUseMap > 0.5 ? 0.45 : 0.9) + pow(max(dot(N, H), 0.0), 12.0) * 0.08;
-    lit += uLightColor * spec * wet * smoothstep(0.0, 0.1, ndl0);
+    float nh = max(dot(N, H), 0.0);
+    float spec = home
+      // waves spread the sun into a wide, soft shine, brighter where you look along the water
+      ? (0.1 * pow(nh, 22.0) + 0.1 * pow(nh, 75.0)) * (1.0 + 4.0 * pow(1.0 - max(dot(N0, V), 0.0), 4.0))
+      : pow(nh, 90.0) * (uUseMap > 0.5 ? 0.45 : 0.9) + pow(nh, 12.0) * 0.08;
+    lit += (home ? vec3(1.0, 0.95, 0.86) : uLightColor) * spec * wet * smoothstep(0.0, 0.1, ndl0);
   }
   if (icy > 0.0) {
     vec3 H = normalize(L + V);
@@ -917,7 +903,8 @@ void main() {
   // atmosphere rim (Fresnel) on the lit side
   float fres = pow(1.0 - mu, 3.0);
   float dayRim = smoothstep(-0.25, 0.4, ndl0);
-  lit += uAtm * uLightColor * fres * uAtmStrength * dayRim * 0.9;
+  if (home) lit = veil(lit, mu, 1.0, ndl0);
+  else lit += uAtm * uLightColor * fres * uAtmStrength * dayRim * 0.9;
   lit = mix(lit, uAtm * uLightColor * diff, uHaze * 0.25 * (0.4 + 0.6 * fres));
   if (uHurt > 0.0) {
     float pit = 0.0, burn = 0.0, hot = 0.0, near_ = 9.0, tilt = 0.0;
@@ -962,7 +949,6 @@ const CLOUD_FRAG = /* glsl */ `
 ${LOGDEPTH_FRAG_HEAD}
 ${LIGHT_UNIFORMS}
 uniform float uCover;
-uniform float uUseMap;
 uniform sampler2D uCloudsWater;
 varying vec2 vMapUv;
 uniform vec3 uCloudColor;
@@ -976,6 +962,8 @@ varying float vSize;
 ${NOISE_GLSL}
 ${RELIEF_GLSL}
 ${CLOSE_GLSL}
+${VEIL_GLSL}
+${FINE_GLSL}
 void main() {
   vec3 o = vObj;
   float slope = 0.0;
@@ -984,14 +972,22 @@ void main() {
   float c, a;
   if (uUseMap > 1.5) {
     c = texture2D(uCloudsWater, vMapUv).r;
-    vec2 by = vec2(texture2D(uCloudsWater, vMapUv + vec2(0.0012, 0.0)).r, texture2D(uCloudsWater, vMapUv + vec2(0.0, 0.0024)).r);
     if (c < 0.03) discard; // clear sky
+    // one plain look each is enough for the light on them
+    float lod = log2(max(px * float(textureSize(uCloudsWater, 0).x) * 0.16, 1.0));
+    vec2 by = vec2(textureLod(uCloudsWater, vMapUv + vec2(0.0012, 0.0), lod).r, textureLod(uCloudsWater, vMapUv + vec2(0.0, 0.0024), lod).r);
     slope = 0.9 * relief(o, vSun, c, by.x, by.y);
-    if (uDetail > 0.5) heap = closeUp(o + 0.0035 * snoiseG(o * 31.0).xyz, 60.0, px, 4.0);
+    float other, more;
+    if (dot(o, vSun) > -0.25) { // nobody sees heaps at night
+      vec4 big = fineAt(o, 6.0, px, other);
+      heap = fineAt(o + 0.012 * big.xyz, 31.0, px, more);
+      heap.w = 0.9 * heap.w + 0.6 * big.w;
+    }
     // from close by the blur of the map breaks up into heaps with gaps between them
     float crisp = uDetail * (1.0 - smoothstep(0.0008, 0.004, px));
     c += heap.w * (0.2 + 0.35 * crisp) * smoothstep(0.03, 0.3, c);
-    a = smoothstep(mix(0.08, 0.17, crisp), mix(0.85, 0.68, crisp), c) * 0.95;
+    // thin cloud lets the ground through, thick cloud hides it
+    a = 1.0 - exp(-4.6 * sq(max(c - mix(0.02, 0.1, crisp), 0.0)) - 0.7 * max(c - mix(0.03, 0.12, crisp), 0.0));
   } else {
     if (uDetail > 0.5) {
       vec3 pull = vec3(snoise(o * 31.0), snoise(o.zxy * 31.0), snoise(o.yzx * 31.0)) * 0.006;
@@ -1010,17 +1006,21 @@ void main() {
   vec3 L = normalize(uLightDir);
   vec3 V = normalize(cameraPosition - vPosW);
   float ndl = dot(N, L);
-  slope += (uUseMap > 1.5 ? 0.2 : 0.4) * facing(heap.xyz, o, vSun) * smoothstep(0.1, 0.5, c);
+  slope += (uUseMap > 1.5 ? 0.6 : 0.4) * facing(heap.xyz, o, vSun) * smoothstep(0.1, 0.5, c);
   float diff = clamp((ndl + 0.1) / 1.1, 0.0, 1.0);
   diff *= 1.0 + clamp(slope, -0.5, 0.35) * (1.0 - 0.6 * smoothstep(0.2, 0.9, ndl));
   float shade = 0.8 + 0.2 * c;
-  vec3 col = uCloudColor * uLightColor * min(diff * 1.25, 0.94) * shade;
-  col *= mix(vec3(1.0), vec3(1.0, 0.6, 0.4), exp(-sq(ndl / 0.15)) * 0.6);
+  bool home = uUseMap > 1.5;
+  vec3 sunC = home ? vec3(dot(uLightColor, vec3(0.3, 0.59, 0.11)) * 1.04) : uLightColor;
+  if (home) shade = 0.74 + 0.3 * smoothstep(0.1, 0.8, c);
+  vec3 col = (home ? vec3(1.0) : uCloudColor) * sunC * min(diff * 1.25, home ? 1.0 : 0.94) * shade;
+  col *= mix(vec3(1.0), vec3(1.0, 0.6, 0.4), exp(-sq(ndl / 0.15)) * (home ? 0.4 : 0.6));
+  if (home) col = veil(col, max(dot(N, V), 0.0), 0.3, ndl);
   float edge = smoothstep(0.0, 0.25, dot(N, V));
   // from close above they are as white as over the ground
   float high = length(cameraPosition - modelMatrix[3].xyz) / length(modelMatrix[0].xyz) - 1.0;
   float here = 1.0 - smoothstep(0.02, 0.25, high);
-  col = mix(col, vec3(0.95, 0.98, 1.03) * dot(col, vec3(0.3, 0.59, 0.11)) * 1.25, 0.8 * here);
+  if (!home) col = mix(col, vec3(0.95, 0.98, 1.03) * dot(col, vec3(0.3, 0.59, 0.11)) * 1.25, 0.8 * here);
   gl_FragColor = vec4(col, a * edge * 0.95);
   #include <logdepthbuf_fragment>
 }
@@ -1143,10 +1143,13 @@ function stormDir(seed: number): Vector3 {
   return new Vector3(Math.cos(lat) * Math.cos(lon), Math.sin(lat), Math.cos(lat) * Math.sin(lon));
 }
 
+/** What kind of world it is, fixed in its program: the graphics card then only prepares and runs the part for that kind. 1: a real map, 2: with clouds and water too. */
+const kindOf = (map: SolarMap | undefined, mode: number): Record<string, string> => ({ uUseMap: map ? (map.cloudsWater ? '2.0' : '1.0') : '0.0', uMode: String(mode) });
+
 /** Real-map uniforms shared by the surface and cloud shaders. */
-function mapUniforms(map?: SolarMap): Uniforms {
+function mapUniforms(map?: SolarMap, crated = false): Uniforms {
   return {
-    uUseMap: { value: map ? (map.cloudsWater ? 2 : 1) : 0 },
+    uFine: { value: map ? fineTexture(crated ? 'craters' : 'hills') : null },
     uMap: { value: map?.surface ?? null },
     uCloudsWater: { value: map?.cloudsWater ?? null },
   };
@@ -1173,13 +1176,13 @@ export function planetMaterial(
   return new ShaderMaterial({
     vertexShader: SPHERE_VERT,
     fragmentShader: isBarred({ seed }) ? warFrag() : SURFACE_FRAG,
+    defines: kindOf(opts.map, L.mode),
     uniforms: {
       ...shared,
-      ...mapUniforms(opts.map),
+      ...mapUniforms(opts.map, L.craters > 0),
       uMapTone: { value: L.mapTone ?? [1, 1, 1, 1] },
       ...ringUniforms(L, opts.map),
       uDrift: { value: 0 },
-      uMode: { value: L.mode },
       uPal0: { value: v3(L.palette[0]) },
       uPal1: { value: v3(L.palette[1]) },
       uPal2: { value: v3(L.palette[2]) },
@@ -1268,7 +1271,7 @@ export class PlanetObject {
   /** What a piece of it looks like from outside: its map, or its colours. */
   get skin(): { map: Texture | null; tone: Vector4; low: Vector3; high: Vector3 } {
     const u = (this.body.material as ShaderMaterial).uniforms;
-    return { map: u.uUseMap.value > 0.5 ? (u.uMap.value as Texture) : null, tone: u.uMapTone.value as Vector4, low: u.uPal0.value as Vector3, high: u.uPal1.value as Vector3 };
+    return { map: u.uMap.value ? (u.uMap.value as Texture) : null, tone: u.uMapTone.value as Vector4, low: u.uPal0.value as Vector3, high: u.uPal1.value as Vector3 };
   }
 
   constructor(
@@ -1303,6 +1306,7 @@ export class PlanetObject {
         new ShaderMaterial({
           vertexShader: SPHERE_VERT,
           fragmentShader: CLOUD_FRAG,
+          defines: kindOf(map, 0),
           uniforms: { ...this.shared, ...mapUniforms(map), uCover: { value: L.clouds }, uCloudColor: { value: v3(L.cloudColor) }, uDetail: { value: detail } },
           transparent: true,
           depthWrite: false,

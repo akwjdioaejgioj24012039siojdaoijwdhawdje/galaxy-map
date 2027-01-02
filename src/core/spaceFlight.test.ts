@@ -1,6 +1,6 @@
 import { Quaternion, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
-import { aimOf, dirOf, facing, inLight, landfall, leanOf, pullOf, shipSpeed, standing, turnFor } from './spaceFlight';
+import { aimOf, dirOf, facing, inLight, landfall, leanOf, levelling, pullOf, shipSpeed, standing, turnFor } from './spaceFlight';
 import { craftWay, trueWay } from './scale';
 
 describe('flying between the ground and space', () => {
@@ -8,6 +8,8 @@ describe('flying between the ground and space', () => {
     expect(shipSpeed(0.1, 1)).toBeLessThan(shipSpeed(1, 1));
     expect(shipSpeed(1, 1)).toBeLessThan(shipSpeed(30, 1));
     expect(pullOf(0.05)).toBeGreaterThan(pullOf(3));
+    expect(levelling(0.12)).toBe(0);
+    expect(levelling(0.045)).toBe(1);
   });
   it('points the ship where it should, belly down', () => {
     const q = facing(new Vector3(1, 0.2, 0), new Vector3(0, 1, 0));

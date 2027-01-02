@@ -40,7 +40,7 @@ export function nextStep(all: readonly { bytes: number; fresh: unknown }[], i: n
 }
 
 /** Draws all of a scene into a tiny picture, a few things in each frame. `go`: false to stop. */
-export async function drawAhead(r: WebGLRenderer, scene: Scene, camera: Camera, go: () => boolean = () => true): Promise<void> {
+export async function drawAhead(r: WebGLRenderer, scene: Scene, camera: Camera, go: () => boolean = () => true, tell?: (share: number) => void): Promise<void> {
   const all: Object3D[] = [];
   scene.traverseVisible((o) => void (((o as Mesh).isMesh || (o as unknown as { isPoints?: boolean }).isPoints || (o as unknown as { isLine?: boolean }).isLine) && all.push(o)));
   const tiny = new WebGLRenderTarget(4, 4);
@@ -80,6 +80,7 @@ export async function drawAhead(r: WebGLRenderer, scene: Scene, camera: Camera, 
         if (p) drawn.add(p);
       }
       i = to;
+      tell?.(i / all.length);
       await breath();
       if (!go()) return;
     }

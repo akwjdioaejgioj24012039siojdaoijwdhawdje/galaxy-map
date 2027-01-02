@@ -9,6 +9,12 @@
   </head>
   <body>
     <canvas id="c"></canvas>
+    <div id="ready" role="dialog" aria-label="Getting ready">
+      <strong>Galaxy Map</strong>
+      <div role="progressbar" aria-label="Getting ready" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i></i></div>
+      <p>The stars</p>
+      <button type="button">Start now</button>
+    </div>
     <div id="labels"></div>
     <i id="aim" hidden></i>
     <button id="menus" type="button" aria-controls="side" aria-expanded="true" aria-label="Hide sidebar" title="Hide sidebar (H)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 4.5h14v11H3zM8 4.5v11"/></svg></button>
@@ -52,7 +58,7 @@
             <p>An Xbox or PlayStation controller works too. Move with the left stick and look with the right one. A selects what is in the middle, B goes back, Y presses the main button or gets you in and out of the ship, and Menu opens the tours. On the ground, the right trigger runs or speeds up the ship.</p>
             <p>Colours come from real measurements, but they are stronger here than your eyes would see them.</p>
             <p>Values that say “about” or “probably” are estimates.</p>
-            <p>Stars: <a href="https://www.cosmos.esa.int/gaia">ESA/Gaia/DPAC</a> and <a href="https://github.com/astronexus/HYG-Database">HYG</a> (CC BY-SA 4.0). Galaxies: <a href="https://github.com/mattiaverga/OpenNGC">OpenNGC</a> (CC BY-SA 4.0), <a href="https://data.desi.lbl.gov/doc/">DESI DR1</a> (CC BY 4.0) and <a href="https://www.sdss.org/">SDSS</a>. Planets: <a href="https://github.com/OpenExoplanetCatalogue/open_exoplanet_catalogue">Open Exoplanet Catalogue</a>. Maps of the planets and our Moon: <a href="https://www.solarsystemscope.com/textures">Solar System Scope</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, adapted). Maps of Pluto, Ceres, Vesta and the other moons: <a href="https://astrogeology.usgs.gov/">USGS Astrogeology</a>. Satellites: <a href="https://celestrak.org/">CelesTrak</a>. Far spacecraft: <a href="https://www.heavens-above.com/">Heavens-Above</a>. Collisions: LIGO, Virgo and KAGRA. Real places on Earth: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> and <a href="https://overturemaps.org/">Overture Maps</a> (ODbL), heights from <a href="https://registry.opendata.aws/terrain-tiles/">Terrain Tiles</a>, pictures with modified Copernicus Sentinel data. The Earth to fly over: <a href="https://www.naturalearthdata.com/">Natural Earth</a> and NASA Blue Marble.</p>
+            <p>Stars: <a href="https://www.cosmos.esa.int/gaia">ESA/Gaia/DPAC</a> and <a href="https://github.com/astronexus/HYG-Database">HYG</a> (CC BY-SA 4.0). Galaxies: <a href="https://github.com/mattiaverga/OpenNGC">OpenNGC</a> (CC BY-SA 4.0), <a href="https://data.desi.lbl.gov/doc/">DESI DR1</a> (CC BY 4.0) and <a href="https://www.sdss.org/">SDSS</a>. Planets: <a href="https://github.com/OpenExoplanetCatalogue/open_exoplanet_catalogue">Open Exoplanet Catalogue</a>. Maps of the planets and our Moon: <a href="https://www.solarsystemscope.com/textures">Solar System Scope</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, adapted). Sharper maps of the Earth, the Moon and Mars: NASA Blue Marble, LROC (NASA, GSFC, Arizona State University) and Viking (NASA, JPL, USGS). Maps of Pluto, Ceres, Vesta and the other moons: <a href="https://astrogeology.usgs.gov/">USGS Astrogeology</a>. Satellites: <a href="https://celestrak.org/">CelesTrak</a>. Far spacecraft: <a href="https://www.heavens-above.com/">Heavens-Above</a>. Collisions: LIGO, Virgo and KAGRA. Real places on Earth: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> and <a href="https://overturemaps.org/">Overture Maps</a> (ODbL), heights from <a href="https://registry.opendata.aws/terrain-tiles/">Terrain Tiles</a>, pictures with modified Copernicus Sentinel data. The Earth to fly over: <a href="https://www.naturalearthdata.com/">Natural Earth</a> and NASA Blue Marble.</p>
           </div>
         </details>
       </footer>

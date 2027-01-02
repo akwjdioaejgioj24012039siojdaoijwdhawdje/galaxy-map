@@ -434,7 +434,7 @@ export class Cockpit {
       p.stroke();
       p.globalAlpha = 1;
       text('Rockets', 292, 212, 23, quiet);
-      for (let i = 0; i < 4; i++) {
+      for (let i = 0; i < Math.max(4, d.rockets ?? 0); i++) {
         p.fillStyle = i < (d.rockets ?? 0) ? '#ffc65c' : 'rgba(241,239,234,0.14)';
         p.beginPath();
         p.roundRect(392 + i * 30, 190, 15, 29, 7);

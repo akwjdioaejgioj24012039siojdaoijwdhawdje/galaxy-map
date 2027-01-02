@@ -454,6 +454,27 @@ export class App {
     await this.localView().prepare(refKey(ref), () => systemModelFor(ref, this.starContext));
   }
 
+  /** Before you start: everything a first flight shows is made ready behind the loading screen. */
+  async rehearse(tell: (share: number, what: string) => void, go: () => boolean): Promise<void> {
+    tell(0, 'The stars');
+    await this.ready;
+    tell(0.06, 'The stars');
+    await this.loadSystems();
+    if (!go()) return;
+    const ref: StarRef = { kind: 'hyg', index: 0 };
+    const local = this.localView();
+    this.refPosition(ref, local.site);
+    this.resting = true;
+    try {
+      await local.rehearse(refKey(ref), () => systemModelFor(ref, this.starContext), (k, what) => tell(0.1 + 0.9 * k, what), go);
+    } finally {
+      this.resting = false;
+    }
+  }
+  /** behind the loading screen the sky needs no more than a picture now and then */
+  private resting = false;
+  private rested = 0;
+
   /** Watch how a star will end. */
   async openDeath(ref: StarRef, star: DyingStar): Promise<void> {
     const local = this.localView();
@@ -583,6 +604,13 @@ export class App {
     const dt = (now - this.last) / 1000;
     this.systemLayer?.update(dt);
     this.last = now;
+    if (this.resting && !this.local?.active) {
+      if (now - this.rested > 700) {
+        this.rested = now;
+        this.paint(0);
+      }
+      return;
+    }
     // the ground, planets and the stars are different work, so each finds its own limit
     const walking = this.local?.viewing === 'surface';
     const near = !!this.local?.active;

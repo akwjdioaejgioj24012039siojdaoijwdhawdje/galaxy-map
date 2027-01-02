@@ -62,7 +62,7 @@ export class Patch {
     return { lat: Math.atan(Math.sinh(-(this.z0 + z / this.k) / this.r)) / RAD, lon: wrapLon((this.x0 + x / this.k) / this.r / RAD) };
   }
   local(g: Geo): [number, number] {
-    const lat = Math.max(-85, Math.min(85, g.lat));
+    const lat = Math.max(-89, Math.min(89, g.lat));
     return [wrapLon(g.lon - this.at.lon) * RAD * this.r * this.k, (-Math.asinh(Math.tan(lat * RAD)) * this.r - this.z0) * this.k];
   }
 }
