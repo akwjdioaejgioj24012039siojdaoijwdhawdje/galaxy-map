@@ -1,11 +1,11 @@
 import { AdditiveBlending, BufferAttribute, DoubleSide, DynamicDrawUsage, InstancedBufferAttribute, InstancedBufferGeometry, InstancedMesh, Matrix4, Mesh, PerspectiveCamera, Quaternion, Scene, ShaderMaterial, Vector3, Vector4, type Color, type IUniform, type Object3D, type WebGLRenderer } from 'three';
-import { FAMOUS, inLight, KINDS, leanOf, landfall, levelling, Lookout, looksLike, pullOf, shipSpeed } from '../core/spaceFlight';
+import { FAMOUS, inLight, KINDS, leanOf, landfall, levelling, Lookout, looksLike, pullOf, shipSpeed, steepest } from '../core/spaceFlight';
 import { trueWay } from '../core/scale';
 import { elementsAt, EARTH_KM, ownerName, placeOn, semiMajorKm, type Satellites } from '../data/satellites';
 import { CRAFT_M, type CraftModel } from '../data/spacecraft';
 import type { SmallBody } from '../data/smallBodies';
 import { mulberry32 } from '../gen/rng';
-import { el } from '../ui/plain';
+import { el, sidebar } from '../ui/plain';
 import { CRAFT_F, CRAFT_V, THREAD_F, THREAD_V } from './battleShaders';
 import { Cockpit, keepSeat, savedSeat } from './cockpit';
 import { CraftObject } from './craft';
@@ -92,8 +92,11 @@ export class StarFlight {
   gap = 9;
   private readonly up = new Vector3(0, 1, 0);
   private held: { key: string; at: Vector3 } | null = null;
-  /** sinking into the air of a world: 0..1 */
-  private sinking: { from: Vector3; to: Vector3; turn: Quaternion; end: Quaternion; t: number; done: () => void } | null = null;
+  /** how high above it (in its radii) the ground takes over, and whether that is there already */
+  low = 0.012;
+  landReady = false;
+  /** how far you have rolled the ship: it stays like that, and the view keeps level */
+  rolled = 0;
   /** glow of the air around the ship, 0..1 */
   private heat = 0;
 
@@ -126,6 +129,13 @@ export class StarFlight {
   private readonly fastBtn = el('button', 'cruise-fast boost', 'Boost');
   private readonly shipBtn = el('button');
   private readonly seatBtn = el('button');
+  private readonly satsBtn = el('button');
+  private readonly panel = el('aside', 'planet-panel surface-panel');
+  private readonly title = el('h2');
+  private readonly lead = el('p', 'lead');
+  private readonly line = el('p', 'flight');
+  /** satellites are only shown when you ask for them */
+  private wanted = false;
   private readonly mark = el('div', 'meet-mark');
   private readonly signs = FAMOUS.map(() => el('div', 'sat-sign'));
   private readonly glow = el('div', 'air-glow');
@@ -150,7 +160,6 @@ export class StarFlight {
   }
 
   private build(): void {
-    const top = el('div', 'cruise-top');
     const leave = el('button', 'back', 'Back to the map');
     leave.addEventListener('click', () => this.host.leave());
     this.shipBtn.addEventListener('click', () => {
@@ -162,7 +171,21 @@ export class StarFlight {
       this.seatBtn.blur();
       this.sit(!this.seat);
     });
-    top.append(leave, this.shipBtn, this.seatBtn);
+    this.satsBtn.addEventListener('click', () => {
+      this.satsBtn.blur();
+      this.wanted = !this.wanted;
+      this.satsBtn.setAttribute('aria-pressed', String(this.wanted));
+      this.satsBtn.textContent = this.wanted ? 'Hide satellites' : 'Show satellites';
+      if (!this.wanted) this.drop();
+      this.calm = 0;
+    });
+    this.satsBtn.textContent = 'Show satellites';
+    const actions = el('div', 'actions');
+    actions.append(this.shipBtn, this.seatBtn, this.satsBtn);
+    leave.className = 'back';
+    this.panel.append(leave, this.title, this.lead, actions, this.line);
+    this.panel.hidden = true;
+    sidebar().append(this.panel);
     this.stopBtn.addEventListener('click', () => {
       this.stopBtn.blur();
       if (this.visiting) this.flyOn();
@@ -171,7 +194,7 @@ export class StarFlight {
     this.slip.append(this.word, ...this.lines, this.stopBtn);
     this.stick.append(el('i'));
     this.mark.append(el('span'));
-    this.ui.append(this.glow, ...this.signs, this.mark, this.slip, top, this.fastBtn, this.stick);
+    this.ui.append(this.glow, ...this.signs, this.mark, this.slip, this.fastBtn, this.stick);
     this.ui.hidden = true;
     document.body.append(this.ui);
     this.fastBtn.addEventListener('pointerdown', (e) => {
@@ -259,26 +282,28 @@ export class StarFlight {
     this.lookout = new Lookout(s);
   }
   get seesSatellites(): boolean {
-    return !!this.sats;
+    return !!this.sats && this.wanted;
   }
 
   /** Take the ship at `at`, pointing as `q` says. */
-  start(at: Vector3, q: Quaternion, go: number, lean = 0): void {
+  start(at: Vector3, q: Quaternion, go: number, rolled = 0): void {
     this.pos.copy(at);
     this.q.copy(q).normalize();
     this.head.copy(this.q);
     this.coarse = matchMedia('(pointer: coarse)').matches;
-    Object.assign(this, { go: clamp(go, 0.25, 1), speed: 0, lean, on: true, boost: 0, visit: 0, visiting: false, sinking: null, heat: 0, calm: 2, held: null, fast: false });
+    Object.assign(this, { go: clamp(go, 0.25, 1), speed: 0, lean: 0, rolled, landReady: false, on: true, boost: 0, visit: 0, visiting: false, heat: 0, calm: 2, held: null, fast: false });
     this.rate.set(0, 0, 0);
     this.drag.x = this.drag.y = 0;
     this.drop();
     this.ui.hidden = false;
-    document.body.dataset.cruise = '';
+    document.body.dataset.cruise = document.body.dataset.space = '';
+    this.panel.hidden = false;
     this.stick.hidden = this.fastBtn.hidden = !this.coarse;
     this.ready();
     this.change(savedShip());
     this.sit(savedSeat());
     this.head_();
+    this.lead.textContent = this.coarse ? 'Drag to steer. Push the round stick up to go faster, down to slow down.' : 'Drag to steer. W faster, S slower, A and D to turn, Q and E to roll, Shift to boost.';
     if (!this.told) this.host.hint(this.coarse ? 'You are in space. Push the stick up to go, drag to steer. Fly down at any solid world to enter its air.' : 'You are in space. W goes, S brakes, drag or A and D steer, Shift boosts. Fly down at any solid world to enter its air.');
     this.told = true;
     window.addEventListener('keydown', this.onKey);
@@ -293,8 +318,9 @@ export class StarFlight {
   stop(): void {
     if (!this.on) return;
     this.on = false;
-    this.ui.hidden = true;
+    this.ui.hidden = this.panel.hidden = true;
     delete document.body.dataset.cruise;
+    delete document.body.dataset.space;
     this.drop();
     this.onBlur();
     window.removeEventListener('keydown', this.onKey);
@@ -374,35 +400,43 @@ export class StarFlight {
     this.go = clamp(this.go + gas * 0.55 * ship.pull * dt, 0, 1);
     this.boost += ((boost ? 1 : 0) - this.boost) * (1 - Math.exp(-dt * 3));
     if (boost) this.go = Math.max(this.go, Math.min(0.5, this.go + dt));
-    const steer = this.sinking ? 0 : 1;
     const soft = 1 - Math.exp(-dt * 6);
-    this.rate.x += (nose * 0.75 * ship.turn * steer - this.rate.x) * soft;
-    this.rate.y += (-turn * 0.95 * ship.turn * steer - this.rate.y) * soft;
-    this.rate.z += (roll * 1.9 * ship.turn * steer - this.rate.z) * soft;
+    this.rate.x += (nose * 0.75 * ship.turn - this.rate.x) * soft;
+    this.rate.y += (-turn * 0.95 * ship.turn - this.rate.y) * soft;
+    this.rate.z += (roll * 2.9 * ship.turn - this.rate.z) * soft;
     const take = 1 - Math.exp(-dt * 9);
     const [dx, dy] = [this.drag.x * take, this.drag.y * take];
     this.drag.x -= dx;
     this.drag.y -= dy;
     const air = levelling(this.gap);
-    if (!this.visiting && steer) {
-      // at the edge of the air you turn about what is up there, in space about the ship's own axis, and a roll stays as you left it
+    if (!this.visiting) {
+      // at the edge of the air you turn about what is up there, in space about the ship's own axis
       const yaw = this.rate.y * dt + dx;
       const own = new Vector3(0, 1, 0).applyQuaternion(this.q);
       const about = this.up.clone().multiplyScalar(own.dot(this.up) < 0 ? -1 : 1).lerp(own, 1 - air * 0.85).normalize();
       this.q.premultiply(new Quaternion().setFromAxisAngle(about, yaw));
       this.q.multiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), this.rate.x * dt + dy));
-      this.q.multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), this.rate.z * dt));
-      if (!roll && this.speed > 0 && new Vector3(0, 0, -1).applyQuaternion(this.q).dot(this.up) < 0) this.q.multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), leanOf(this.q, this.up) * (1 - Math.exp(-dt * 3 * air))));
+      // a roll stays as you left it; only a tiny rest of one goes away
+      this.rolled = Math.atan2(Math.sin(this.rolled + this.rate.z * dt), Math.cos(this.rolled + this.rate.z * dt));
+      if (!roll && Math.abs(this.rolled) < 0.1) this.rolled *= Math.exp(-dt * 2.2);
+      const down = this.forward.dot(this.up);
+      // close to a world the view comes level with it
+      if (down < 0.3) this.q.multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), leanOf(this.q, this.up) * (1 - Math.exp(-dt * 2 * air))));
+      const most = this.near?.solid ? steepest(this.gap, this.low, this.landReady) : -1;
+      if (down < most) {
+        const way = this.forward;
+        const side = way.clone().cross(this.up);
+        this.q.premultiply(new Quaternion().setFromAxisAngle(side.lengthSq() > 0.001 ? side.normalize() : new Vector3(1, 0, 0).applyQuaternion(this.q), (Math.asin(most) - Math.asin(Math.max(-1, down))) * (1 - Math.exp(-dt * 2.4))));
+      }
     }
     const swing = clamp(-(this.rate.y + dx / Math.max(dt, 1e-3) * 0.6) * 0.7, -0.9, 0.9);
     this.lean += (swing - this.lean) * (1 - Math.exp(-dt * 4));
     // --- the way ---
     const meet = this.met && !this.visiting ? 0.1 + 0.9 * smooth(260, 1000, this.met.at.length()) : this.visiting ? 0 : 1;
-    const top = shipSpeed(this.gap * (this.near?.size ?? 1), this.near?.size ?? 1) * (1 + 1.5 * this.boost) * (0.7 + 0.3 * ship.speed);
-    this.speed += (this.go * top * meet - this.speed) * (1 - Math.exp(-dt * 2.2));
+    const goal = this.go * this.top(worlds, sun) * (1 + 1.5 * this.boost) * (0.7 + 0.3 * ship.speed) * meet;
+    this.speed += (goal - this.speed) * (1 - Math.exp(-dt * (goal < this.speed ? 9 : 2.2)));
     const before = this.pos.clone();
-    if (this.sinking) this.sink(dt);
-    else this.pos.addScaledVector(this.forward, this.speed * dt);
+    this.pos.addScaledVector(this.forward, this.speed * dt);
     if (this.flung.lengthSq() > 1e-8) {
       this.pos.addScaledVector(this.flung, dt);
       this.flung.multiplyScalar(Math.exp(-2.4 * dt));
@@ -422,9 +456,21 @@ export class StarFlight {
     if (w && this.gap < 1.5) {
       const d = w.at.clone().sub(this.held!.at);
       this.pos.add(d);
-      this.sinking?.from.add(d);
-      this.sinking?.to.add(d);
     }
+  }
+
+  /** What all the worlds around allow: one that you only pass by hardly slows you down. */
+  private top(worlds: readonly World[], sun: number): number {
+    const f = this.forward;
+    const rel = new Vector3();
+    let top = Math.max(0.05, (this.pos.length() - sun * 1.5) * 1.6);
+    for (const w of worlds) {
+      const far = rel.copy(this.pos).sub(w.at).length();
+      const way = rel.dot(f);
+      const miss = Math.sqrt(Math.max(0, far * far - way * way)) / w.size;
+      top = Math.min(top, shipSpeed(far - w.size, w.size, way / far, miss));
+    }
+    return top;
   }
 
   private sense(worlds: readonly World[], before: Vector3, sun: number): void {
@@ -442,7 +488,7 @@ export class StarFlight {
     const was = before.sub(best.at).normalize();
     this.up.copy(this.pos).sub(best.at).normalize();
     // close to the ground the ship follows the curve of the world
-    if (!this.visiting && !this.sinking) this.q.premultiply(new Quaternion().slerp(new Quaternion().setFromUnitVectors(was, this.up), pullOf(this.gap)));
+    if (!this.visiting) this.q.premultiply(new Quaternion().slerp(new Quaternion().setFromUnitVectors(was, this.up), pullOf(this.gap)));
   }
 
   /** The star and the worlds are solid. */
@@ -460,7 +506,7 @@ export class StarFlight {
       this.flung.copy(this.pos).sub(w.at).setLength(w.size * 14);
       this.go = this.speed = 0;
       this.host.away();
-    } else if (keep(w.at, w.size * (this.sinking ? 1.001 : w.solid ? 1.014 : 1.045)) && !w.solid && this.refused !== w.key) {
+    } else if (keep(w.at, w.size * (w.solid ? 1 + this.low * (w === this.near ? 0.94 : 1) : 1.045)) && !w.solid && this.refused !== w.key) {
       this.refused = w.key;
       this.host.hint(`${w.name} is made of gas, so there is no ground to go down to.`);
     }
@@ -472,50 +518,29 @@ export class StarFlight {
 
   // --- down into the air ------------------------------------------------------------------------------
 
-  /** The world you are flying down to, and the place (from its middle) where you would meet it. */
+  /** The world you are flying down to, and the place (from its middle) where you would meet it; the one right below you counts as well. */
   aim(): { world: World; spot: Vector3; gap: number } | null {
-    const w = this.near;
-    if (!w?.solid || this.sinking || this.visiting || this.gap > 1.3) return null;
-    const rel = this.pos.clone().sub(w.at);
+    if (this.visiting) return null;
     const f = this.forward;
-    if (f.dot(this.up) > -0.05) return null;
-    // the air reaches higher up than the ground: whoever skims it goes in as well
-    const spot = landfall(rel, f, w.size) ?? (this.gap < 0.06 ? landfall(rel, f.clone().addScaledVector(this.up, -0.45).normalize(), w.size) : null);
-    return spot && { world: w, spot, gap: this.gap };
+    const w = this.near;
+    if (w?.solid && !w.barred && this.gap < 1.3) {
+      if (f.dot(this.up) > 0.25) return null;
+      return { world: w, spot: (f.dot(this.up) < -0.3 && landfall(this.pos.clone().sub(w.at), f, w.size)) || this.up.clone(), gap: this.gap };
+    }
+    let best: { world: World; spot: Vector3; gap: number } | null = null;
+    for (const q of this.host.worlds()) {
+      if (!q.solid || q.barred) continue;
+      const rel = this.pos.clone().sub(q.at);
+      const gap = rel.length() / q.size - 1;
+      const spot: Vector3 | null = gap < 40 && (!best || gap * q.size < best.gap * best.world.size) ? landfall(rel, f, q.size) : null;
+      if (spot) best = { world: q, spot, gap };
+    }
+    return best;
   }
 
-  /** Go in: the air begins to glow, and the ship ends up `high` (in radii) over `spot`, still flying the way it does. */
-  enter(spot: Vector3, high: number, done: () => void): void {
-    const w = this.near;
-    if (!w || this.sinking) return;
-    const to = w.at.clone().addScaledVector(spot, w.size * (1 + high));
-    // level out a little, so that the horizon is in the picture when the ground takes over
-    const way = this.forward;
-    const flat = way.clone().addScaledVector(spot, -way.dot(spot));
-    if (flat.lengthSq() < 1e-4) flat.copy(new Vector3(0, 1, 0).applyQuaternion(this.q)).addScaledVector(spot, -new Vector3(0, 1, 0).applyQuaternion(this.q).dot(spot));
-    flat.normalize();
-    const steep = clamp(Math.asin(clamp(way.dot(spot))), -0.5, -0.12);
-    const goal = flat.multiplyScalar(Math.cos(steep)).addScaledVector(spot, Math.sin(steep));
-    const end = this.q.clone().premultiply(new Quaternion().setFromUnitVectors(way, goal));
-    end.multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), leanOf(end, spot)));
-    this.sinking = { from: this.pos.clone(), to, turn: this.q.clone(), end, t: 0, done };
-  }
-  private sink(dt: number): void {
-    const s = this.sinking!;
-    s.t = Math.min(1, s.t + dt / 1.5);
-    const k = s.t * (2 - s.t);
-    // along the curve, not through the ground
-    const w = this.near!;
-    const [a, b] = [s.from.clone().sub(w.at), s.to.clone().sub(w.at)];
-    const long = a.length() + (b.length() - a.length()) * k;
-    this.pos.copy(a.lerp(b, k).setLength(long)).add(w.at);
-    this.q.slerpQuaternions(s.turn, s.end, smooth(0, 1, s.t));
-    if (s.t < 1) return;
-    const { done } = s;
-    queueMicrotask(done);
-  }
-  get going(): boolean {
-    return !!this.sinking;
+  /** How the ship itself lies: the way it flies, and rolled as you left it. */
+  private ownQ(): Quaternion {
+    return this.q.clone().multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), this.rolled));
   }
 
   // --- what is close by ---------------------------------------------------------------------------------
@@ -554,7 +579,7 @@ export class StarFlight {
     }
     // --- is there another one? ---
     const you = this.gap < 30 ? this.inSky() : null;
-    if (!you || you.length() > 7.5 || this.sinking || this.coming || !this.lookout || this.go < 0.05 || this.gap < 0.012) return;
+    if (!this.wanted || !you || you.length() > 7.5 || this.coming || !this.lookout || this.go < 0.05 || this.gap < 0.012) return;
     this.calm -= dt;
     if (this.calm > 0) return;
     const found = this.lookout.look(you, this.sky!.ms, share > 0.6 ? 2000 : 1000);
@@ -589,7 +614,7 @@ export class StarFlight {
     const { obj, scene, ready } = this.model(model);
     await ready;
     this.coming = false;
-    if (!this.on || this.met || this.sinking) return;
+    if (!this.on || this.met || !this.wanted) return;
     const real = CRAFT_M[model];
     const size = Math.max(LEAST_M, real);
     this.lookout!.meet(i);
@@ -649,11 +674,11 @@ export class StarFlight {
     const { lens } = this;
     const inside = this.inside;
     this.head.slerp(this.q, 1 - Math.exp(-dt * (inside ? 16 : 7)));
-    if (inside) this.eye.copy(EYES).applyQuaternion(this.q);
+    if (inside) this.eye.copy(EYES).applyQuaternion(this.ownQ());
     else this.eye.copy(this.behind());
     const shake = this.heat * (inside ? 0.5 : 1);
     const wob = new Quaternion().set(0.005 * shake * Math.sin(this.now * 61), 0.005 * shake * Math.sin(this.now * 73 + 1), 0.006 * shake * Math.sin(this.now * 57 + 2), 1).normalize();
-    lens.quaternion.copy(this.head).multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), -this.lean * (inside ? 0 : 0.18))).multiply(wob);
+    lens.quaternion.copy(this.head).multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), inside ? this.rolled : 0.3 * Math.sin(this.rolled) - this.lean * 0.18)).multiply(wob);
     lens.position.copy(this.eye);
     if (this.visit > 0 && this.met) {
       // round the satellite, with your ship beside it
@@ -708,7 +733,7 @@ export class StarFlight {
     // --- the ship ---
     const hull = this.hull(this.ship);
     hull.visible = !this.inside;
-    hull.quaternion.copy(this.q).multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), -this.lean * 0.9)).multiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), this.rate.x * 0.16));
+    hull.quaternion.copy(this.q).multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), this.rolled - this.lean * 0.9)).multiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), this.rate.x * 0.16));
     const power = clamp(0.12 + 0.5 * this.go + 0.25 * Math.max(0, gas) + 0.45 * this.boost, 0.1, 1.2) * (1 - 0.85 * smooth(0, 1, this.visit));
     this.power_ = power;
     this.state.setXYZW(0, power, 0, 0, 0.37);
@@ -721,28 +746,29 @@ export class StarFlight {
     }
     // --- dust, so that you see how fast you go ---
     const a = new Vector3();
-    const vel = this.forward.multiplyScalar(-this.pace * (1 + this.boost));
+    const rush = Math.max(this.boost, 0.6 * smooth(0.15, 1.2, this.near ? this.speed / this.near.size : 0));
+    const vel = this.forward.multiplyScalar(-this.pace * (1 + this.boost + 4 * rush));
     const wrap = (v: number, e: number): number => v - Math.floor((v - e) / BOX + 0.5) * BOX;
     for (let i = 0; i < DUST * (share > 0.5 ? 1 : 0.6); i++) {
       const d = this.dust[i];
       a.set(wrap(d.x - this.ran.x, this.eye.x), wrap(d.y - this.ran.y, this.eye.y), wrap(d.z - this.ran.z, this.eye.z));
       const far = a.distanceTo(this.eye) / (BOX / 2);
       if (far < 0.05 || far > 1) continue;
-      this.thread(a, a.clone().addScaledVector(vel, 0.03), [0.62, 0.7, 0.85], 0.3 * (1 - far) * Math.min(1, far * 5) * Math.min(1, this.pace / 60), 0.07);
+      this.thread(a, a.clone().addScaledVector(vel, 0.03), [0.62, 0.7, 0.85], (0.3 + 0.3 * rush) * (1 - far) * Math.min(1, far * 5) * Math.min(1, this.pace / 60), 0.07);
     }
     // --- the air glows where the ship hits it ---
-    const s = this.sinking;
-    const hot = s && this.near?.air ? smooth(0.05, 0.5, s.t) : 0;
-    this.heat += (hot - this.heat) * (1 - Math.exp(-dt * 6));
+    const hot = w?.air && w.solid && this.forward.dot(this.up) < 0 ? (1 - smooth(this.low, this.low * 4, this.gap)) * smooth(0.1, 0.5, this.go) : 0;
+    this.heat += (hot - this.heat) * (1 - Math.exp(-dt * 4));
     if (this.heat > 0.02) {
       const q = hull.quaternion;
-      for (let i = 0; i < 46; i++) {
+      for (let i = 0; i < 18; i++) {
         const t = (this.now * (1.6 + (i % 5) * 0.22) + i * 0.618) % 1;
         const ang = i * 2.39996;
-        const wide = 1.4 + 5.2 * Math.sqrt(t) + (i % 3) * 0.5;
-        a.set(Math.cos(ang) * wide, Math.sin(ang) * wide * 0.55, -7 + t * 20).applyQuaternion(q);
-        const b = new Vector3(Math.cos(ang) * wide * 1.12, Math.sin(ang) * wide * 0.62, -7 + t * 20 + 5).applyQuaternion(q);
-        this.thread(a, b, i % 4 ? [1, 0.36, 0.1] : [1, 0.72, 0.4], this.heat * 0.85 * (1 - t), 0.16 + 0.3 * t, 1);
+        // it streams off the hull, close to it
+        const wide = 1.2 + 2.6 * t + (i % 3) * 0.3;
+        a.set(Math.cos(ang) * wide * 1.5, Math.sin(ang) * wide * 0.4, -6 + t * 16).applyQuaternion(q);
+        const b = new Vector3(Math.cos(ang) * wide * 1.6, Math.sin(ang) * wide * 0.42, -6 + t * 16 + 11).applyQuaternion(q);
+        this.thread(a, b, [1, 0.72, 0.5], this.heat * 0.22 * (1 - t) * Math.min(1, t * 6), 0.1 + 0.2 * t, 1);
       }
     }
     this.glow.style.opacity = (this.heat * 0.8).toFixed(3);
@@ -770,10 +796,10 @@ export class StarFlight {
     const w = this.near;
     const glow = (this.own.uGlobeColor.value as Vector3).clone().multiplyScalar(0.55);
     const m = this.met;
-    const back = this.q.clone().invert();
+    const back = this.ownQ().invert();
     const v = m?.at.clone().applyQuaternion(back);
     this.cockpit!.update(dt, this.ship, {
-      ship: this.q, head: this.head, up: this.up, sun: this.own.uSun.value as Vector3, light: this.own.uSunColor.value as Vector3,
+      ship: this.ownQ(), head: this.head.clone().multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), this.rolled)), up: this.up, sun: this.own.uSun.value as Vector3, light: this.own.uSunColor.value as Vector3,
       high: SPACE, low: SPACE, ground: glow, x, y, rain: 0, shake: this.heat, fine: share > 0.6, away: this.climb,
     }, {
       speed: this.pace * 30, share: this.go, throttle: this.go, boost: this.boost > 0.5, height: w ? this.gap * w.km * 1000 : undefined,
@@ -818,14 +844,22 @@ export class StarFlight {
 
   // --- what is written over it --------------------------------------------------------------------------
 
+  /** What the sidebar says; the slip in the middle has the numbers. */
+  private tell(): void {
+    const w = this.near && this.gap < 14 ? this.near : null;
+    this.put(this.title, w ? `Near ${w.name.replace(/^The /, 'the ')}` : 'Open space');
+    this.put(this.line, !w ? 'Fly toward any planet or moon.' : w.solid && !w.barred ? 'Fly down and you come out over its ground.' : '');
+    this.satsBtn.hidden = !this.sats;
+  }
   private put(e: HTMLElement, text: string): void {
     if (e.textContent !== text) e.textContent = text;
     e.hidden = !text;
   }
   private write(): void {
-    const m = this.sinking ? null : this.met;
+    const m = this.met;
     const s = this.sats;
     const w = this.near;
+    this.tell();
     this.ui.toggleAttribute('data-meet', !!m);
     this.stopBtn.hidden = !m;
     if (m && s) {
@@ -847,18 +881,14 @@ export class StarFlight {
       this.put(this.lines[0], w ? `${w.name} is nearest` : '');
     } else {
       this.put(this.word, w.name);
-      const down = this.aim();
-      this.put(this.lines[0], this.sinking ? (w.air ? 'Going into the air' : 'Going down') : this.waiting ? 'Getting the ground ready' : down ? 'Fly on to go down' : this.gap < 3 ? `${roughKm(this.gap * w.km)} up` : '');
+      this.put(this.lines[0], `${roughKm(this.gap * w.km)} up`);
     }
     this.put(this.lines[1], '');
     this.put(this.lines[2], '');
   }
-  /** the ground below isn't there yet */
-  waiting = false;
-
   private signsOn(camera: PerspectiveCamera): void {
     const [w, h] = [this.host.canvas.clientWidth, this.host.canvas.clientHeight];
-    const m = this.sinking ? null : this.met;
+    const m = this.met;
     const v = new Vector3();
     // --- the one you meet ---
     this.mark.hidden = !m || this.visit > 0.3;
@@ -889,7 +919,7 @@ export class StarFlight {
     FAMOUS.forEach((id, k) => {
       const sign = this.signs[k];
       const i = sats ? sats.id.indexOf(id) : -1;
-      sign.hidden = i < 0 || !sky || !you || you.length() > 3.2 || !!m || !!this.sinking;
+      sign.hidden = !this.wanted || i < 0 || !sky || !you || you.length() > 3.2 || !!m;
       if (sign.hidden) return;
       const e = elementsAt(sats!, i, (sky!.ms - sats!.epoch) / 86_400_000);
       v.set(...placeOn(e, e[4]));

@@ -48,7 +48,7 @@ describe('the ship', () => {
     expect(f.land(() => 0, () => true)).toBe('nowhere');
     expect(f.state).toBe('flying');
   });
-  it('rolls right round while the key is held, and comes upright after', () => {
+  it('rolls right round while the key is held, and stays as you leave it until you land', () => {
     const f = new Flight(() => 0, 16000);
     f.arrive(0, 0, 0);
     let [turned, before] = [0, f.roll];
@@ -59,7 +59,16 @@ describe('the ship', () => {
       before = f.roll;
     }
     expect(turned).toBeGreaterThan(4 * Math.PI);
-    fly(f, 4);
+    fly(f, 0.4, { roll: 1 });
+    fly(f, 1);
+    const left = f.roll;
+    fly(f, 10);
+    expect(Math.abs(left)).toBeGreaterThan(0.2);
+    expect(f.roll).toBeCloseTo(left, 1);
+    f.y = 300;
+    f.speed = 20;
+    expect(f.land(() => 0, () => false)).toBe('ok');
+    fly(f, 10);
     expect(Math.abs(f.roll)).toBeLessThan(0.05);
   });
   it('climbs and dives at 45 degrees while the key is held, then goes on as before', () => {

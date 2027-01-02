@@ -188,6 +188,8 @@ const FROM_WEBB = 0.09;
 export interface Neighbour { p: SysPlanet; at: Vector3; size: number; /** where its light comes from */ toStar: Vector3 }
 /** What is far off: the other planets, and how large the star looks (rad). */
 export interface Around { others: readonly Neighbour[]; sun: number }
+/** Where something `far` away is drawn, when nearer things reach out to `front` and nothing may lie beyond `back`: what is farther stays behind. */
+export const layBehind = (far: number, front: number, back: number): number => front + (back - front) * (far / (far + back));
 /** smaller than this (rad) they aren't worth drawing */
 const LEAST = 0.006;
 
@@ -396,12 +398,14 @@ export class PlanetView {
       this.addMoons(p, toStar, light);
       this.spreadMoons(viewDir, planet.look.rings?.outer ?? 1);
     }
+    // the planet of this moon, or the moons of this planet, are all nearer than any other planet
+    const front = Math.min(STAR_DIST * 0.7, this.spots.reduce((m, s) => Math.max(m, (s.orbit?.orbit ?? s.obj.group.position.length()) + 2.5 * s.size), 2));
     for (const at of around.others) {
       const far = at.at.length();
       if (at.size / far < LEAST) continue;
       const obj = new PlanetObject(at.p.cls, at.p.seed, { solarName: model.solar ? at.p.name : undefined, segments: 64, detail: 0 });
       // never beyond the star
-      const near = Math.min(1, (STAR_DIST * 0.8) / far);
+      const near = layBehind(far, front, STAR_DIST * 0.85) / far;
       obj.group.scale.setScalar(at.size * near);
       obj.group.position.copy(at.at).multiplyScalar(near);
       obj.setLight(at.toStar, light);

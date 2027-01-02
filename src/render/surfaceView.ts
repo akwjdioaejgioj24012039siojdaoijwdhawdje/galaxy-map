@@ -128,7 +128,7 @@ export interface Landing {
   /** the body as it hangs in the planet view (gives its axis and which side faces you) */
   body: Object3D;
   /** other bodies in the sky: direction (scene) and true angular radius */
-  sky: { name: string; dir: Vector3; angle: number; object: PlanetObject; moon?: boolean; /** not a ball */ odd?: boolean; /** from there to its sun, for what is far from here */ toStar?: Vector3 }[];
+  sky: { name: string; dir: Vector3; angle: number; object: PlanetObject; moon?: boolean; /** not a ball */ odd?: boolean; /** from there to its sun, for what is far from here */ toStar?: Vector3; /** how far off, in any measure */ far?: number }[];
   /** distance to the star now (AU), or null when unknown */
   au: number | null;
   /** the real stars around this place */
@@ -164,6 +164,8 @@ const CITY_SPAN = 2.6;
 /** the picture of near shadows covers more from higher up, in steps, m: span × SHADOW_HALF */
 const MOST_SPAN = 11;
 /** how high the sky goes over the real Moon and Mars, m, and how fast you get up there, m/s: smaller worlds, so about as many minutes round each */
+/** the ground gives way to space at this many times the height of its sky, and takes over there on the way down */
+const SPACE_AT = 1.5;
 const GLOBE_FLIGHT = { Moon: { ceiling: 30000, fast: 4200 }, Mars: { ceiling: 30000, fast: 6500 } };
 const OUTSKIRTS: Quarter = { x: 0, z: 0, radius: 16000, own: SUBURB, people: 3000, town: null };
 /** How much of the air's haze lies between someone `y` metres up and the ground, as a share of what it is down there. */
@@ -240,6 +242,10 @@ let panels = 0;
 const SHADES = ['uLow', 'uMid', 'uHigh', 'uPeak'] as const;
 
 /** Standing on a planet, moon or asteroid. The ground is invented to fit what is known; the sky is worked out. */
+const ceilingOf = (name: string | null, km: number): number => (name === 'Earth' ? 30000 : name === 'Moon' || name === 'Mars' ? GLOBE_FLIGHT[name].ceiling : Math.min(16000, Math.max(900, km * 150)));
+/** How high above a world the ground takes over from space, in radii. */
+export const brimOf = (name: string | null, km: number): number => (SPACE_AT * ceilingOf(name, km)) / (1000 * (name === 'Earth' || name === 'Moon' || name === 'Mars' ? km : Math.max(3000, km)));
+
 export class SurfaceView {
   readonly camera = new PerspectiveCamera(FOV, 1, 0.08, 600000);
   private readonly skyCamera = new PerspectiveCamera(FOV, 1, 0.1, 2000);
@@ -303,7 +309,7 @@ export class SurfaceView {
   private materials: ShaderMaterial[] = [];
   private frameOf = new Matrix4();
   private pole = new Vector3();
-  private bodies: { object: PlanetObject; dir: Vector3; angle: number; fixed: boolean; moon: boolean; odd: boolean; toStar?: Vector3 }[] = [];
+  private bodies: { object: PlanetObject; dir: Vector3; angle: number; fixed: boolean; moon: boolean; odd: boolean; toStar?: Vector3; dist: number }[] = [];
   private shadowKey = '';
   /** lightning struck; the thunder comes this many seconds later */
   onLightning: ((seconds: number) => void) | null = null;
@@ -674,11 +680,13 @@ export class SurfaceView {
     }
     this.hour = 0;
     this.frameOf = this.frameAt(0);
+    const order = l.sky.map((b) => b.far ?? Infinity).sort((a, b) => a - b);
     for (const [i, b] of l.sky.entries()) {
-      const dist = 600;
+      // what is farther off stands behind what is nearer
+      const dist = 500 + 60 * Math.min(12, order.indexOf(b.far ?? Infinity));
       b.object.group.scale.setScalar(dist * Math.tan(Math.max(b.angle, 0.0004)));
       this.sky.add(b.object.group);
-      this.bodies.push({ object: b.object, dir: b.dir.clone().normalize(), angle: b.angle, fixed: !!moon && !i, moon: !!b.moon, odd: !!b.odd, toStar: b.toStar });
+      this.bodies.push({ object: b.object, dir: b.dir.clone().normalize(), angle: b.angle, dist, fixed: !!moon && !i, moon: !!b.moon, odd: !!b.odd, toStar: b.toStar });
     }
     this.turnSky();
 
@@ -695,7 +703,7 @@ export class SurfaceView {
     this.drop = 1;
     const sea = t.sea;
     const field = this.field;
-    const ceiling = earth ? 30000 : body ? GLOBE_FLIGHT[body.map.name].ceiling : Math.min(16000, Math.max(900, facts.radiusKm * 150));
+    const ceiling = ceilingOf(solarName, facts.radiusKm);
     const [fast, rise] = earth ? [9000, 1.25] : body ? [GLOBE_FLIGHT[body.map.name].fast, 1.25] : [undefined, undefined];
     this.night = false;
     this.eclipse = -1;
@@ -936,6 +944,10 @@ export class SurfaceView {
   }
 
   close(): void {
+    this.hush();
+    this.clear();
+  }
+  private hush(): void {
     document.body.toggleAttribute('data-seated', false);
     if (this.listening) {
       this.listening = false;
@@ -952,6 +964,8 @@ export class SurfaceView {
     this.onBlur();
     this.names.hide();
     this.panel.hidden = this.stick.hidden = true;
+  }
+  private clear(): void {
     this.tiles?.dispose();
     this.tiles = null;
     for (const r of this.rocks) r.dispose();
@@ -1634,7 +1648,7 @@ export class SurfaceView {
       // a moon keeps one face to its planet, which therefore hangs still while the stars go round
       const f = b.fixed ? first : this.frameOf;
       const at = b.dir.clone().transformDirection(f);
-      b.object.group.position.copy(at).multiplyScalar(600);
+      b.object.group.position.copy(at).multiplyScalar(b.dist);
       if (b === big && b.object.group.visible && !b.object.look.rings && !b.odd) veil.set(at.x, at.y, at.z, b.angle);
       const tilt = new Quaternion().setFromEuler(new Euler(0, 0, b.object.look.tilt));
       b.object.group.quaternion.setFromRotationMatrix(f).multiply(tilt);
@@ -1782,25 +1796,53 @@ export class SurfaceView {
   }
   /** How the ship goes on once the ground is gone: where it is (straight up from the middle of the world) and how it points, in the
    *  directions of the scene, which side is up for it, and where that is on a real globe. */
-  get outbound(): { up: Vector3; way: Vector3; top: Vector3; north: Vector3; go: number; at: Geo | null; high: number; keys: readonly string[] } | null {
+  get outbound(): { up: Vector3; way: Vector3; top: Vector3; north: Vector3; go: number; rolled: number; at: Geo | null; high: number; keys: readonly string[] } | null {
     const f = this.flight;
     const l = this.landing;
     if (!f || !l) return null;
     const back = this.frameOf.clone().transpose();
     const r = this.round?.patch.r ?? 0.5 / (this.u.uBend.value as number);
     const up = new Vector3(f.x / r, 1, f.z / r).normalize();
-    const turn = new Quaternion().setFromEuler(new Euler(f.lookPitch, f.lookYaw, f.roll, 'YXZ'));
+    // north and up here, not in the middle of this land
+    const turn = new Quaternion().setFromUnitVectors(new Vector3(0, 1, 0), up).multiply(new Quaternion().setFromEuler(new Euler(f.lookPitch, f.lookYaw, 0, 'YXZ')));
     const out = (v: Vector3): Vector3 => v.transformDirection(back);
-    return { up: out(up.clone()), way: out(new Vector3(0, 0, -1).applyQuaternion(turn)), top: out(new Vector3(0, 1, 0).applyQuaternion(turn)), north: out(new Vector3(0, 0, -1).addScaledVector(up, up.z).normalize()), go: f.speed / f.topSpeed(f.ceiling), at: this.round?.geo(f.x, f.z) ?? null, high: f.height / r, keys: [...this.keys] };
+    return { up: out(up.clone()), way: out(new Vector3(0, 0, -1).applyQuaternion(turn)), top: out(new Vector3(0, 1, 0).applyQuaternion(turn)), north: out(new Vector3(0, 0, -1).addScaledVector(up, up.z).normalize()), go: f.speed / f.topSpeed(f.ceiling), rolled: f.rolled, at: this.round?.geo(f.x, f.z) ?? null, high: f.height / r, keys: [...this.keys] };
   }
   /** In from space this moment: the ship points as it did out there, and goes on as fast. */
-  arrive(way: Vector3, go: number, keys: Iterable<string>): void {
+  arrive(way: Vector3, speed: number, rolled: number, keys: Iterable<string>): void {
     const f = this.flight!;
-    const { yaw, pitch } = aimOf(this.toLocal(way));
-    Object.assign(f, { yaw, lookYaw: yaw, pitch: Math.min(-0.1, Math.max(-0.6, pitch)) });
+    const { r } = this;
+    const tip = new Quaternion().setFromUnitVectors(new Vector3(f.x / r, 1, f.z / r).normalize(), new Vector3(0, 1, 0));
+    const { yaw, pitch } = aimOf(this.toLocal(way).applyQuaternion(tip));
+    Object.assign(f, { yaw, lookYaw: yaw, pitch: Math.min(0, Math.max(-1.3, pitch)), rolled });
     f.lookPitch = f.pitch;
-    f.speed = f.topSpeed() * Math.min(1, Math.max(0.3, go));
+    f.speed = Math.min(0.6 * f.height, Math.max(f.topSpeed() * 0.3, speed));
     for (const k of keys) this.keys.add(k);
+  }
+  /** m from the middle of this world to its ground */
+  private get r(): number {
+    return this.round?.patch.r ?? 0.5 / (this.u.uBend.value as number);
+  }
+
+  /** While you are still coming down from space: the ground that is ready moves along below the ship. False when that place is too far off. */
+  below(at: Geo | null, high: number): boolean {
+    const { flight: f, round } = this;
+    if (!f || !this.tiles) return false;
+    const [x, z] = round && at ? round.patch.local(at) : [f.x, f.z];
+    if (Math.hypot(x, z) > 0.6 * this.r) return false;
+    Object.assign(f, { x, z, y: this.floor(x, z) + high * this.r });
+    this.pos.set(x, this.floor(x, z), z);
+    this.follow(x, z);
+    if (round && this.map) {
+      this.map.update({ ...round.geo(x, z), up: high * this.r, speed: 0, heading: 0 }, this.land, 1024);
+      this.read();
+    }
+    this.tiles.update(x, z, 3, high * this.r);
+    return true;
+  }
+  /** Out into space: the ground stays as it is, out of sight, in case you turn round. */
+  rest(): void {
+    this.hush();
   }
   /** how far up the ship is, as a share of the air */
   get rising(): number {
@@ -2031,7 +2073,7 @@ export class SurfaceView {
         this.yaw = Math.atan2(-dx, -dz);
       }
     }
-    else if (f.height > f.ceiling && !this.leaving) this.onSpace?.();
+    else if (f.height > f.ceiling * SPACE_AT && f.pitch > 0 && !this.leaving) this.onSpace?.();
     if (this.aboard) this.tellFlight();
     return 1 + 0.2 * Math.min(1, f.speed / 600) + (boost ? 0.08 : 0);
   }

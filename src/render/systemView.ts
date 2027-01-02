@@ -74,7 +74,7 @@ import { drawAhead } from './readiness';
 import { live } from '../live/liveMap';
 import { EarthFlight } from './earthFlight';
 import { GO_AWAY, isBarred } from '../gen/hidden';
-import { canLand, cityTerrain, moonSite, mousePulls, SurfaceView, type Landing } from './surfaceView';
+import { brimOf, canLand, cityTerrain, moonSite, mousePulls, SurfaceView, type Landing } from './surfaceView';
 
 // --- model (pure) -------------------------------------------------------------------------------
 
@@ -654,7 +654,7 @@ export class SystemView {
   private readonly earthQ = new Quaternion();
   private spaceReady: Promise<void> | null = null;
   /** the ground that is being made for the place you fly down to */
-  private down: { key: string; spot: Vector3; surface: SurfaceView | null; failed: boolean } | null = null;
+  private down: { key: string; spot: Vector3; surface: SurfaceView | null; /** try again then */ failed: number } | null = null;
 
   /** What is needed in space, made ready while you are still in the air. */
   private readySpace(): Promise<void> {
@@ -704,7 +704,12 @@ export class SystemView {
     const moon = this.selectedMoon;
     this.fade.hold(() => this.draw(0));
     this.voyage.stop();
-    this.surface.close();
+    // the ground you leave stays ready, in case you turn round
+    const land = this.surface;
+    land.rest();
+    if (this.otherLand) this.otherLand.close();
+    this.surface = this.otherLand ?? new SurfaceView(this.host.renderer, this.host.canvas, () => this.back());
+    this.otherLand = land;
     this.planetView.close();
     this.systemSaved = null;
     this.next = null;
@@ -722,10 +727,9 @@ export class SystemView {
     this.survey();
     const w = this.worlds_.find((q) => q.key === `${this.slots.indexOf(s)}/${moon}`);
     const [at, size] = w ? [w.at, w.size] : [s.obj.group.position, s.size];
-    const high = Math.max(0.0155, out.high * 1.15);
-    // the edge of the world stays where it was in the picture, though you are a little higher now
-    const nod = new Quaternion().setFromAxisAngle(new Vector3().crossVectors(out.way, out.up).normalize(), dipOf(out.high) - dipOf(high));
-    this.ship.start(at.clone().addScaledVector(out.up, size * (1 + high)), facing(out.way.clone().applyQuaternion(nod), out.top.clone().applyQuaternion(nod)), out.go);
+    this.ship.low = out.high;
+    this.ship.start(at.clone().addScaledVector(out.up, size * (1 + out.high)), facing(out.way, out.top), out.go, out.rolled);
+    if (w) this.down = { key: w.key, spot: out.up.clone(), surface: land, failed: 0 };
     this.ship.take(out.keys);
     this.shift.w = 0;
     this.draw(0);
@@ -831,7 +835,7 @@ export class SystemView {
       const { swarm } = this;
       if (swarm) {
         const { group } = swarm;
-        group.visible = !!earth && ship.pos.distanceTo(earth.at) < earth.size * 9;
+        group.visible = !!earth && ship.seesSatellites && ship.pos.distanceTo(earth.at) < earth.size * 9;
         group.position.copy(e.obj.group.position);
         group.scale.setScalar(e.size);
         group.quaternion.copy(this.earthQ);
@@ -840,40 +844,51 @@ export class SystemView {
     }
     ship.move(dt, this.camera, this.starR, this.host.share(), sky);
     const { near } = ship;
-    if (!near || ship.gap > 5) {
-      if (ship.gap > 9) this.dropGround();
-      return;
+    if (near && ship.gap < 5) {
+      const t = this.targets.find((q) => `${q.slot}/${q.moon}` === near.key);
+      if (t?.obj instanceof PlanetObject) t.obj.refine();
+      const s = this.slots[Number(near.key.split('/')[0])];
+      if (s.moons.length) void this.nearMoons.show(s.p.name, s.moons, this.lightCol, (n) => this.loadMaps(n), (o) => this.warm(o));
     }
-    const [i, moon] = [Number(near.key.split('/')[0]), near.key.split('/')[1]];
-    const t = this.targets.find((q) => q.slot === i && q.moon === moon);
-    if (t?.obj instanceof PlanetObject) t.obj.refine();
-    const s = this.slots[i];
-    if (s.moons.length) void this.nearMoons.show(s.p.name, s.moons, this.lightCol, (n) => this.loadMaps(n), (o) => this.warm(o));
-    ship.waiting = false;
-    if (this.busy || ship.going) return;
+    // --- the ground of the world you are flying to, made long before you get there ---
     const aim = ship.aim();
-    if (!aim) return;
+    ship.landReady = false;
+    if (!aim || this.busy || this.queued) return;
+    const [i, moon] = [Number(aim.world.key.split('/')[0]), aim.world.key.split('/')[1]];
+    const s = this.slots[i];
+    ship.low = brimOf(this.model?.solar || s.p.small ? moon || s.p.name : null, aim.world.km);
     void this.prepareBody(i, moon);
-    if (!this.next?.ready) {
-      ship.waiting = aim.gap < 0.04;
-      return;
-    }
+    if (!this.next?.ready) return;
     const d = this.down;
-    const fits = d?.key === near.key && d.spot.distanceTo(aim.spot) < Math.max(0.07, aim.gap * 0.5);
-    if (!fits && !this.digging) void this.dig(near.key, s, moon, aim.spot);
-    if (aim.gap > 0.045) return;
-    if (!fits || !d.surface) {
-      ship.waiting = true;
-      if (d?.failed && fits) this.down = null;
+    const round = !!this.worldOf(s, moon);
+    const mine = d?.key === aim.world.key;
+    // a little off is no matter: what is ready moves along below you
+    const fits = mine && d.spot.distanceTo(aim.spot) < (round ? 0.25 : 0.5);
+    if (d?.failed && performance.now() > d.failed) this.down = null;
+    else if (!this.digging && (!mine || (!fits && aim.gap > 0.25))) void this.dig(aim.world.key, s, moon, aim.spot);
+    const land = mine ? d.surface : null;
+    if (!land) return;
+    if (near !== aim.world || aim.gap > 1) {
+      ship.landReady = true;
       return;
     }
-    ship.enter(d.spot, 0.0065, () => (this.queued = () => this.goDown(d.surface!, i, moon)));
+    ship.landReady = land.below(round ? this.geoBelow(s, moon, ship.pos.clone().sub(near.at).normalize()) : null, ship.low);
+    if (!ship.landReady && !this.digging) this.down = null;
+    if (ship.landReady && aim.gap <= ship.low && ship.forward.dot(ship.pos.clone().sub(near.at)) < 0) this.queued = () => this.goDown(land, i, moon);
+  }
+
+  /** The place on the globe of a world that lies in this direction from its middle. */
+  private geoBelow(s: PlanetSlot, moon: string, out: Vector3): Geo | null {
+    const me = this.targets.find((t) => this.slots[t.slot] === s && t.moon === moon);
+    if (!me) return null;
+    const v = out.applyQuaternion(me.obj.body.getWorldQuaternion(new Quaternion()).invert());
+    return { lat: (Math.asin(Math.max(-1, Math.min(1, v.y))) * 180) / Math.PI, lon: (Math.atan2(-v.z, v.x) * 180) / Math.PI };
   }
 
   private digging = false;
   /** Make the ground at a place ready, while you are still on your way to it. `spot`: from the middle of the world. */
   private async dig(key: string, s: PlanetSlot, moon: string, spot: Vector3): Promise<void> {
-    const d: NonNullable<typeof this.down> = { key, spot: spot.clone(), surface: null, failed: false };
+    const d: NonNullable<typeof this.down> = { key, spot: spot.clone(), surface: null, failed: 0 };
     this.down = d;
     this.digging = true;
     try {
@@ -882,8 +897,9 @@ export class SystemView {
       const up = spot.clone();
       const toStar = s.obj.group.position.clone().negate().normalize();
       const v = spot.clone().transformDirection(here.body.matrixWorld.clone().invert());
-      const at: Geo = { lat: Math.max(-79, Math.min(79, (Math.asin(v.y) * 180) / Math.PI)), lon: (Math.atan2(-v.z, v.x) * 180) / Math.PI };
-      const found = await this.ground(s, moon, here, up, toStar, { from: this.worldOf(s, moon) ? at : undefined, byShip: true, wait: 3500 });
+      const at: Geo = { lat: Math.max(-88, Math.min(88, (Math.asin(v.y) * 180) / Math.PI)), lon: (Math.atan2(-v.z, v.x) * 180) / Math.PI };
+      // the finer heights come in on the way down
+      const found = await this.ground(s, moon, here, up, toStar, { from: this.worldOf(s, moon) ? at : undefined, byShip: true, wait: 0 });
       if (this.down !== d || !this.ship.on) return;
       this.host.loadSky(this.site);
       await this.host.skyReady(this.site);
@@ -896,7 +912,7 @@ export class SystemView {
       if (this.down === d) d.surface = next;
     } catch (err) {
       console.error('could not get the ground ready', err);
-      d.failed = true;
+      d.failed = performance.now() + 4000;
     } finally {
       this.digging = false;
       if (this.down !== d && !this.down?.surface && this.mode === 'system') this.otherLand?.close();
@@ -930,7 +946,8 @@ export class SystemView {
     const { ship } = this;
     if (!c || !s || !ship.on || !next.landed) return;
     this.fade.hold(() => this.draw(0));
-    const { go, holding, forward } = ship;
+    const { holding, forward, rolled } = ship;
+    const speed = (ship.speed / ship.near!.size) * ship.near!.km * 1000;
     const from = ship.pos.clone();
     const at = ship.near!.at.clone();
     ship.stop();
@@ -949,11 +966,9 @@ export class SystemView {
     this.pass(this.surface, next);
     this.otherLand = this.surface;
     this.surface = next;
-    next.arrive(forward, go, holding);
+    next.arrive(forward, speed, rolled, holding);
     this.spaceReady = null;
     this.spaceOpen = false;
-    // no panel slides in while you dive: on a wide screen it stays away until you ask for it
-    if (sidebarEdge()) document.getElementById('menus')?.click();
     this.setMode('surface');
     next.start();
     this.draw(0);
@@ -1750,13 +1765,13 @@ export class SystemView {
       // from the real Moon you see the Earth where it really stands: over the middle of the near side
       const dir = globe && !m ? siteAt({ lat: 0, lon: 0 }).transformDirection(seen.body.matrixWorld) : q.at.clone().normalize();
       const angle = m ? Math.asin(Math.min(0.9, q.size / dir.copy(q.at).sub(up).length())) : Math.asin(Math.min(0.9, q.size / q.at.length()));
-      sky.push({ name: m ? (m.name === 'Moon' ? 'the Moon' : m.name) : p.name, dir, angle: globe ? trueSky(m) : inSky(angle, m ? 0.17 : 0.24), object, moon: !!m, odd: !!m?.shape });
+      sky.push({ name: m ? (m.name === 'Moon' ? 'the Moon' : m.name) : p.name, dir, angle: globe ? trueSky(m) : inSky(angle, m ? 0.17 : 0.24), object, moon: !!m, odd: !!m?.shape, far: q.at.distanceTo(up) });
     }
     // and the planets next door, if they are big enough to make out
     // (not those whose dark side faces you)
     for (const q of (globe ? [] : seen.others).filter((o) => o.size / o.at.length() > 0.014 && o.toStar.dot(o.at) < -0.1 * o.at.length()).sort((a, b) => b.size / b.at.length() - a.size / a.at.length()).slice(0, 3)) {
       const object = new PlanetObject(q.p.cls, q.p.seed, { solarName: solar ? q.p.name : undefined, segments: 64, detail: 0 });
-      sky.push({ name: q.p.name, dir: q.at.clone().normalize(), angle: Math.asin(q.size / q.at.length()), object, toStar: q.toStar.clone().normalize() });
+      sky.push({ name: q.p.name, dir: q.at.clone().normalize(), angle: Math.asin(q.size / q.at.length()), object, toStar: q.toStar.clone().normalize(), far: 1e6 + q.at.length() });
     }
     return { earth, globe, sky };
   }
@@ -1949,7 +1964,7 @@ export class SystemView {
   private place(w: number, h: number, dt: number): void {
     const mode = this.heading ?? this.mode;
     const phone = w <= PHONE_WIDTH;
-    const clear = this.flying || document.body.dataset.menus === 'off' || document.body.hasAttribute('data-tour');
+    const clear = (this.flying && !this.ship.on) || document.body.dataset.menus === 'off' || document.body.hasAttribute('data-tour');
     // the sidebar covers the left side: centre things in what is left
     const x = !clear && !phone && mode !== 'galaxy' ? -SIDEBAR / 2 : 0;
     const y = document.body.hasAttribute('data-tour') ? h * TOUR_LIFT : !clear && phone ? h * 0.2 : 0;

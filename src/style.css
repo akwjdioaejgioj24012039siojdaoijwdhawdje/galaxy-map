@@ -463,7 +463,7 @@ body:is([data-view='system'], [data-view='planet'], [data-view='object'], [data-
 .cruise { position: fixed; inset: 0; z-index: 3; pointer-events: none; animation: appear 0.5s ease both; }
 .cruise :is(button, .stick) { pointer-events: auto; }
 .cruise .stick { position: absolute; }
-body[data-cruise] :is(#note, #menus, #side, #side-body, #tools, #top, #tour, #tour-open) { display: none; }
+body[data-cruise]:not([data-space]) :is(#menus, #side, #side-body, #tools, #top, #tour-open), body[data-cruise] :is(#note, #tour), body[data-space] :is(#legend, .sys-ui) { display: none; }
 body[data-photo] .cruise { display: none; }
 .cruise-cross { position: absolute; left: 50%; top: 50%; width: 26px; height: 26px; margin: -13px; border-radius: 50%; border: 1.5px solid rgba(241, 239, 234, 0.6); }
 .cruise-cross::after { content: ''; position: absolute; inset: 9.5px; border-radius: 50%; background: rgba(241, 239, 234, 0.85); }
@@ -490,7 +490,8 @@ body[data-cruise] #hint { top: 74px; left: 50%; white-space: normal; width: max-
 .starflight .cruise-target p.truth { margin-top: 5px; font-size: 12.5px; }
 .starflight .cruise-target button { margin: 8px 0 2px; min-height: 34px; padding: 4px 14px; border: 0; border-radius: 8px; background: var(--text); color: #161719; font-size: 13.5px; font-weight: 550; pointer-events: auto; }
 .starflight [hidden] { display: none; }
-.air-glow { position: absolute; inset: 0; opacity: 0; background: radial-gradient(ellipse 75% 75% at 50% 52%, rgba(255, 150, 70, 0) 45%, rgba(255, 120, 45, 0.5) 100%); }
+.air-glow { position: absolute; inset: 0; opacity: 0; background: linear-gradient(rgba(150, 190, 235, 0.16), rgba(190, 215, 245, 0.34)); }
+.starflight .cruise-target { left: calc(50% + var(--side) / 2); }
 .meet-mark { position: absolute; left: 0; top: 0; --c: rgba(241, 239, 234, 0.9); background: linear-gradient(var(--c), var(--c)) 0 0 / 30% 1.5px, linear-gradient(var(--c), var(--c)) 0 0 / 1.5px 30%, linear-gradient(var(--c), var(--c)) 100% 0 / 30% 1.5px, linear-gradient(var(--c), var(--c)) 100% 0 / 1.5px 30%, linear-gradient(var(--c), var(--c)) 0 100% / 30% 1.5px, linear-gradient(var(--c), var(--c)) 0 100% / 1.5px 30%, linear-gradient(var(--c), var(--c)) 100% 100% / 30% 1.5px, linear-gradient(var(--c), var(--c)) 100% 100% / 1.5px 30%; background-repeat: no-repeat; }
 .meet-mark span { display: none; }
 .meet-mark.off { background: none; }

@@ -572,7 +572,7 @@ window.addEventListener('keydown', (e) => {
   const key = e.key.toLowerCase();
   if (!'hmltgx'.includes(key) || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.target instanceof HTMLInputElement && e.target.type !== 'range') return;
-  if ('cruise' in document.body.dataset && key !== 'm') return; // nothing to open while you fly
+  if ('cruise' in document.body.dataset && key !== 'm' && !(key === 'h' && 'space' in document.body.dataset)) return; // nothing to open while you fly
   if (key === 'h') toggleMenus();
   else if (key === 'g') tours.toggle();
   else if (key === 'l') logPanel.toggle();

@@ -10,13 +10,23 @@ const smooth = (a: number, b: number, v: number): number => {
   return t * t * (3 - 2 * t);
 };
 
-/** Top speed, in lengths of the scene a second: the farther from any ground, the faster. `size`: radius of the nearest world. */
-export const shipSpeed = (gap: number, size: number): number => Math.min(7, Math.max(size * 0.028, gap * 0.6));
+/** Top speed near a world of radius `size`, `gap` above it, in lengths of the scene a second. You close in on it by the same share of the way
+ *  each second, less and less near the ground, so that it grows all the time and nothing ever stops you. `way`: -1 straight down .. 1 straight up;
+ *  `miss`: how far past its middle you are heading, in its radii. */
+export function shipSpeed(gap: number, size: number, way = -1, miss = 0): number {
+  const g = Math.max(0, gap / size);
+  const share = (0.85 + 0.85 * smooth(0.012, 0.4, g)) * (way < 0 ? 1 / Math.max(0.5, -way) : 1);
+  const free = way > 0 ? 1 + 2.5 * way + g : 1 + Math.min(60, Math.max(0, miss - 1.1) * smooth(0.1, 0.8, g));
+  return Math.min(7, size * Math.max(0.0025 + 0.01 * smooth(-0.12, 0.25, way), share * g * free));
+}
 
 /** How much a world's own up and down count for the ship: all near the ground, not at all far away. `gap` in its radii. */
 export const pullOf = (gap: number): number => 1 - smooth(0.06, 0.7, gap);
-/** How much the ship levels itself: not in space, only in the last bit before the air, so that you come in upright. */
-export const levelling = (gap: number): number => 1 - smooth(0.05, 0.11, gap);
+/** How much the view levels itself with the world below: not out in space, all of it just above the air. */
+export const levelling = (gap: number): number => 1 - smooth(0.06, 0.6, gap);
+/** The steepest way down, as the sine of the angle: the horizon comes into the picture before the ground does. `low`: where the ground takes
+ *  over, in radii; as long as that isn't `ready`, the ship flies on along the curve of the world instead of stopping. */
+export const steepest = (gap: number, low: number, ready: boolean): number => -1 + (ready ? 0.4 : 1.02) * (1 - smooth(low * 1.5, low * (ready ? 5 : 8), gap));
 
 const X = new Vector3(1, 0, 0);
 const Y = new Vector3(0, 1, 0);

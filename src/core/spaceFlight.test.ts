@@ -1,6 +1,6 @@
 import { Quaternion, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
-import { aimOf, dirOf, facing, inLight, landfall, leanOf, levelling, pullOf, shipSpeed, standing, turnFor } from './spaceFlight';
+import { aimOf, dirOf, facing, inLight, landfall, leanOf, levelling, pullOf, shipSpeed, standing, steepest, turnFor } from './spaceFlight';
 import { craftWay, trueWay } from './scale';
 
 describe('flying between the ground and space', () => {
@@ -8,7 +8,7 @@ describe('flying between the ground and space', () => {
     expect(shipSpeed(0.1, 1)).toBeLessThan(shipSpeed(1, 1));
     expect(shipSpeed(1, 1)).toBeLessThan(shipSpeed(30, 1));
     expect(pullOf(0.05)).toBeGreaterThan(pullOf(3));
-    expect(levelling(0.12)).toBe(0);
+    expect(levelling(0.7)).toBe(0);
     expect(levelling(0.045)).toBe(1);
   });
   it('points the ship where it should, belly down', () => {
@@ -53,5 +53,20 @@ describe('flying between the ground and space', () => {
   });
   it('undoes the stretched ways round the Earth', () => {
     for (const r of [1.06, 1.5, 4, 6.6]) expect(trueWay(craftWay(r))).toBeCloseTo(r, 4);
+  });
+  it('never stops on the way down, with or without ground', () => {
+    for (const ready of [true, false]) {
+      let [gap, t] = [6, 0];
+      while (gap > 0.0071 && t < 60) {
+        const way = ready ? -1 : steepest(gap, 0.0071, false);
+        const v = shipSpeed(gap, 1, way);
+        expect(v).toBeGreaterThan(0.002);
+        gap += v * way * 0.02;
+        t += 0.02;
+        if (!ready && way > -0.05) break;
+      }
+      expect(t).toBeLessThan(12);
+    }
+    expect(shipSpeed(0.5, 1, -0.5, 4)).toBeGreaterThan(shipSpeed(0.5, 1, -0.5, 0));
   });
 });
