@@ -572,3 +572,6 @@ body[data-battle] .sys-label { display: none !important; }
 
 #speed { position: fixed; z-index: 4; right: 8px; bottom: 6px; padding: 2px 7px; border-radius: 6px; background: rgba(16, 17, 19, 0.72); color: var(--quiet); font-size: 12px; font-variant-numeric: tabular-nums; pointer-events: none; }
 .about .check { display: flex; align-items: center; gap: 7px; margin-top: 6px; }
+
+/* fingers need more room than a mouse, also on a phone held sideways */
+@media (pointer: coarse) { #side-body button, #side-body a.button { min-height: 36px; } }

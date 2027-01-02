@@ -19,6 +19,7 @@ const STAGES: [number, string, string][] = [
   [335, 'Coal forests', 'Steaming swamps along the equator, dragonflies as wide as a crow. The dead trees will become the coal we burn. In the south lies ice again.'],
   [290, 'Pangaea', 'All the big continents have crashed into one. You could walk from the South Pole almost to the North Pole. Its middle is a giant desert.'],
   [253.5, 'The Great Dying', 'In Siberia the ground splits open and pours out lava for about a million years. The air heats up, the sea turns sour. About 9 in 10 kinds of sea animals are gone.'],
+  [249, 'A slow comeback', 'The swamp forests are gone, so for about ten million years no new coal forms anywhere. Life needs millions of years to fill the gaps.'],
   [233, 'The first dinosaurs', 'They start small, in the south of Pangaea. For a long time other reptiles are the ones in charge.'],
   [190, 'Pangaea breaks up', 'A crack opens between North America and Africa and the sea runs in. That’s the beginning of the Atlantic. It still grows a few centimetres a year.'],
   [122, 'India sets off', 'It has torn itself from Africa, Antarctica and Australia and heads north, in the end faster than almost any other continent we know of.'],

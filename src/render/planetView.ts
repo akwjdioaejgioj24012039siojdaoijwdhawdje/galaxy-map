@@ -242,7 +242,7 @@ export class PlanetView {
   /** open the list of satellites as soon as the Earth is there */
   wantSatellites = false;
   /** the dots are drawn whenever the Earth is on screen */
-  private satellitesOn = remembered('satellites') !== 'off';
+  private satellitesOn = remembered('satellites') === 'on';
   private satellites: Satellites | null = null;
   private orbit: EarthOrbit | null = null;
   /** open the planes as soon as the Earth is there */
@@ -393,7 +393,7 @@ export class PlanetView {
     this.scene.add(this.moonRoot);
     this.moonTime = 0;
     this.moonsHeld = false;
-    this.satellitesOn = remembered('satellites') !== 'off';
+    this.satellitesOn = remembered('satellites') === 'on';
     if (model.solar && !moon && !small) {
       this.addMoons(p, toStar, light);
       this.spreadMoons(viewDir, planet.look.rings?.outer ?? 1);
@@ -877,7 +877,7 @@ export class PlanetView {
     }
     if (this.name === 'Earth' && this.info?.panel.title === 'Earth' && !info.generated && info.source === 'In our Solar System') {
       extra(this.satellitesOn ? 'Hide satellites' : 'Show satellites', () => this.toggleSatellites());
-      if (this.satellitesOn) extra('Find a satellite', () => void this.showSatellites());
+      if (this.satellitesOn) extra('Find a satellite', () => void this.showSatellites().then(() => document.querySelector<HTMLInputElement>('.orbit-find')?.focus()));
       extra('Planes in the sky', () => void this.showPlanes());
     }
     if (this.name === 'Earth' && this.info?.panel.title === 'Earth' && !info.generated) extra('Fly the Death Star', () => this.handlers.onHelm());
