@@ -1145,6 +1145,8 @@ export class SurfaceView {
     this.hues?.forEach((c, i) => (u[SHADES[i]].value as Color).lerp(c, 1 - Math.exp(-dt * 0.3)));
     if (this.landers) {
       if (this.landers.update(eye.x, eye.z)) this.shadowKey = '';
+      const word = up < 30 ? this.landers.word(eye.x, eye.z) : null;
+      if (word) this.onHint?.(word);
     }
     // what is small is left out from high up
     const low = up < 350;

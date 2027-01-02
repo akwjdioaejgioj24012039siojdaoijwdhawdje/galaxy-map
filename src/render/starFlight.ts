@@ -927,6 +927,8 @@ export class StarFlight {
       const a = new Vector3(x, y, z).applyQuaternion(hull.quaternion);
       const long = r * (5 + 15 * power) * (0.94 + 0.06 * Math.sin(this.now * 61 + x));
       this.thread(a, new Vector3(0, 0, long).applyQuaternion(hull.quaternion).add(a), this.ship.fire, 0.55 + 0.5 * power, r * 1.15, 1);
+      // and the long trail of light that it has over land
+      this.thread(a, new Vector3(0, 0, 30 + 190 * power).applyQuaternion(hull.quaternion).add(a), this.ship.fire, 0.22 * power, r * 1.1, 0.01);
     }
     // --- dust, so that you see how fast you go ---
     const a = new Vector3();

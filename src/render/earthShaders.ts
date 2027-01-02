@@ -84,6 +84,27 @@ vec4 liveGround(vec2 p, out float known, out float lamp) {
   known = 1.0 - left;
   return c;
 }
+// light and cover share one number, and between two points of the picture that gives a thin crooked line: close by each point is read by itself
+float lampAt(vec2 p, float size) {
+  float sum = 0.0, left = 1.0;
+  for (int i = 0; i < 4 && left > 0.004; i++) {
+    vec4 at = uLiveAt[i];
+    if (at.z <= 0.0) continue;
+    vec2 q = (p - at.xy) / at.z, e = min(q, 1.0 - q);
+    float in_ = smoothstep(0.0, 0.06, min(e.x, e.y));
+    if (in_ <= 0.0) continue;
+    ivec2 full = textureSize(uLive, 0).xy;
+    int lod = int(clamp(floor(log2(max(size * float(full.x) / at.z, 1.0))), 0.0, 2.0));
+    ivec2 most = textureSize(uLive, lod).xy;
+    vec2 t = q * vec2(most) - 0.5, f = fract(t);
+    ivec2 a = ivec2(floor(t));
+    vec4 v;
+    for (int k = 0; k < 4; k++) v[k] = max(texelFetch(uLive, ivec3(clamp(a + ivec2(k & 1, k >> 1), ivec2(0), most - 1), int(at.w)), lod).a - 0.875, 0.0) * 8.0;
+    sum += left * in_ * mix(mix(v.x, v.y, f.x), mix(v.z, v.w, f.x), f.y);
+    left *= 1.0 - in_;
+  }
+  return sum;
+}
 float leafy(vec3 c) { float l = dot(c, vec3(0.333)); return (1.0 - smoothstep(0.5, 0.62, l)) * smoothstep(0.0, 0.22, (c.g - max(c.r * 0.86, c.b)) / max(l, 0.05)); }
 float own2(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 // a pool of light under every street lamp; farther off they run together, and from high up single ones glitter

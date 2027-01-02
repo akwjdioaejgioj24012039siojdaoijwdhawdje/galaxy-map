@@ -259,6 +259,69 @@ export interface LanderShape {
 }
 const under = (r: number, y: number): readonly Block[] => [[[0, y, 0], [0, y + 0.1, 0], r]];
 
+/** A ball, or an egg: `k` times as high as wide. */
+const ball_ = (h: Hull, [x, y, z]: P, r: number, c: RGB, k = 1, kind = PAINT): void => {
+  const s = Array.from({ length: 9 }, (_, i) => { const a = (i / 8) * Math.PI * 0.96 + 0.06; return slice(y - r * k * Math.cos(a), z, x, r * Math.sin(a), r * Math.sin(a)); });
+  h.loft('y', ROUND, s, c, kind, { smooth: 2 });
+};
+interface Someone { skin: RGB; hair: RGB; coat: RGB; trim: RGB; legs: RGB; shoes: RGB; size: number; bob: boolean }
+/** Somebody who sits and looks up at the western sky. `s`: the side on which the other one sits, `at`: where, m from the middle. */
+function sitting(h: Hull, at: number, s: number, o: Someone): void {
+  const k = o.size;
+  const p = (x: number, y: number, z: number): P => [x * k + 0.1, 0.46 + y * k, at + z * k];
+  // legs over the edge of the rock, one drawn up a little
+  for (const [side, up] of [[s, 0], [-s, 0.07]] as const) {
+    const [hip, knee, foot] = [p(0, 0.1, side * 0.09), p(-0.44, 0.13 + up, side * 0.11), p(-0.5 - up, -0.3 + up, side * 0.1)];
+    rod(h, hip, knee, 0.085 * k, o.legs, PAINT, 0.065 * k);
+    ball_(h, knee, 0.068 * k, o.legs);
+    rod(h, foot, knee, 0.05 * k, o.legs, PAINT, 0.064 * k);
+    h.loft('x', BOX, [slice(foot[0] - 0.2 * k, foot[2], foot[1] - 0.05 * k, 0.04 * k, 0.03 * k), slice(foot[0] - 0.08 * k, foot[2], foot[1] - 0.03 * k, 0.05 * k, 0.05 * k), slice(foot[0] + 0.07 * k, foot[2], foot[1], 0.05 * k, 0.08 * k)], o.shoes);
+  }
+  // the coat leans back a little, and toward the other one
+  const spine = (y: number, w: number, d: number): ReturnType<typeof slice> => slice(0.46 + y * k, at + s * 0.06 * y * k, 0.1 + (0.03 + 0.1 * y) * k, w * k, d * k);
+  h.loft('y', EIGHT, [spine(0.0, 0.17, 0.13), spine(0.14, 0.175, 0.13), spine(0.34, 0.19, 0.125), spine(0.5, 0.2, 0.115), spine(0.57, 0.13, 0.09)], o.coat, PAINT, { smooth: 3 });
+  h.loft('y', EIGHT, [spine(0.01, 0.182, 0.142), spine(0.05, 0.184, 0.143)], o.trim);
+  h.loft('y', EIGHT, [spine(0.545, 0.115, 0.1), spine(0.63, 0.105, 0.095)], o.trim);
+  const q = (x: number, y: number, z: number): P => { const v = p(x, y, z); return [v[0] + 0.1 * y * k, v[1], v[2] + s * 0.06 * y * k]; };
+  // the outer hand rests behind on the rock, the inner one lies between the two
+  for (const [side, elbow, hand] of [[-s, q(0.16, 0.25, -s * 0.27), q(0.26, 0.03, -s * 0.29)], [s, q(-0.08, 0.24, s * 0.25), p(-0.2, 0.11, s * 0.25)]] as const) {
+    const top = q(0.02, 0.49, side * 0.19);
+    ball_(h, top, 0.07 * k, o.coat);
+    rod(h, elbow, top, 0.052 * k, o.coat, PAINT, 0.064 * k);
+    ball_(h, elbow, 0.053 * k, o.coat);
+    rod(h, hand, elbow, 0.04 * k, o.coat, PAINT, 0.05 * k);
+    ball_(h, hand, 0.042 * k, o.skin);
+  }
+  // the head, tipped back to look up
+  const c = q(0.03, 0.78, s * 0.03);
+  rod(h, q(0.03, 0.58, s * 0.01), [c[0], c[1] - 0.05 * k, c[2]], 0.05 * k, o.skin, PAINT);
+  ball_(h, c, 0.098 * k, o.skin, 1.18);
+  rod(h, [c[0] - 0.09 * k, c[1] + 0.005, c[2]], [c[0] - 0.115 * k, c[1] + 0.02 * k, c[2]], 0.012 * k, o.skin, PAINT);
+  for (const e of [-1, 1]) ball_(h, [c[0] - 0.084 * k, c[1] + 0.035 * k, c[2] + e * 0.036 * k], 0.013 * k, SOOT);
+  const hair = (x: number, y: number, z: number, r: number, t: number): void => ball_(h, [c[0] + x * k, c[1] + y * k, c[2] + z * k], r * k, o.hair, t);
+  hair(0.025, 0.035, 0, 0.11, 1.05);
+  if (o.bob) {
+    // cut level at the chin, longer at the sides
+    for (const e of [-1, 1]) { hair(0.01, -0.035, e * 0.078, 0.05, 1.9); hair(-0.05, 0.075, e * 0.045, 0.05, 0.9); }
+    hair(0.06, -0.03, 0, 0.075, 1.5);
+  } else {
+    // swept up and back
+    for (let i = 0; i < 5; i++) hair(-0.065 + 0.04 * i, 0.125 - 0.012 * i * i * 0.5, 0, 0.05 - 0.003 * i, 1.15);
+  }
+}
+/** Two people on a rock on the Moon, side by side, looking at the Earth. */
+function dreamers(h: Hull): void {
+  const ROCK: RGB = [0.06, 0.058, 0.056];
+  h.loft('y', EIGHT, [slice(-0.3, 0, 0.35, 1.25, 0.72), slice(0.1, 0.03, 0.34, 1.18, 0.66), slice(0.36, -0.02, 0.32, 1.02, 0.55), slice(0.46, 0, 0.3, 0.86, 0.46)], ROCK, PAINT, { smooth: 2 });
+  h.loft('y', EIGHT, [slice(-0.2, 1.35, 0.7, 0.4, 0.34), slice(0.14, 1.33, 0.68, 0.3, 0.25), slice(0.22, 1.32, 0.68, 0.16, 0.14)], ROCK);
+  sitting(h, 0.27, -1, { skin: [0.4, 0.28, 0.22], hair: [0.5, 0.47, 0.6], coat: [0.34, 0.33, 0.37], trim: [0.12, 0.11, 0.15], legs: [0.07, 0.065, 0.085], shoes: [0.5, 0.48, 0.55], size: 0.96, bob: true });
+  sitting(h, -0.29, 1, { skin: [0.3, 0.19, 0.13], hair: [0.05, 0.035, 0.03], coat: [0.42, 0.27, 0.02], trim: [0.1, 0.16, 0.17], legs: [0.06, 0.07, 0.09], shoes: [0.3, 0.06, 0.05], size: 1.04, bob: false });
+}
+/** Not on any list: you have to come across them. */
+export const SECRETS: Record<string, readonly { lat: number; lon: number; shape: LanderShape; say: string }[]> = {
+  Moon: [{ lat: 0.67655, lon: 23.47005, shape: { draw: dreamers, blocks: under(0.5, 0.5), wide: 1.3 }, say: 'Lucy and David. They made it to the Moon.' }],
+};
+
 /** What stands at each landing place, by its name in the list of sites. */
 export const LANDERS: Record<string, LanderShape> = {
   'Apollo 11': { draw: (h) => eagle(h, true, false), blocks: under(1.9, 2), wide: 3 },

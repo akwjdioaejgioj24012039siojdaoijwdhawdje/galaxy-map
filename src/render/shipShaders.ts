@@ -341,6 +341,7 @@ void main() {
   float puff = texture(uNoise, vP * 0.03).r;
   float mist = s * left * vTrail.z * (0.2 + 1.1 * puff) * 0.4;
   vec3 air = (uCloudColor * 0.8 + 0.2) * dayLight() + 0.02;
+  glow *= 0.5;
   gl_FragColor = vec4(uTint * glow + mix(uTint, vec3(1.0), 0.6) * glow * s * s * 0.6 + shoulder(air) * mist, mist);
   #include <logdepthbuf_fragment>
 }

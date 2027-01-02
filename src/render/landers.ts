@@ -1,12 +1,12 @@
 import { Mesh, Quaternion, Vector3, Vector4, type IUniform, type Scene, type ShaderMaterial } from 'three';
 import { SITES } from '../data/spacecraft';
 import type { GlobeField } from './globeField';
-import { LANDERS, type LanderShape } from './landerShapes';
+import { LANDERS, SECRETS, type LanderShape } from './landerShapes';
 import { Hull } from './shipHull';
 import { SHIP_F, SHIP_V } from './shipShaders';
 import { trimSheet } from './trimSheet';
 
-interface Stand { x: number; z: number; shape: LanderShape; mesh: Mesh | null }
+interface Stand { x: number; z: number; shape: LanderShape; mesh: Mesh | null; say?: string }
 
 /** How near you have to be for one to be built, and shown, m. */
 const NEAR = 5000;
@@ -30,6 +30,10 @@ export class Landers {
       const [x, z] = field.patch.local(s);
       return shape && Math.hypot(x, z) < 400_000 ? [{ x, z, shape, mesh: null }] : [];
     });
+    for (const s of SECRETS[field.map.name] ?? []) {
+      const [x, z] = field.patch.local(s);
+      if (Math.hypot(x, z) < 400_000) this.list.push({ x, z, shape: s.shape, mesh: null, say: s.say });
+    }
     field.calm = this.list;
   }
 
@@ -42,6 +46,14 @@ export class Landers {
   /** Things to walk round. */
   get near(): { x: number; y: number; z: number; r: number }[] {
     return this.list.flatMap((l) => (l.mesh?.visible ? [{ x: l.x, y: l.mesh.position.y, z: l.z, r: l.shape.wide }] : []));
+  }
+
+  /** What to tell whoever comes across somebody here, once. */
+  word(x: number, z: number): string | null {
+    const l = this.list.find((q) => q.say && q.mesh?.visible && Math.hypot(x - q.x, z - q.z) < 45);
+    const say = l?.say ?? null;
+    if (l) l.say = undefined;
+    return say;
   }
 
   /** True when something new stands there. */

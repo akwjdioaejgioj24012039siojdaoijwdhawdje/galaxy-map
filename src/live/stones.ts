@@ -14,7 +14,7 @@ import { packed, type Chunk, type Pack } from './pack';
  *  whose heights the map leaves open. The other houses are built in Rust (city/src), which leaves out what is built here. */
 
 export const STONE_FACTS = [...HOUSE_FACTS, '@name', 'names', 'id', 'building_id', 'facade_material'] as const;
-export type Sort = 'arch' | 'column' | 'tower' | 'mosque' | 'temple' | 'church' | 'fort' | 'tomb' | 'plain';
+export type Sort = 'arch' | 'column' | 'tower' | 'mosque' | 'temple' | 'church' | 'fort' | 'tomb' | 'mast' | 'plain';
 type Facts = Record<string, Fact>;
 type RGB = readonly number[];
 type At = ReturnType<typeof frame>;
@@ -29,6 +29,7 @@ const WORDS: readonly (readonly [Sort, RegExp])[] = [
   ['temple', /\b(temple|mandir|kovil|koil|devalaya|devasthanam|gurdwara|gurudwara|pagoda|stupa|vihara|wat)\b|मंदिर|मन्दिर|寺|神社|廟|庙/i],
   ['church', /\b(church|cathedral|basilica|chapel|minster|abbey|kirche|dom|église|cathédrale|basilique|chapelle|iglesia|catedral|igreja|chiesa|duomo|basiliek|kerk|kościół|kirke|kyrka)\b|церковь|собор|教堂|교회/i],
   ['column', /\b(column|pillar|stambh|stambha|obelisk|obelisco|columna|colonna|colonne|siegessäule|stele|monolith)\b|säule\b|स्तंभ|колонна|обелиск/i],
+  ['mast', /\b(tv|t\.v\.|television|radio|transmission|telecom(munications?)?|communications?|broadcast(ing)?|microwave|doordarshan) ?(tower|mast)\b|fernseh|fernmelde|funkturm|телебашня|टीवी टावर|電波塔|电视塔/i],
   ['tower', /minar\b|\b(minaret|clock ?tower|ghanta ?ghar|bell ?tower|campanile|belfry|lighthouse|phare|faro|leuchtturm|watch ?tower|water ?tower)\b|मीनार/i],
   ['arch', /\b(arch|arc|arco|gate|gateway|darwaza|darwaja|porte|porta|puerta|tor|brama|toran|torana)\b|दरवाज़ा|गेट|ворота|门$|門$|문$/i],
   ['fort', /\b(fort|fortress|qila|quila|garh|citadel|citadelle|ciudadela|castle|castillo|castello|burg|kasbah|bastion|buruj|burj)\b|क़िला|किला|крепость/i],
@@ -43,10 +44,13 @@ export function sortOf(f: Facts, high: number, box: Around, thinness = Infinity)
   const slim = high > 2.2 * Math.min(box.w, box.d);
   if (said && said !== 'plain') return said;
   if (HOMELY.test(what)) return null;
-  if (name.length > 3 && !NOT.test(name)) for (const [sort, words] of WORDS) if (words.test(name)) return (sort === 'column' || sort === 'tower') && high > 1.5 && !slim ? 'plain' : sort;
+  if (name.length > 3 && !NOT.test(name)) for (const [sort, words] of WORDS) if (words.test(name)) return (sort === 'column' || sort === 'tower' || sort === 'mast') && high > 1.5 && !slim ? 'plain' : sort;
   // the walls round a fort or an old town: very long, and hardly any floor behind them
   if (!what && !f.num_floors && Math.max(box.w, box.d) > 140 && thinness < 11) return 'fort';
   if (said || f.subtype === 'religious' || (f.subtype === 'entertainment' && /stone|marble/.test(String(f.facade_material ?? '')))) return 'plain';
+  // far taller than any house of that width, and no floors: a tower for radio and television
+  const wide = Math.max(box.w, box.d);
+  if (!f.num_floors && high > 75 && high > 4.5 * wide && wide < 45) return 'mast';
   // as slim as a mast, and no floors: nobody lives in it
   return !f.num_floors && high > 24 && Math.max(box.w, box.d) < 11 && high > 3.4 * Math.max(box.w, box.d) ? 'column' : null;
 }
@@ -108,6 +112,7 @@ function stoneOf(f: Facts, sort: Sort, land: string, n: number): RGB {
   if (painted) return tone(painted, 0.84);
   const south = /^(India|Pakistan|Bangladesh|Nepal)$/.test(land);
   const made = String(f.facade_material ?? '');
+  if (sort === 'mast') return [168, 166, 160];
   if (made === 'marble') return WHITE;
   if (made === 'brick') return [158, 96, 76];
   if (south && (sort === 'fort' || made === 'sandstone' || (sort === 'tomb' && n < 0.5))) return RED;
@@ -204,12 +209,13 @@ function shape(sort: Sort, l: Lot): Piece {
   const edge = (b: Bricks, h: number): void => { trim(b, ring, h, tone(ink, 1.07)); };
   const band = (b: Bricks, u: number, out: number, h: number): void => { b.small(0, tone(ink, 1.1)); box(b, at, -w / 2 - out, w / 2 + out, u, u + h, -d / 2 - out, d / 2 + out); };
 
-  if (sort === 'column' || sort === 'tower') {
+  if (sort === 'column' || sort === 'tower' || sort === 'mast') {
     const round_ = ring.length >= 14 && fill < 0.9;
-    const h = l.sure ? l.h : sort === 'column' ? Math.min(28, Math.max(6, d * 4.5)) : Math.min(26, Math.max(9, d * 3.4));
+    const h = l.sure ? l.h : sort === 'mast' ? Math.max(60, d * 8) : sort === 'column' ? Math.min(28, Math.max(6, d * 4.5)) : Math.min(26, Math.max(9, d * 3.4));
     const r = d / 2;
+    const mast = sort === 'mast';
     const grand = sort === 'tower' && round_ && d > 8;
-    const thinTop = grand ? Math.max(0.24, 1 - 0.15 * (h / d)) : sort === 'tower' ? 0.86 : 0.8;
+    const thinTop = grand ? Math.max(0.24, 1 - 0.15 * (h / d)) : mast ? 0.5 : sort === 'tower' ? 0.86 : 0.8;
     return {
       solids: [], boxes: [[around.x, around.z, w / 2, d / 2, around.turn, 0, h, -1]],
       more: (b) => {
@@ -222,7 +228,16 @@ function shape(sort: Sort, l: Lot): Piece {
         }
         const s = sort === 'column' && d > 3 ? 0.42 : 1;
         const foot = s < 1 ? h * 0.2 : -3;
-        if (round_ || s < 1) {
+        if (mast) {
+          // a concrete shaft, a round room for the aerials near the top, and the mast itself
+          const top = h * 0.72;
+          round(b, x, 0, z, [[r, -3], [r * 0.72, h * 0.2], [r * 0.5, top]], 20, (2 * Math.PI * r) / 20);
+          const q = Math.max(r * 0.95, 4);
+          b.small(0, tone(ink, 1.1));
+          round(b, x, top, z, [[r * 0.5, -q * 0.5], [q, 0], [q * 1.08, q * 0.2], [q * 1.08, q * 0.55], [q * 0.9, q * 0.7], [q * 0.3, q * 0.95]], 20);
+          b.small(0, [176, 60, 48]);
+          round(b, x, top, z, [[q * 0.16, q * 0.9], [q * 0.12, h * 0.2], [0.05, h * 0.28]], 8);
+        } else if (round_ || s < 1) {
           round(b, x, 0, z, [[r * s, foot], [r * s * thinTop, h * 0.94]], grand ? 24 : 16, (2 * Math.PI * r * s) / (grand ? 24 : 16), grand ? 0.05 : 0);
           b.small(0, tone(ink, 1.08));
           const rings_ = grand ? [0.38, 0.56, 0.72, 0.86, 0.94] : [0.94];

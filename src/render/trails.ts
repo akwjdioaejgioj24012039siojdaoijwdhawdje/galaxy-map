@@ -190,7 +190,7 @@ export class Trails {
     const at = ship.position;
     const step = this.last.distanceTo(at);
     // it was put somewhere else
-    if (!(step < 200 + dt * 8000)) this.clear();
+    if (!(step < 200 + dt * 60000)) this.clear();
     const [vx, vz] = step < 200 ? [(at.x - this.last.x) / dt, (at.z - this.last.z) / dt] : [0, 0];
     this.last.copy(at);
     design.engines.forEach(([x, y, z], i) => this.engines[i].add(this.p.set(x, y, z + 0.1).applyMatrix4(ship.matrixWorld), this.time, dt, s.thrust, s.thrust * s.air * 0.4));

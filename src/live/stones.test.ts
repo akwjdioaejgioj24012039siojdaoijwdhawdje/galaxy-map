@@ -22,6 +22,10 @@ it('knows monuments by what the map calls them, and leaves houses alone', () => 
   // as slim as a mast
   expect(sort('', {}, 40, 6)).toBe('column');
   expect(sort('', { num_floors: 12 }, 40, 9)).toBeNull();
+  // masts carry no office windows, office towers do
+  expect(sort('Delhi TV Tower', {}, 235, 24)).toBe('mast');
+  expect(sort('', {}, 120, 20)).toBe('mast');
+  expect(sort('', { num_floors: 30 }, 120, 20)).toBeNull();
 });
 
 it('parts without a height get one from the others', () => {

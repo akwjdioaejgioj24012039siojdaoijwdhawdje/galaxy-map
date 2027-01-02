@@ -718,7 +718,8 @@ void main() {
   // farther off the lights are where they are from space; close by the streets of the real map have their own
   float off_ = max(1.0 - max(known, built.x), smoothstep(5.0, 25.0, size));
   if (late * off_ > 0.0) c += cityLights(p.xz, size) * late * off_ * (1.0 - step(p.y, uSea));
-  if (lamp > 0.0 && late > 0.0) c += lampLight(p.xz, col, size) * lamp * late * (1.0 - smoothstep(5.0, 25.0, size));
+  float glow_ = late > 0.0 && size < 25.0 ? max(lamp, lampAt(p.xz, size)) : 0.0;
+  if (glow_ > 0.0) c += lampLight(p.xz, col, size) * glow_ * late * (1.0 - smoothstep(5.0, 25.0, size));
   #endif
   if (uLava > 0.0) {
     float r = texture(uNoise, vec3(p.xz / 44.0, 0.17)).g;

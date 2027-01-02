@@ -675,7 +675,7 @@ void main() {
             if (panes > 1.5) frame = max(frame, 1.0 - smoothstep(0.03, 0.03 + size, abs(fract((h.x + half_.x) / s + 0.5) - 0.5) * s));
             if (!door && (house || deep > 0.2)) frame = max(frame, 1.0 - smoothstep(0.022, 0.022 + size, abs(h.y - half_.y * (shop ? 0.55 : 0.36))));
           }
-          frame *= 1.0 - smoothstep(0.1, 0.3, size);
+          frame *= 1.0 - smoothstep(0.045, 0.12, size); // thinner than a dot they would make black crosses of the panes
           vec3 wood = tower ? vPaint * 0.45 + 0.05 : kind == 1.0 ? col * 0.8 : mix(uFrame, uFrame * vec3(0.35, 0.33, 0.3), step(0.75, fract(vSeed * 29.0)));
           if (door && !shop) {
             // a panelled door with a window over it

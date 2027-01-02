@@ -55,6 +55,9 @@ export const CABINS: Record<string, Cabin> = {
   // a round window
   wren: { dome: [0.74, 0.84, 1.1], shell: [0.17, 0.18, 0.17], pad: [0.05, 0.055, 0.05], paint: [0.2, 0.42, 0.1],
     bars: [ring(25, 10, 0.05), ...[30, 62, 90, 118, 150].map((t) => ({ line: [25, 38, 52, 66, 79].map((r) => [Math.cos(t * DEG) * r * 1.1, 10 + Math.sin(t * DEG) * r] as const), wide: 0.03 }))] },
+  // a dome of glass with hardly a frame
+  saucer: { dome: [0.95, 0.95, 1.2], shell: [0.34, 0.34, 0.38], pad: [0.06, 0.055, 0.075], paint: [0.36, 0.2, 0.6],
+    bars: [arch([[80, 0], [66, 20], [42, 46], [16, 62], [0, 66]], 0.03)] },
   // the wide windows of a hauler
   pelican: { dome: [0.92, 0.8, 1.3], shell: [0.36, 0.35, 0.31], pad: [0.085, 0.07, 0.052], paint: [0.6, 0.3, 0.04],
     bars: [...both([[17, 0], [16, 24], [15, 62], [10, 84]], 0.04), ...both([[43, 0], [41, 24], [36, 62], [24, 84]], 0.045), ...both([[70, 0], [66, 24], [60, 62], [40, 84]], 0.05), { line: Array.from({ length: 15 }, (_, i) => [-84 + 12 * i, 24] as const), wide: 0.045 }] },

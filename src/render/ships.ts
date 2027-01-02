@@ -311,6 +311,35 @@ function pelican(h: Hull): void {
   h.loft('y', THIN, [slice(1.1, -3.7, -0.6, 0.03, 0.03), slice(2.5, -3.6, -0.6, 0.01, 0.01)], DARK);
 }
 
+// --- Saucer ----------------------------------------------------------------------------------------------------------------------------------------
+const SAUCER: Engine[] = SIDES.map((s) => [s * 0.9, -0.1, 4.35, 0.26] as const);
+function saucer(h: Hull): void {
+  const SILVER: RGB = [0.6, 0.62, 0.66];
+  const VIOLET: RGB = [0.62, 0.36, 1];
+  const disc = (list: readonly (readonly [y: number, r: number])[]): Slice[] => list.map(([y, r]) => slice(y, 0, 0, r, r));
+  const WIDE = Array.from({ length: 48 }, (_, i) => [Math.cos((i / 48) * Math.PI * 2), Math.sin((i / 48) * Math.PI * 2)] as const);
+  // two shallow bowls, rim to rim, with a dark groove between them
+  h.loft('y', WIDE, disc([[-0.95, 0.9], [-0.86, 1.7], [-0.6, 2.8], [-0.3, 3.9], [-0.14, 4.5]]), SILVER, METAL, { smooth: 3 });
+  h.loft('y', WIDE, disc([[-0.16, 4.36], [0.08, 4.36]]), DARK);
+  h.loft('y', WIDE, disc([[0.05, 4.55], [0.16, 4.45], [0.4, 3.5], [0.66, 2.3], [0.84, 1.6]]), SILVER, METAL, { smooth: 3 });
+  // rings of plates
+  for (const [y, r] of [[0.47, 3.24], [0.7, 2.14]] as const) h.loft('y', WIDE, disc([[y - 0.02, r + 0.07], [y + 0.035, r - 0.03]]), DARK);
+  // the dome, and who sits in it
+  h.loft('y', WIDE, disc([[0.78, 1.52], [0.92, 1.5], [0.95, 1.4]]), DARK);
+  h.loft('y', WIDE, disc([[0.9, 1.36], [1.25, 1.27], [1.6, 1.02], [1.85, 0.66], [1.98, 0.28], [2.0, 0.02]]), VISOR, METAL, { smooth: 4 });
+  // lamps all round the rim, and the drive below
+  for (let i = 0; i < 24; i++) {
+    const a = ((i + 0.5) / 24) * Math.PI * 2;
+    glow(h, Math.cos(a) * 4.37, -0.04, Math.sin(a) * 4.37, 0.1, 0.055, 0.1, i % 3 ? VIOLET : [1, 0.85, 0.6]);
+  }
+  h.loft('y', WIDE, disc([[-1.02, 0.5], [-0.98, 0.8], [-0.9, 0.95]]), VIOLET, GLOW);
+  h.loft('y', WIDE, disc([[-1.0, 0.98], [-0.86, 1.2]]), DARK);
+  for (const s of SIDES) {
+    nozzle(h, [s * 0.9, -0.1, 4.35, 0.26], 0.7);
+    lamp(h, s * 4.5, 0.02, 0, 0.07);
+  }
+}
+
 export const SHIPS: readonly ShipDesign[] = [
   {
     id: 'kestrel', name: 'Kestrel', about: 'Does everything well.', speed: 1, pull: 1, turn: 1, back: 1, livery: true,
@@ -346,6 +375,13 @@ export const SHIPS: readonly ShipDesign[] = [
     legs: [[0, -4.6, -0.4], [-1.4, 2.6, -0.6], [1.4, 2.6, -0.6]],
     blocks: [[[-0.9, 0.1, -3.4], [-0.9, 0.1, 3.6], 0.85], [[0.9, 0.1, -3.4], [0.9, 0.1, 3.6], 0.85], ...PELICAN.map(([x, y]): Block => [[x, y, 1], [x, y, 3.6], 0.6])],
     body: pelican,
+  },
+  {
+    id: 'saucer', name: 'UFO', about: 'Nobody knows how it does that. Far faster than all the others, and it turns on a coin: a cheat.', speed: 4.5, pull: 5, turn: 2.6, back: 1.1,
+    engines: SAUCER, tips: SIDES.map((s) => [s * 4.5, 0, 0.4] as const), fire: [0.62, 0.36, 1],
+    legs: [[0, -2.4, -0.5], [-2.0, 1.5, -0.5], [2.0, 1.5, -0.5]],
+    blocks: [[[0, 0, -2.2], [0, 0, 2.2], 0.7], [[-2.2, 0, 0], [2.2, 0, 0], 0.7]],
+    body: saucer,
   },
 ];
 export const shipOf = (id: string | null): ShipDesign => SHIPS.find((s) => s.id === id) ?? SHIPS[0];
