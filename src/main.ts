@@ -156,6 +156,7 @@ app.onLocal = (local) => {
   local.voyage.onPass = (place) => hint(`${place.name} is right below. Go lower to see it.`, 5000);
   local.onFeed = () => void watch('torn');
   local.onRoute = (name) => void watch(`voyager:${name.slice(-1)}`);
+  local.onTrouble = (text) => hint(text, 6000);
   local.surface.onLightning = (s) => sound.thunder(s);
 };
 const labelRoot = document.getElementById('labels') as HTMLElement;
@@ -349,7 +350,7 @@ async function watch(id: string): Promise<void> {
   const sgr = objectById('sgr-a')!;
   await app.ready;
   const [kind, version] = id.split(':');
-  if (kind === 'satellites') {
+  if (kind === 'satellites' || kind === 'planes') {
     const sol: StarRef = { kind: 'hyg', index: 0 };
     await app.loadNames();
     await app.satellites(async () => {
@@ -357,7 +358,7 @@ async function watch(id: string): Promise<void> {
       await toGalaxy();
       select(sol);
       await openFrom(sol, 'Earth');
-    });
+    }, kind === 'planes');
     return;
   }
   if (kind === 'eclipse' || kind === 'nightsky') {

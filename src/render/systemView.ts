@@ -47,6 +47,7 @@ import { CRAFT_M, SPACECRAFT } from '../data/spacecraft';
 import { Crossfade } from './crossfade';
 import { ObjectView, type CloseUp } from './objectView';
 import { DEATH_VIEW, DeathView, type DyingStar } from './deathView';
+import { airborne, geoOf, heightAt, minuteOf, pointAt, wayDone, type Flights } from '../data/planes';
 import { PlanetView, stationPlace } from './planetView';
 import { NearMoons } from './nearMoons';
 import type { SkyGuide } from '../data/nightSky';
@@ -501,9 +502,11 @@ export class SystemView {
       onWarm: (o) => this.warm(o),
       sky: () => host.skyFrom(this.site),
       onRoute: (name) => this.onRoute?.(name),
-      onStandBack: (d, look) => {
+      onBeside: (flights, i, ms) => void this.flyBeside(flights, i, ms),
+      onTrouble: (text) => this.onTrouble?.(text),
+      onStandBack: (d, look, near) => {
         const c = this.controls;
-        if (c && (look || c.distance < d)) void c.flyTo(new Vector3(), Math.max(d, c.distance), 1200, look);
+        if (c && (look || near || c.distance < d)) void c.flyTo(new Vector3(), near ? d : Math.max(d, c.distance), 1200, look);
       },
     });
     this.planetView = planetView();
@@ -822,6 +825,7 @@ export class SystemView {
   }
   /** the route of a spacecraft was asked for */
   onRoute: ((name: string) => void) | null = null;
+  onTrouble: ((text: string) => void) | null = null;
   /** something was picked or gone to: the name of a spacecraft far from the Sun, or '' for anything else or nothing */
   onPick: ((craft: string) => void) | null = null;
 
@@ -851,6 +855,12 @@ export class SystemView {
   pickMiddle(): void {
     const i = this.pickPlanet(innerWidth / 2, innerHeight / 2);
     if (i >= 0) void this.openPlanet(i);
+  }
+
+  /** The same for the planes. */
+  async showPlanes(): Promise<void> {
+    this.planetView.wantPlanes = true;
+    if (this.mode === 'planet' && this.slots[this.selected]?.p.name === 'Earth' && !this.selectedMoon) await this.planetView.showPlanes();
   }
 
   /** The Earth will have its satellites when it is opened, or gets them now. */
@@ -1227,6 +1237,17 @@ export class SystemView {
     return this.land(true, '', from, p);
   }
 
+  /** Down from the globe to a plane in the air, to fly beside it. */
+  private flyBeside(flights: Flights, i: number, ms: number): Promise<void> {
+    const since = airborne(flights, i, minuteOf(ms));
+    if (since < 0) return Promise.resolve();
+    const spot = (t: number): Geo => geoOf(pointAt(flights, i, wayDone(flights.lasts[i], Math.min(flights.lasts[i], t))));
+    const at = spot(since);
+    // come in from behind and above
+    const ahead = spot(since + 1);
+    return this.land(true, '', { lat: at.lat - (ahead.lat - at.lat) * 0.25, lon: at.lon - (ahead.lon - at.lon) * 0.25 }, { ...flights.airports[flights.to[i]], from: { km: 0, side: 0, up: heightAt(flights, i, since) + 500 } }, { flights, i, ms });
+  }
+
   /** The world being visited, if you can fly round its real ground. */
   private world(): 'Earth' | GlobeName | null {
     if (!this.model?.solar) return null;
@@ -1235,7 +1256,7 @@ export class SystemView {
   }
 
   /** Come down on the planet or moon being visited, on foot or flying the ship: on the side facing you, or where a moon's planet stands in the sky. */
-  async land(byShip = false, place = '', from?: Geo, toward?: Geo & Pick<WorldPlace, 'from'>): Promise<void> {
+  async land(byShip = false, place = '', from?: Geo, toward?: Geo & Pick<WorldPlace, 'from'>, beside?: Landing['beside']): Promise<void> {
     const c = this.controls;
     const s = this.slots[this.selected];
     const seen = this.planetView.visited;
@@ -1316,7 +1337,7 @@ export class SystemView {
       this.host.loadSky(this.site);
       await nextFrame();
       const au = p.small ? Math.hypot(...smallBodyAt(p.small, this.simDays)) : p.orbitKnown ? p.drawA : null;
-      this.surface.open({ model: this.model, planet: p, moon, toStar, up, light: this.lightCol, body: seen.body, sky, au, stars: this.host.skyFrom(this.site), guide: this.host.guide(this.site), byShip, city, earth, globe, toward, high: toward?.from?.up });
+      this.surface.open({ model: this.model, planet: p, moon, toStar, up, light: this.lightCol, body: seen.body, sky, au, stars: this.host.skyFrom(this.site), guide: this.host.guide(this.site), byShip, city, earth, globe, toward, high: toward?.from?.up, beside });
       await this.surface.compile();
       this.setMode('surface');
       this.surface.start();
@@ -1548,7 +1569,7 @@ export class SystemView {
   private lookAhead(c: Controls): void {
     const s = this.slots[this.selected];
     if (this.moonAim || (s?.p.small && !this.selectedMoon && !(s.obj instanceof PlanetObject))) return;
-    const near = 1 - between(c.distance, 1.25, 2.6);
+    const near = 1 - between(c.distance, 1.25, this.planetView.planesUp ? 1.7 : 2.6); // a plane that was looked for stays in the middle
     if (near <= 0) return;
     this.camera.rotateX(near * Math.max(0, Math.asin(Math.min(1, 1 / c.distance)) - ((this.camera.fov * Math.PI) / 180) * (this.host.canvas.clientWidth <= PHONE_WIDTH ? 0.12 : 0.27)));
     this.camera.updateMatrixWorld();

@@ -83,6 +83,8 @@ import { far, type Seen } from '../ui/flightHud';
 import { covered, ECLIPSE_S, ECLIPSE_STAGES, MOON_SIZE, moonPath } from '../core/eclipse';
 import type { SkyGuide } from '../data/nightSky';
 import { SkyLabels } from '../ui/skyLabels';
+import { loadFlights, type Flights } from '../data/planes';
+import { Traffic } from './traffic';
 import { Weather } from './weather';
 
 const EYE = 1.75; // m
@@ -142,7 +144,13 @@ export interface Landing {
   globe?: { map: GlobeMap; patch: Patch };
   /** with `toward`: how high over the ground the ship comes in, m */
   high?: number;
+  /** fly beside this flight, at this time */
+  beside?: { flights: Flights; i: number; ms: number };
 }
+
+/** the flights, once they are there */
+let flights_: Flights | null = null;
+let loading: Promise<Flights> | null = null;
 
 /** The land of a real place: its own shape, nothing invented. */
 export const cityTerrain = (water: boolean): Terrain => ({ hills: 0, mountains: 0, rough: 0, craters: 0, dunes: 0, terraces: 0, cracks: 0, sea: water ? 0 : null, rocks: 0 });
@@ -617,6 +625,7 @@ export class SurfaceView {
       this.deck = { mesh, height: 0, cover, show };
     }
     this.air = air;
+    if (earth) this.fillSky(l, mat);
     this.ship = new ShipModel(u, mat, savedShip());
     this.trails = new Trails(u, mat, this.spray);
     this.scene.add(this.ship.group, this.trails.group);
@@ -703,6 +712,12 @@ export class SurfaceView {
         this.flight.x = this.flight.z = 0;
         if (this.weather) this.weather.mode = 'calm';
       } else this.flight.arrive(x, z, this.yaw);
+      if (l.beside && this.traffic) {
+        this.traffic.join(l.beside.i, new Vector3(this.flight.x, this.flight.y, this.flight.z));
+        // day or night, as it was there on the globe
+        this.hour = this.realHour(new Date(l.beside.ms));
+        this.turnSky();
+      }
       this.drop = 0;
       this.gear = 0;
       this.pos.set(this.flight.x, field.height(this.flight.x, this.flight.z), this.flight.z);
@@ -718,9 +733,78 @@ export class SurfaceView {
     this.scatter(true);
     this.renderPanel(l, facts, air, solarName, au);
     this.rightNow = false;
-    if (this.earth && wantsNow()) this.goLive(true, true);
+    if (this.earth && wantsNow() && !l.beside) this.goLive(true, true);
     else this.tellNow();
     this.shadowKey = '';
+  }
+
+  /** the planes in the sky of the real Earth */
+  private traffic: Traffic | null = null;
+  /** The table of flights may come late; then the planes do too. */
+  private fillSky(l: Landing, mat: (v: string, f: string, extra?: object) => ShaderMaterial): void {
+    const put = (flights: Flights): void => {
+      if (this.landing !== l || this.traffic) return;
+      const t = (this.traffic = new Traffic(flights, { patch: this.round!.patch, level: this.level, floor: (x, z) => this.floor(x, z) }, this.u, mat, document.body, l.beside?.ms ?? Date.now(), (i) => this.flyBeside(i)));
+      if (this.joined) t.resume(this.joined);
+      this.joined = null;
+      this.scene.add(t.group);
+    };
+    if (l.beside) put(l.beside.flights);
+    else if (flights_) put(flights_);
+    else
+      void (loading ??= loadFlights()).then(
+        (f) => put((flights_ = f)),
+        (err) => {
+          loading = null; // next time
+          console.error('planes did not load', err);
+        },
+      );
+  }
+  private joined: Traffic | null = null;
+
+  /** Go to this plane and keep beside it until you steer away. */
+  private flyBeside(i: number): void {
+    const f = this.flight;
+    if (!this.traffic || !f || this.still) return;
+    if (!this.aboard) this.useShip();
+    if (f.state !== 'flying') return;
+    this.course = '';
+    this.traffic.join(i, new Vector3(f.x, f.y, f.z));
+    this.showControls();
+  }
+
+  /** Fly on by yourself. */
+  private part(): void {
+    this.traffic!.beside = -1;
+    this.showControls();
+  }
+
+  /** Time goes on for the planes; the ship goes along with the one it flies beside. False when it flies by itself. */
+  private along(dt: number): boolean {
+    const t = this.traffic;
+    const f = this.flight!;
+    if (!t) return false;
+    const steers = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'KeyJ', 'KeyK', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].some((k) => this.keys.has(k)) || this.push.length() > 0.25;
+    const was = t.beside;
+    if (was >= 0 && (steers || this.course || f.state !== 'flying')) this.part();
+    const go = t.step(dt, f);
+    if (!go) return false;
+    if (t.landing(was)) {
+      this.part();
+      this.onHint?.(`${t.nameOf(was)} is about to land in ${t.goal(was)}.`);
+      return false;
+    }
+    const look = { yaw: f.lookYaw - f.yaw, pitch: f.lookPitch };
+    if (go.closing) {
+      // on the way there the view turns to the plane
+      const k = 1 - Math.exp(-dt * 1.4);
+      look.yaw += (0.62 - look.yaw) * k;
+      look.pitch += (-0.06 - look.pitch) * k;
+    }
+    if (go.there) this.onHint?.(`Flying beside ${t.nameOf(was)}. Drag to look round, steer to fly away.`);
+    f.yaw += Math.atan2(Math.sin(go.yaw - f.yaw), Math.cos(go.yaw - f.yaw)) * (1 - Math.exp(-dt * 3));
+    Object.assign(f, { x: go.at.x, y: Math.max(go.at.y, this.floor(go.at.x, go.at.z) + 12), z: go.at.z, speed: go.speed, pitch: f.pitch * Math.exp(-dt * 2), roll: f.roll * Math.exp(-dt * 2), lookYaw: f.yaw + look.yaw, lookPitch: look.pitch });
+    return true;
   }
 
   /** By day, in fair weather, looking at what the place is known for. */
@@ -854,6 +938,8 @@ export class SurfaceView {
     this.weather?.dispose();
     this.motes?.dispose();
     this.ship?.dispose();
+    this.traffic?.dispose();
+    this.traffic = this.joined = null;
     this.trails?.dispose();
     this.deck?.mesh.geometry.dispose();
     this.beams?.children.forEach((m) => (m as Mesh).geometry.dispose());
@@ -1005,6 +1091,12 @@ export class SurfaceView {
       pixels,
       dust: this.isWater(flight.x, flight.z) ? this.spray : (u.uMid.value as Color),
     });
+    if (this.traffic) {
+      if (!this.aboard && !free) this.traffic.step(clock, this.pos);
+      // from the street their names would only be in the way
+      const named = !free && this.glide <= 0 && !inside && up > 250 && document.body.dataset.menus !== 'off';
+      this.traffic.draw(this.camera, u.uBend.value as number, w, h, pixels, named, w > 720 ? 268 : 0);
+    }
     for (const b of this.bodies) b.object.update(clock, time, 0);
     this.stationHigh.value = smooth(0.2 * H, 0.95 * H, flight.y);
     const dark = 1 - Math.min(1, (u.uDensity.value as number) * 2.4) * smooth(-0.32, -0.02, (u.uSun.value as Vector3).y);
@@ -1228,12 +1320,12 @@ export class SurfaceView {
   private told = 0;
 
   /** The hour at which this place has the sun where it stands there now. */
-  private realHour(): number {
+  private realHour(at = new Date()): number {
     const l = this.landing!;
     const [up, sun, pole] = [l.up.clone().normalize(), l.toStar.clone().normalize(), this.pole];
     const first = Math.atan2(pole.dot(new Vector3().crossVectors(sun, up)), sun.dot(up) - sun.dot(pole) * up.dot(pole));
     const full = Math.PI * 2;
-    return (((((sunHour(this.earth!.patch.at.lon, new Date()) - first) % full) + full * 1.5) % full) - Math.PI);
+    return (((((sunHour(this.earth!.patch.at.lon, at) - first) % full) + full * 1.5) % full) - Math.PI);
   }
 
   /** Real time of day and, with a connection, the real weather. */
@@ -1687,6 +1779,7 @@ export class SurfaceView {
     this.bodies.forEach((b, i) => o.bodies[i] && b.dir.copy(o.bodies[i].dir));
     if (this.weather && o.weather) this.weather.resume(o.weather);
     Object.assign(this, { throttle: o.throttle, gear: o.gear, fov: o.fov, fovGoal: o.fovGoal, backOff: o.backOff, pull: o.pull, night: o.night, rightNow: o.rightNow, aboard: true, drop: 0, glide: 0, course_: o.course_ });
+    if (o.traffic) this.traffic ? this.traffic.resume(o.traffic) : (this.joined = o.traffic);
     this.listPlaces();
     if (this.globe) {
       // the ground keeps its colours at first and takes on those of this land as you fly on
@@ -1855,7 +1948,8 @@ export class SurfaceView {
     let go = on('KeyW') - on('KeyS') - this.push.y;
     if (turn || on('ArrowUp', 'ArrowDown', 'KeyJ', 'KeyK', 'Space') || Math.abs(this.push.y) > 0.3) this.course = '';
     if (this.course) go = this.hold(dt) || go;
-    const down = f.step(dt, { throttle: go, turn, nose: on('ArrowUp') - on('ArrowDown'), lift: !!on('Space'), climb: on('KeyJ') - on('KeyK'), roll: on('KeyQ') - on('KeyE'), boost });
+    const led = this.along(dt);
+    const down = !led && f.step(dt, { throttle: go, turn, nose: on('ArrowUp') - on('ArrowDown'), lift: !!on('Space'), climb: on('KeyJ') - on('KeyK'), roll: on('KeyQ') - on('KeyE'), boost });
     const share = Math.min(1, f.speed / f.topSpeed());
     const push = f.state === 'landing' ? 0.25 : Math.min(1, 0.12 + 0.45 * share + 0.25 * Math.max(0, go) + (boost ? 0.3 : 0) + 0.2 * on('Space', 'KeyJ'));
     this.throttle += (push - this.throttle) * (1 - Math.exp(-dt * 4));
@@ -2124,7 +2218,9 @@ export class SurfaceView {
     const touch = matchMedia('(pointer: coarse)').matches;
     const state: FlightState = this.aboard ? this.flight!.state : 'parked';
     if (this.lead)
-      this.lead.textContent = this.aboard
+      this.lead.textContent = this.aboard && this.traffic && this.traffic.beside >= 0
+        ? `You fly beside ${this.traffic.nameOf(this.traffic.beside)}. Drag to look round. ${touch ? 'Push the round stick' : 'Steer with W, A, S, D'} to fly away.`
+        : this.aboard
         ? touch
           ? 'Drag to steer. Push the round stick up to go faster, down to slow down.'
           : 'Drag to steer. W faster, S slower, A and D to turn, Q and E to roll, J to climb, K to dive, Space to rise, Shift to boost. Fly up out of the sky to get back to space.'
@@ -2514,7 +2610,7 @@ export class SurfaceView {
       if (e.pointerType === 'mouse' && !this.pull) k = -k;
       if (this.aboard && !this.frozen) {
         const f = this.flight!;
-        this.course = '';
+        this.course = ''; // beside a plane it only looks round
         f.steer((e.clientX - t.x) * k, (e.clientY - t.y) * k);
       } else {
         this.yaw += (e.clientX - t.x) * k;
@@ -2646,7 +2742,7 @@ export class SurfaceView {
       time,
       ...(matchMedia('(any-pointer: fine)').matches ? [this.mouseChoice()] : []),
       ...(sky ? [sky] : []),
-      place ? el('p', 'note', this.sources()) : this.earth && live ? el('p', 'note', 'Streets, buildings, water, woods, fields and the shape of the land are the real ones, loaded as you fly. Made up: windows, doors, most wall and roof colours, single trees, and the height of houses the map doesn’t know it for, guessed from the country and their neighbours. Houses further than about 5 km are made up too, and so is all of it while there is no connection. “Real time and weather” puts the sun where it stands there now and asks Open-Meteo for the weather, telling it roughly where you are on the map; single clouds and drops are made up. © OpenStreetMap contributors, Overture Maps Foundation. Heights: Terrain Tiles. Also Natural Earth and NASA Blue Marble.') : this.earth ? el('p', 'note', 'Coasts, mountains, colours and towns are where they really are, to about 10 km. The hills, fields, woods, streets and houses in between are made up. Fly low over one of the 14 real places and its own streets and buildings appear. Map data: Natural Earth, Terrain Tiles, NASA Blue Marble.') : this.globe ? el('p', 'note', this.globeNote()) : el('p', 'note', `${this.weather?.climate.known ?? ''} ${this.plants ? (solarName ? 'The plants are made up, but look like Earth’s.' : 'The plants are invented: nobody knows if anything lives here.') : ''} ${real ? 'The colour of the ground comes from the real map; its shape is invented.' : 'The ground is invented to fit what is known.'} ${air.clouds >= 1 ? 'Cloud and haze hide the stars.' : this.landing!.guide?.sight ? 'Andromeda has its real shape and size in this sky; its single stars are invented.' : 'Nearby stars are where they really are, seen from here.'}${g < 0.045 ? ' Jumps are toned down: for real, you could leap off into space or hang for minutes.' : ''}`),
+      place ? el('p', 'note', this.sources()) : this.earth && live ? el('p', 'note', 'Streets, buildings, water, woods, fields and the shape of the land are the real ones, loaded as you fly. Made up: windows, doors, most wall and roof colours, single trees, and the height of houses the map doesn’t know it for, guessed from the country and their neighbours. Houses further than about 5 km are made up too, and so is all of it while there is no connection. “Real time and weather” puts the sun where it stands there now and asks Open-Meteo for the weather, telling it roughly where you are on the map; single clouds and drops are made up. Planes fly real routes, at times that are worked out, not live. © OpenStreetMap contributors, Overture Maps Foundation. Heights: Terrain Tiles. Also Natural Earth and NASA Blue Marble.') : this.earth ? el('p', 'note', 'Coasts, mountains, colours and towns are where they really are, to about 10 km. The hills, fields, woods, streets and houses in between are made up. Planes fly real routes, at times that are worked out, not live. Fly low over one of the 14 real places and its own streets and buildings appear. Map data: Natural Earth, Terrain Tiles, NASA Blue Marble.') : this.globe ? el('p', 'note', this.globeNote()) : el('p', 'note', `${this.weather?.climate.known ?? ''} ${this.plants ? (solarName ? 'The plants are made up, but look like Earth’s.' : 'The plants are invented: nobody knows if anything lives here.') : ''} ${real ? 'The colour of the ground comes from the real map; its shape is invented.' : 'The ground is invented to fit what is known.'} ${air.clouds >= 1 ? 'Cloud and haze hide the stars.' : this.landing!.guide?.sight ? 'Andromeda has its real shape and size in this sky; its single stars are invented.' : 'Nearby stars are where they really are, seen from here.'}${g < 0.045 ? ' Jumps are toned down: for real, you could leap off into space or hang for minutes.' : ''}`),
     );
   }
 

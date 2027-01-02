@@ -5,7 +5,7 @@ import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'no
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 
-const PACKED = ['hyg_meta', 'satellites', 'systems', 'galaxies'];
+const PACKED = ['hyg_meta', 'satellites', 'systems', 'galaxies', 'planes'];
 const encode = (path) => JSON.stringify(readFileSync(path).toString('base64'));
 const pack = (path) => JSON.stringify(gzipSync(readFileSync(path), { level: 9 }).toString('base64'));
 

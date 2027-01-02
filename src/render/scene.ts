@@ -431,9 +431,9 @@ export class App {
     await local.openShow(make);
   }
 
-  /** The Earth with everything that circles it. */
-  async satellites(open: () => Promise<void>): Promise<void> {
-    await this.localView().showSatellites();
+  /** The Earth with everything that circles it, or flies over it. */
+  async satellites(open: () => Promise<void>, planes = false): Promise<void> {
+    await (planes ? this.localView().showPlanes() : this.localView().showSatellites());
     await open();
   }
 

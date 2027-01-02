@@ -33,7 +33,7 @@ void main() {
 }
 `;
 /** How real materials throw back light: by how rough they are, and whether they are metal. */
-const PBR = /* glsl */ `
+export const PBR = /* glsl */ `
 uniform vec3 uMid, uGreen;
 uniform float uLife;
 // the shine of the sun on a surface (GGX)

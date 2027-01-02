@@ -13,6 +13,7 @@ A 3D map of the Milky Way, and of the galaxies around it, that runs in the brows
 | ~5,100 planets in ~3,800 systems | Open Exoplanet Catalogue, plus the Solar System |
 | 11 black holes, 9 neutron stars, 17 nebulae, 8 star clusters | Published positions, distances, sizes and masses; close-up detail **generated** |
 | 18 asteroids, dwarf planets, comets and interstellar visitors | Real orbits (JPL); real maps of Ceres and Vesta, other surfaces **generated** |
+| Planes: 101,586 flights between 2,823 airports | Airlines, numbers and routes are real (plane spotters' public list). When each one takes off is worked out, so it is not live. Shapes and paint are invented |
 | 19,712 satellites, stations and famous pieces of junk around the Earth | Real orbits (CelesTrak, December 2026) |
 | 13 spacecraft up close, from Voyager 1 to a Tesla | Real places for the ones leaving the Solar System; simplified models |
 | Landing sites on the Moon and Mars | Real places |
@@ -44,6 +45,7 @@ Things to try:
 - **Voyager, Pioneer and New Horizons** are marked around the Sun. Pick one to light up its path: from the Sun, through where it is now, and on for 40,000 years. From outside, the marks are moved out along the paths so that you can read them.
 
 Only the stars that look brightest from where you are get drawn: about 100,000 real ones at once, and at most 50,000 invented ones. Others come up as you move.
+- **Planes:** open the Earth and press "Planes in the sky". Click one, or type a flight, a city or an airline, then "Fly beside it". You also meet them while flying over the Earth: click a name to join that plane.
 - **Satellites:** they are around the Earth all the time; "Hide satellites" takes them away. Click a dot, or press "Find a satellite".
 - **Voyager 1 and 2**, both Pioneers and New Horizons are marked where they are in space. Click one to see it up close.
 - **Voyager**, the space station, Hubble and others are in the search box and under "Spacecraft" in the Solar System. The Death Star is there too, next to the Earth. It is invented, of course.
@@ -97,7 +99,9 @@ The Earth you fly over: `python3 pipeline/earth.py raw/earth .` (the script list
 
 The satellites come from CelesTrak's catalogue and element sets: `python3 -m pipeline.satellites SATCAT.csv public/data/satellites.json DIR...`
 
-The four biggest tables (stars' names, satellites, systems, galaxies) are zipped the same way, as `.gz.json`.
+The flights come from `python3 pipeline/planes.py DIR`, with a copy of vradarserver/standing-data in DIR.
+
+The five biggest tables (stars' names, satellites, planes, systems, galaxies) are zipped the same way, as `.gz.json`.
 
 The build turns each `.bin` data file into base64 `.bin.json` (`scripts/bin_json.mjs`), because one web host
 answered `.bin` requests with HTTP 415 when checked.

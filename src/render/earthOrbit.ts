@@ -1,8 +1,8 @@
-import { Matrix4, Quaternion, Vector2, Vector3, type PerspectiveCamera, type Scene, type WebGLRenderer } from 'three';
-import { earthTurn, GROUPS, ownerName, sunAt, type Satellites } from '../data/satellites';
+import { Vector2, Vector3, type PerspectiveCamera, type Scene, type WebGLRenderer } from 'three';
+import { GROUPS, ownerName, type Satellites } from '../data/satellites';
 import { SPACECRAFT } from '../data/spacecraft';
 import { el, factNodes } from '../ui/plain';
-import type { PlanetObject } from './planetMaterial';
+import { markAt, type EarthClock } from './earthClock';
 import { SatelliteLayer } from './satelliteLayer';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -11,11 +11,7 @@ export const dayText = (yyyymmdd: number): string => {
   return m ? `${d} ${MONTHS[m - 1]} ${y}` : 'unknown';
 };
 export const goesRound = (days: number): string => (days < 0.125 ? `${Math.round(days * 1440)} minutes` : days < 0.98 || days > 1.02 ? `${Number((days * 24).toPrecision(3))} hours` : 'a day, like the Earth itself');
-/** Slider 0 to 100 → times faster than life. */
-export const orbitSpeed = (v: number): number => 10 ** (v / 25);
-export const orbitSpeedText = (x: number): string => (x < 1.05 ? 'Real time' : x < 60 ? `${Math.round(x)} times faster` : x < 3600 ? `${Math.round(x / 60)} min / s` : `${Number((x / 3600).toPrecision(2))} hours / s`);
-
-/** Every satellite round the Earth, where it is now: the dots, the clock and the panel. */
+/** Every satellite round the Earth, where it is now: the dots and the panel. */
 export class EarthOrbit {
   readonly layer: SatelliteLayer;
   /** its own panel is showing */
@@ -27,17 +23,10 @@ export class EarthOrbit {
     this.layer.quiet = !on;
   }
   private opened = false;
-  private ms = Date.now();
-  private speed = orbitSpeed(44);
-  private readonly frameQ = new Quaternion();
-  private readonly sun = new Vector3();
   private readonly tag = el('div', 'sys-label selected');
   private readonly ring = el('div', 'sys-hover-ring selected');
   private readonly tip = el('div', 'sys-label hover');
   private hovered = -1;
-  private readonly clock = el('p', 'orbit-clock');
-  private readonly slider = document.createElement('input');
-  private readonly speedOut = el('span', 'speed');
   private readonly chosen = el('div', 'orbit-chosen');
   private shownFor = -1;
   private facts = 0;
@@ -49,8 +38,7 @@ export class EarthOrbit {
     private readonly renderer: WebGLRenderer,
     private readonly camera: PerspectiveCamera,
     private readonly scene: Scene,
-    private readonly earth: PlanetObject,
-    private readonly toStar: Vector3,
+    private readonly clock: EarthClock,
     labels: HTMLElement,
     data: Satellites,
     private readonly handlers: { onVisit(name: string): void; onHide(): void; onFace(dir: Vector3): void },
@@ -61,38 +49,18 @@ export class EarthOrbit {
     scene.add(this.layer.group);
     this.ring.hidden = this.tag.hidden = this.tip.hidden = true;
     labels.append(this.ring, this.tag, this.tip);
-    this.slider.type = 'range';
-    this.slider.min = '0';
-    this.slider.max = '100';
-    this.slider.addEventListener('input', () => this.setSpeed(Number(this.slider.value)));
-    this.setSpeed(44);
-    this.turn();
+    this.follow();
   }
 
-  private setSpeed(v: number): void {
-    this.slider.value = String(v);
-    this.speed = orbitSpeed(v);
-    this.speedOut.textContent = orbitSpeedText(this.speed);
-  }
-
-  /** Hold the Earth as it stands at this moment, turned as a whole so that the Sun stays where the view has it. */
-  private turn(): void {
-    const sun = new Vector3(...sunAt(this.ms));
-    const basis = (d: Vector3): Matrix4 => {
-      const side = new Vector3().crossVectors(new Vector3(0, 1, 0), d).normalize();
-      return new Matrix4().makeBasis(d.clone().normalize(), side, new Vector3().crossVectors(d, side).normalize());
-    };
-    this.frameQ.setFromRotationMatrix(basis(this.toStar).multiply(basis(sun).transpose()));
-    this.layer.group.quaternion.copy(this.frameQ);
-    this.layer.group.updateMatrixWorld();
-    this.earth.hold(this.frameQ, earthTurn(this.ms));
-    this.layer.update(this.ms, this.sun.copy(sun));
+  private follow(): void {
+    const { group } = this.layer;
+    group.quaternion.copy(this.clock.frameQ);
+    group.updateMatrixWorld();
+    this.layer.update(this.clock.ms, this.clock.sun);
   }
 
   frame(dt: number): void {
-    this.ms += dt * 1000 * this.speed;
-    this.turn();
-    this.clock.textContent = new Date(this.ms).toLocaleString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+    this.follow();
     this.mark(this.layer.selected, this.tag, this.ring);
     this.mark(this.hovered === this.layer.selected ? -1 : this.hovered, this.tip, null);
     this.facts -= dt;
@@ -100,27 +68,8 @@ export class EarthOrbit {
   }
 
   private mark(i: number, label: HTMLElement, ring: HTMLElement | null): void {
-    const { v } = this;
-    let seen = i >= 0;
-    if (seen) {
-      this.layer.at(i, v).applyMatrix4(this.layer.group.matrixWorld);
-      const eye = this.camera.position;
-      const d = v.clone().sub(eye);
-      const t = -eye.dot(d) / d.lengthSq();
-      seen = !(t > 0 && t < 1 && d.multiplyScalar(t).add(eye).lengthSq() < 1);
-      v.project(this.camera);
-      seen &&= v.z < 1;
-    }
-    label.hidden = !seen;
-    if (ring) ring.hidden = !seen;
-    if (!seen) return;
-    const { x: w, y: h } = this.renderer.getSize(this.size);
-    const [x, y] = [(v.x * 0.5 + 0.5) * w, (-v.y * 0.5 + 0.5) * h];
-    label.textContent = this.layer.data.names[i];
-    label.style.transform = `translate(${x + 13}px, ${y - 10}px)`;
-    if (!ring) return;
-    ring.style.width = ring.style.height = '18px';
-    ring.style.transform = `translate(${x - 9}px, ${y - 9}px)`;
+    const v = i < 0 ? null : this.layer.at(i, this.v).applyMatrix4(this.layer.group.matrixWorld);
+    markAt(v, this.camera, this.renderer.getSize(this.size), i < 0 ? '' : this.layer.data.names[i], label, ring);
   }
 
   /** Is there a satellite at these canvas coordinates? */
@@ -224,15 +173,6 @@ export class EarthOrbit {
       if (e.key === 'Enter' && look().length) go(look()[0]);
       if (e.key === 'Escape') find.blur();
     });
-    const time = el('label', 'time');
-    time.append(el('span', '', 'Speed'), this.slider, this.speedOut);
-    const now = el('button', '', 'Right now');
-    now.addEventListener('click', () => {
-      this.ms = Date.now();
-      this.setSpeed(0);
-    });
-    const actions = el('div', 'actions');
-    actions.append(now);
     const boxes: HTMLInputElement[] = [];
     const list = el('div', 'orbit-groups');
     GROUPS.forEach((g, i) => {
@@ -256,7 +196,7 @@ export class EarthOrbit {
       hide,
       el('h2', '', 'Around the Earth'),
       el('p', 'lead', `${data.count.toLocaleString('en-US')} things people have put up there, each where it really is.`),
-      find, found, this.chosen, this.clock, time, actions, list,
+      find, found, this.chosen, ...this.clock.controls(), list,
       el('p', 'note', `Almost everything that works, and only the best known junk. Dots are far bigger than the real thing. Paths by CelesTrak from ${new Date(data.epoch).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}: the longer after that, the less exact.`),
     ];
   }
