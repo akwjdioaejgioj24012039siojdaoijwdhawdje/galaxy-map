@@ -5,9 +5,10 @@ import { lookOf, type Look } from './lands';
 import { GROUND_FACTS, COVERS, homes, lamps, mask, seaMask, paint, sheetOf, type Sheet, type Window } from './paint';
 import { loadCity } from './city';
 import CITY from './city.wasm?url';
-import { HOUSE_FACTS, townOf, type Kit } from './houses';
+import { townOf, type Kit } from './houses';
 import { packed, type Pack } from './pack';
 import { rowsOf } from './rows';
+import { both, STONE_FACTS, stonesOf, type Stones } from './stones';
 import { readTile, type Feature } from './mvt';
 
 /** Fetches the map, draws the ground and builds the houses, beside the page so that flying stays smooth. */
@@ -208,7 +209,7 @@ async function relief(a: Extract<Ask, { kind: 'relief' }>): Promise<Reply> {
   return { kind: 'relief', heights };
 }
 
-const layersOf = (b: Uint8Array): Record<string, Feature[]> => readTile(b, { building: HOUSE_FACTS, building_part: HOUSE_FACTS });
+const layersOf = (b: Uint8Array): Record<string, Feature[]> => readTile(b, { building: STONE_FACTS, building_part: STONE_FACTS });
 async function town(a: Extract<Ask, { kind: 'town' }>): Promise<Reply> {
   const key = `${a.z}/${a.x}/${a.y}`;
   const size = metresOf(a.z, a.y);
@@ -217,7 +218,12 @@ async function town(a: Extract<Ask, { kind: 'town' }>): Promise<Reply> {
   const [tile, build, more] = await Promise.all([raw(key), builder, near ? [] : rows(a, size, look).catch(() => [])]);
   // small pieces near you, so that only what is in view is drawn
   const split = near ? 4 : 2;
-  const made = build?.(tile, size, look, !near, split, more) ?? packed(townOf(layersOf(tile).building ?? [], layersOf(tile).building_part ?? [], size, look, !near), size, look, split, more);
+  // from afar all of them are boxes
+  const read = near || !build ? await layers(`buildings/${key}`) : {};
+  const [houses, parts] = [read.building ?? [], read.building_part ?? []];
+  const { skip, pack }: Stones = near ? stonesOf(houses, parts, a, size, look, a.land, split) : { skip: new Set(), pack: null };
+  const rest = build?.(tile, size, look, !near, split, more, skip) ?? packed(townOf(houses, parts, size, look, !near, skip), size, look, split, more);
+  const made = pack ? both(rest, pack) : rest;
   return { kind: 'town', size, ...made, trees: near ? await trees(a, size, look.paved) : new Float32Array(0) };
 }
 

@@ -10,7 +10,7 @@ interface City {
   free(at: number, bytes: number): void;
   town(tile: number, bytes: number, facts: number, count: number): number;
 }
-export type Build = (tile: Uint8Array, size: number, look: Look, plain: boolean, split: number, more: readonly Kit[]) => Pack | null;
+export type Build = (tile: Uint8Array, size: number, look: Look, plain: boolean, split: number, more: readonly Kit[], skip?: ReadonlySet<number>) => Pack | null;
 
 /** null where it doesn't load; then pack.ts does the work. */
 export async function loadCity(from: string | Uint8Array<ArrayBuffer>): Promise<Build | null> {
@@ -25,10 +25,10 @@ export async function loadCity(from: string | Uint8Array<ArrayBuffer>): Promise<
 
 function builder(city: City): Build {
   let broken = false;
-  return (tile, size, look, plain, split, more) => {
+  return (tile, size, look, plain, split, more, skip) => {
     if (broken) return null;
     try {
-      return build(city, tile, size, look, plain, split, more);
+      return build(city, tile, size, look, plain, split, more, skip ?? new Set());
     } catch {
       // after a fault nothing in its memory can be trusted
       broken = true;
@@ -37,12 +37,13 @@ function builder(city: City): Build {
   };
 }
 
-function build(city: City, tile: Uint8Array, size: number, look: Look, plain: boolean, split: number, more: readonly Kit[]): Pack {
+function build(city: City, tile: Uint8Array, size: number, look: Look, plain: boolean, split: number, more: readonly Kit[], skip: ReadonlySet<number>): Pack {
   const { houses, tall, pitched, brick, stone, panels, mansard } = look.style;
   const facts = Float64Array.of(
     size, +plain, split, look.steep, ...look.floors, tall, pitched, brick, stone, panels, mansard, houses.length, look.tiles.length, more.length,
     ...houses.flat(), ...look.tiles.flat(),
     ...more.flatMap((k) => [k.shape, k.x, k.z, k.turn, k.w, k.h, k.d, k.top, ...k.wall, k.seed, ...k.roof, k.kind]),
+    skip.size, ...skip,
   );
   const [a, b] = [city.room(tile.length), city.room(facts.byteLength)];
   new Uint8Array(city.memory.buffer, a, tile.length).set(tile);

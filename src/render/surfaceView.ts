@@ -1169,7 +1169,8 @@ export class SurfaceView {
     const under = this.floor(flight.x, flight.z, flight.y);
     const pixels = (this.renderer.domElement.height / 2) / Math.tan((this.camera.fov * Math.PI) / 360);
     if (this.motes) {
-      this.motes.points.visible = up < 60;
+      // insects and dust are for a walk: seen from a ship they look like specks on the picture
+      this.motes.points.visible = up < 60 && !(this.aboard && flight.state === 'flying');
       this.motes.update(pixels, this.share);
     }
     const thin = 1 - smooth(0.1 * H, 0.6 * H, flight.y);

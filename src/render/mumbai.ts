@@ -12,7 +12,7 @@ const tone = (c: RGB, k: number): RGB => c.map((v) => Math.min(255, v * k));
 const MIDDLE = { x: -14, z: 4, turn: Math.atan2(-18, 22) };
 
 /** A wall from `a0` to `a1` with pointed openings in it that you can look and fly through. */
-function pierced(b: Bricks, at: At, a0: number, a1: number, top: number, d0: number, d1: number, holes: readonly (readonly [mid: number, half: number, spring: number, tip: number])[], colour: RGB): void {
+export function pierced(b: Bricks, at: At, a0: number, a1: number, top: number, d0: number, d1: number, holes: readonly (readonly [mid: number, half: number, spring: number, tip: number])[], colour: RGB): void {
   const stone = (k = 1): void => void ([b.kind, b.mat, b.colour] = [1, 0, tone(colour, k)]);
   let from = a0;
   for (const [mid, half, spring, tip] of holes) {
@@ -51,7 +51,7 @@ function pierced(b: Bricks, at: At, a0: number, a1: number, top: number, d0: num
 }
 
 /** A small pavilion of columns under a dome, as they stand on Indian roofs. */
-function chhatri(b: Bricks, p: Vector3, r: number, colour: RGB): void {
+export function chhatri(b: Bricks, p: Vector3, r: number, colour: RGB): void {
   b.small(0, tone(colour, 1.06));
   for (let i = 0; i < 8; i++) {
     const a = (i / 8) * 2 * Math.PI;

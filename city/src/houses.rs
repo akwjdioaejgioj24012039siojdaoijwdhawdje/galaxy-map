@@ -215,7 +215,8 @@ struct Plot<'a> {
     at: usize,
 }
 
-pub fn town(tile: &[u8], look: &Look) -> (Vec<Kit>, Vec<Solid>) {
+/// `skip`: these are built elsewhere; numbers of houses, then on from there those of parts
+pub fn town(tile: &[u8], look: &Look, skip: &std::collections::HashSet<usize>) -> (Vec<Kit>, Vec<Solid>) {
     let [list, parts] = read(tile);
     let size = look.size;
     let k = size / 4096.0;
@@ -232,8 +233,8 @@ pub fn town(tile: &[u8], look: &Look) -> (Vec<Kit>, Vec<Solid>) {
                 break;
             }
         }
-        for f in features {
-            if f.facts[UNDERGROUND].yes() || (!part && !look.plain && f.facts[HAS_PARTS].yes() && !parts.is_empty()) {
+        for (i, f) in features.iter().enumerate() {
+            if skip.contains(&(i + if part { list.len() } else { 0 })) || f.facts[UNDERGROUND].yes() || (!part && !look.plain && f.facts[HAS_PARTS].yes() && !parts.is_empty()) {
                 continue;
             }
             // outlines, each with its holes

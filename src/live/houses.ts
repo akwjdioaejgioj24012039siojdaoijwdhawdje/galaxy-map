@@ -93,8 +93,8 @@ export function heightOf(f: Record<string, unknown>, area: number, crowd: number
   return 3.1 * Math.max(1, Math.round(storeys)) + 0.4;
 }
 
-/** Everything that stands in a tile. `size`: metres along its side; `plain`: seen from afar, all of it is made of boxes. */
-export function townOf(list: readonly Feature[], parts: readonly Feature[], size: number, look: Look, plain = false): Town {
+/** Everything that stands in a tile, but for `skip` (stones.ts builds those: numbers of houses, then on from there those of parts). `size`: metres along its side; `plain`: seen from afar, all of it is made of boxes. */
+export function townOf(list: readonly Feature[], parts: readonly Feature[], size: number, look: Look, plain = false, skip?: ReadonlySet<number>): Town {
   const town: Town = { kits: [], own: [] };
   const k = size / 4096;
   const metres = (r: Int32Array): Float32Array => Float32Array.from(r, (v) => v * k - size / 2);
@@ -102,8 +102,8 @@ export function townOf(list: readonly Feature[], parts: readonly Feature[], size
   const N = Math.max(4, Math.round(size / 120));
   const crowd = new Float32Array(N * N);
   const all: { f: Feature; rings: Float32Array[]; area: number; b: ReturnType<typeof boxAround>; at: number }[] = [];
-  const read = (f: Feature, part: boolean): void => {
-    if (f.facts.is_underground || (!part && !plain && f.facts.has_parts && parts.length)) return;
+  const read = (f: Feature, part: boolean, i: number): void => {
+    if (skip?.has(i) || f.facts.is_underground || (!part && !plain && f.facts.has_parts && parts.length)) return;
     for (const rings of areasOf(f)) {
       // twice on the edge of two tiles: it belongs to the one with its middle
       let [x0, x1, y0, y1] = [Infinity, -Infinity, Infinity, -Infinity];
@@ -126,9 +126,9 @@ export function townOf(list: readonly Feature[], parts: readonly Feature[], size
       all.push({ f, rings: m, area, b: boxAround(m[0]), at });
     }
   };
-  for (const f of list) read(f, false);
+  list.forEach((f, i) => read(f, false, i));
   const whole = all.length;
-  if (!plain) for (const f of parts) read(f, true);
+  if (!plain) parts.forEach((f, i) => read(f, true, list.length + i));
   const cell = (size / N) ** 2;
   all.forEach(({ f, rings, area, b, at }, i) => {
     const part = i >= whole;

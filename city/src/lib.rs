@@ -50,11 +50,14 @@ fn build(tile: &[u8], facts: &[f64]) -> Out {
     let (walls, tiles, more) = (next() as usize, next() as usize, next() as usize);
     let mut colours = |n: usize| -> Vec<Rgb> { (0..n).map(|_| [next(), next(), next()]).collect() };
     let look = Look { size, plain, steep, floors, tall, pitched, brick, stone, panels, mansard, walls: colours(walls), tiles: colours(tiles) };
-    let (mut kits, solids) = houses::town(tile, &look);
-    kits.extend((0..more).map(|_| Kit {
+    let more: Vec<Kit> = (0..more).map(|_| Kit {
         shape: next() as usize, x: next(), z: next(), turn: next(), w: next(), h: next(), d: next(), top: next(),
         wall: [next(), next(), next()], seed: next(), roof: [next(), next(), next()], kind: next(),
-    }));
+    }).collect();
+    // those that src/live/stones.ts builds
+    let skip: std::collections::HashSet<usize> = (0..next() as usize).map(|_| next() as usize).collect();
+    let (mut kits, solids) = houses::town(tile, &look, &skip);
+    kits.extend(more);
 
     let part = |v: f64| (((v / size + 0.5) * split as f64).floor().max(0.0) as usize).min(split - 1);
     let quarter = |x: f64, z: f64| part(x) + split * part(z);
