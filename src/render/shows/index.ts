@@ -7,6 +7,7 @@ export { holesShow } from './holes';
 export { kilonovaShow } from './kilonova';
 export { LIGHT_PLANETS, lightShow } from './light';
 export { radioShow } from './radio';
+export { rocketShow } from './rocket';
 export { sizesShow } from './sizes';
 export { tornShow } from './torn';
 export { VOYAGE_MAPS, voyageShow } from './voyage';

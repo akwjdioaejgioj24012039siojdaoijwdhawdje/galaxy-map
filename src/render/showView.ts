@@ -47,6 +47,8 @@ export interface Show {
   extra?: HTMLElement;
   /** a note that is held: pitch and loudness (0..1) */
   tone?(t: number): { hz: number; gain: number };
+  /** how loud engines roar, 0..1 */
+  roar?(t: number): number;
   frame(t: number, time: number, dt: number): void;
   dispose(): void;
 }
@@ -85,6 +87,7 @@ export class ShowView implements CloseUp {
     this.slider.setAttribute('aria-label', 'Moment');
     this.slider.addEventListener('input', () => {
       this.playing = false;
+      if (!this.show?.onStart) this.waiting = false;
       this.go(Number(this.slider.value));
     });
     this.play.addEventListener('click', () => {
@@ -130,6 +133,10 @@ export class ShowView implements CloseUp {
     return (this.playing && !this.held && this.show?.tone?.(this.t)) || null;
   }
 
+  get roar(): number {
+    return (this.playing && !this.held && this.show?.roar?.(this.t)) || 0;
+  }
+
   go(t: number): void {
     this.t = Math.min(this.show?.seconds ?? 0, Math.max(0, t));
     this.tell();
@@ -166,7 +173,7 @@ export class ShowView implements CloseUp {
     if (!s) return;
     const { t } = this;
     this.slider.value = String(t);
-    this.play.textContent = this.playing ? 'Pause' : this.waiting ? this.show!.waits! : t >= s.seconds ? 'Watch again' : 'Play';
+    this.play.textContent = this.playing ? 'Pause' : this.waiting && (t <= 0 || s.onStart) ? s.waits! : t >= s.seconds ? 'Watch again' : 'Play';
     const clock = s.clock?.(t) ?? '';
     if (this.clock.textContent !== clock) this.clock.textContent = clock;
     let i = 0;

@@ -33,10 +33,11 @@ import type { MakeShow } from './render/showView';
 import { loadSolarMaps } from './render/solarMaps';
 import { galaxyBeside } from './render/andromeda';
 import { ANDROMEDA } from './gen/andromeda';
-import { agesShow, andromedaShow, bigBangShow, cometShow, constellationShow, holesShow, kilonovaShow, LIGHT_PLANETS, lightShow, radioShow, sizesShow, tornShow, VOYAGE_MAPS, voyageShow } from './render/shows';
+import { agesShow, andromedaShow, bigBangShow, cometShow, constellationShow, holesShow, kilonovaShow, LIGHT_PLANETS, lightShow, radioShow, rocketShow, sizesShow, tornShow, VOYAGE_MAPS, voyageShow } from './render/shows';
 import { TourBar } from './ui/tourBar';
 import type { TourStop } from './data/tours';
 import { loadAges } from './data/ages';
+import { loadCape } from './data/cape';
 import { TimePanel } from './ui/timePanel';
 import { galaxyArrival } from './render/galaxyLayer';
 import { KIND_WORDS } from './data/galaxies';
@@ -137,6 +138,7 @@ const sound: Sound = new Sound(document.getElementById('sound') as HTMLButtonEle
     wind: view === 'surface' ? local!.surface.wind : 0,
     rain: view === 'surface' ? local!.surface.rain : 0,
     tone: view === 'object' ? local!.showView.tone : null,
+    roar: local?.roar ?? 0,
     view: view === 'surface' ? 'ground' : view === 'object' ? 'hole' : view === 'galaxy' ? 'galaxy' : 'system',
   };
 });
@@ -377,7 +379,9 @@ async function watch(id: string): Promise<void> {
   if (kind === 'voyager') await loadSolarMaps(VOYAGE_MAPS);
   if (kind === 'light') await loadSolarMaps(LIGHT_PLANETS);
   const ages = kind === 'ages' ? (await Promise.all([loadAges(), loadSolarMaps(['Earth'])]))[0] : null;
+  const cape = kind === 'rocket' ? (await Promise.all([loadCape(), loadSolarMaps(['Earth'])]))[0] : null;
   const makers: Record<string, () => MakeShow> = {
+    rocket: () => rocketShow(cape!, () => void toApollo()),
     ages: () => agesShow(ages!),
     holes: () => holesShow(version),
     torn: () => tornShow(() => void app.local?.toRemnant(sgr)),
@@ -395,12 +399,18 @@ async function watch(id: string): Promise<void> {
     web: () => void visit({ title: '', text: '', place: { kind: 'galaxy', id: 'milky-way', radii: 160_000, dir: [0.2, -0.5, 0.6] } }, () => true),
   });
   const [x, y, z] = sgr.pos;
-  const at = kind === 'torn' ? sgr.pos : kind === 'ages' || kind === 'comet' || kind === 'light' || kind === 'sizes' || kind === 'voyager' ? ([0, 0, 0] as const) : ([x * 0.72, y * 0.72, z * 0.72] as const);
+  const at = kind === 'torn' ? sgr.pos : kind === 'ages' || kind === 'comet' || kind === 'light' || kind === 'rocket' || kind === 'sizes' || kind === 'voyager' ? ([0, 0, 0] as const) : ([x * 0.72, y * 0.72, z * 0.72] as const);
   await app.openShow(make, at);
   const s = app.local!.showView;
   s.onBang = () => sound.boom();
   s.onStage = (title, text) => tours.say(title, text);
   s.onChoice = (other) => void watch(other);
+}
+
+/** To the Moon, and down toward the spot where Apollo 11 landed. */
+async function toApollo(): Promise<void> {
+  await openLink('h0-sol--moon');
+  await app.local?.flyTo({ lat: 0.67416, lon: 23.47314, from: { km: 9, up: 1100, side: 95 } });
 }
 
 /** Opens a star's system; from far away there is a jump to the star first. */

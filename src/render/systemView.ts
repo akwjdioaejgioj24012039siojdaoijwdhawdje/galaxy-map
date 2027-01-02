@@ -388,6 +388,10 @@ export class SystemView {
   isOpen = false;
   /** the local scene is being rendered instead of the galaxy */
   active = false;
+  /** how loud the rocket of a show roars, 0..1 */
+  get roar(): number {
+    return this.active && this.mode === 'object' && this.closeUp === this.showView ? this.showView.roar : 0;
+  }
   mode: LocalMode = 'galaxy';
   model: SystemModel | null = null;
   onModeChange: ((mode: LocalMode) => void) | null = null;
@@ -1210,8 +1214,8 @@ export class SystemView {
   }
 
   /** Take the ship down some way off a real place, with its nose toward it. */
-  flyTo(id: string): Promise<void> {
-    const p = worldPlace(id)!;
+  flyTo(to: string | (Geo & Pick<WorldPlace, 'from'>)): Promise<void> {
+    const p = typeof to === 'string' ? worldPlace(to)! : to;
     if (p.from) {
       const world = this.planetView.visited && this.world();
       const r = world && world !== 'Earth' ? GLOBES[world].radius : 6371000;

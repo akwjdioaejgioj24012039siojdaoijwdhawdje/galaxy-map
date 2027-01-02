@@ -15,6 +15,8 @@ export interface Scene {
   view: 'galaxy' | 'system' | 'ground' | 'hole';
   /** a note that is held: pitch (Hz) and loudness 0..1 */
   tone?: { hz: number; gain: number } | null;
+  /** 0..1: a big rocket */
+  roar?: number;
 }
 
 /** What can be heard in a space battle. */
@@ -187,6 +189,7 @@ export class Synth {
   /** Call often. */
   update(s: Scene, now = this.ctx.currentTime): void {
     const { engine: e, rush, wind } = this;
+    this.roar(s.roar ?? 0);
     const load = Math.max(s.drive, s.warp * 0.9);
     e.gain.gain.setTargetAtTime(0.32 * load, now, 0.12);
     e.tone.frequency.setTargetAtTime(90 + 420 * load * load, now, 0.15);
@@ -385,6 +388,68 @@ export class Synth {
     this.deepEnding = quiet;
   }
   private deep: { engine: GainNode; world: GainNode; low: BiquadFilterNode; all: AudioScheduledSourceNode[] } | null = null;
+  /** The roar of a big rocket: a wall of low noise, and the crackle of shock waves in it. 0..1. */
+  private roar(loud: number): void {
+    const { ctx } = this;
+    const t = ctx.currentTime;
+    let r = this.blast;
+    if (!r) {
+      if (loud < 0.02) return;
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      gain.connect(this.out);
+      const low = ctx.createBiquadFilter();
+      low.type = 'lowpass';
+      low.frequency.value = 220;
+      const wall = ctx.createBufferSource();
+      wall.buffer = this.noise;
+      wall.loop = true;
+      wall.playbackRate.value = 0.55;
+      const body = ctx.createGain();
+      body.gain.value = 1.5;
+      wall.connect(low).connect(body).connect(gain);
+      // sharp rises that fall off slowly, thousands of them at random
+      const n = Math.round(ctx.sampleRate * 3.1);
+      const buffer = ctx.createBuffer(1, n, ctx.sampleRate);
+      const d = buffer.getChannelData(0);
+      for (let i = 0; i < 620; i++) {
+        const at = Math.floor(Math.random() * n);
+        const long = ctx.sampleRate * (0.002 + 0.007 * Math.random());
+        const high = 0.5 * Math.random() ** 2.2;
+        for (let k = 0; k < long * 2; k++) d[(at + k) % n] += high * (1 - k / long) * Math.exp((-2 * k) / long);
+      }
+      const snap = ctx.createBufferSource();
+      snap.buffer = buffer;
+      snap.loop = true;
+      const top = ctx.createBiquadFilter();
+      top.type = 'lowpass';
+      top.frequency.value = 2600;
+      const crackle = ctx.createGain();
+      crackle.gain.value = 0.55;
+      snap.connect(top).connect(crackle).connect(gain);
+      wall.start();
+      snap.start();
+      r = this.blast = { gain, low, crackle, all: [wall, snap] };
+    }
+    r.gain.gain.setTargetAtTime(0.5 * loud, t, 0.25);
+    r.low.frequency.setTargetAtTime(110 + 260 * loud, t, 0.4);
+    r.crackle.gain.setTargetAtTime(0.75 * loud * loud, t, 0.3);
+    const quiet = loud < 0.02;
+    if (!quiet) clearTimeout(this.blastEnd);
+    if (quiet && !this.blastEnding) {
+      const old = r;
+      this.blastEnd = window.setTimeout(() => {
+        for (const s of old.all) s.stop();
+        old.gain.disconnect();
+        this.blast = null;
+        this.blastEnding = false;
+      }, 3000);
+    }
+    this.blastEnding = quiet;
+  }
+  private blast: { gain: GainNode; low: BiquadFilterNode; crackle: GainNode; all: AudioScheduledSourceNode[] } | null = null;
+  private blastEnd = 0;
+  private blastEnding = false;
   private deepEnd = 0;
   private deepEnding = false;
 
