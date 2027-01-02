@@ -14,6 +14,8 @@ interface Part {
   z: number;
 }
 interface Put {
+  /** all of it has been on the card: a coarser tile below may go */
+  full: boolean;
   tile: TownTile;
   group: Group;
   parts: (Part | null)[];
@@ -36,6 +38,18 @@ const CELL = 22; // as in plants.ts
 const BIN = 60;
 /** up to here houses have all their small parts, m */
 const RICH = 330;
+
+/** At most about this much goes to the graphics card in one picture, bytes. A whole tile at once stops the flight. */
+const SEND = 350_000;
+/** Shadows are drawn anew at most this often while houses come in, ms. */
+const SHADOWS_MS = 500;
+
+export const bytesOf = (g: BufferGeometry): number => {
+  let n = 0;
+  for (const a of Object.values(g.attributes)) if ((a as InstancedBufferAttribute).isInstancedBufferAttribute) n += a.array.byteLength;
+  // a shape of its own; the houses of a kit share theirs
+  return n || (g.index?.array.byteLength ?? 0) + Object.values(g.attributes).reduce((sum, a) => sum + a.array.byteLength, 0);
+};
 
 /** Is a spot inside an outline, and not in one of its yards? */
 export function inside(r: ArrayLike<number>, at: number, x: number, z: number): boolean {
@@ -71,13 +85,33 @@ export class LiveTowns {
     this.rich = houseShapes(style, true);
   }
 
+  /** what the card has already; what may still go there in this picture; what was sent for this one, in view or not */
+  private readonly sent = new WeakSet<BufferGeometry>();
+  private room = 0;
+  private readonly fresh: Mesh[] = [];
+  /** May this be drawn now? If it is new to the card, only while there is room in this picture. */
+  private send(m: Mesh, g: BufferGeometry): boolean {
+    if (this.sent.has(g)) return true;
+    if (this.room <= 0) return false;
+    this.room -= bytesOf(g);
+    this.sent.add(g);
+    // sent right away even if it is behind you, or turning round would send everything at once
+    m.frustumCulled = false;
+    this.fresh.push(m);
+    return true;
+  }
+  private changed = false;
+  private told = 0;
+
   /** Everything that is here stands. */
   get settled(): boolean {
-    return this.puts.size > 0 && [...this.puts.values()].every((p) => p.next >= p.parts.length && p.left <= 0);
+    return this.puts.size > 0 && [...this.puts.values()].every((p) => p.next >= p.parts.length && p.left <= 0 && p.full);
   }
   /** Once a frame. */
   update(x: number, z: number, up: number, share: number): void {
     this.grow();
+    for (const m of this.fresh.splice(0)) m.frustumCulled = true;
+    this.room = SEND;
     const { map } = this;
     const low = up < 2600;
     this.group.visible = low;
@@ -99,7 +133,7 @@ export class LiveTowns {
     }
     // a slower machine gets them only right round you, or not at all
     const detail = up > 420 || share < 0.08 ? -Infinity : RICH * (0.55 + 0.45 * share) - 380 * (1 - Math.min(1, share / 0.45));
-    for (const [key, p] of this.puts) {
+    for (const [key, p] of [...this.puts].sort((a, b) => near(a[1]) - near(b[1]))) {
       const { size } = p.tile.reply;
       const out = Math.hypot(Math.max(0, Math.abs(p.x - x) - size / 2), Math.max(0, Math.abs(p.z - z) - size / 2));
       if (out > (p.tile.z === 14 ? NEAR_TOWNS : FAR_TOWNS) * 1.35) {
@@ -110,21 +144,24 @@ export class LiveTowns {
         const away = Math.hypot(f.x - x, f.z - z, up);
         (f.mesh.geometry as InstancedBufferGeometry).instanceCount = Math.ceil(f.all * Math.min(1, 800 / away) * (0.45 + 0.55 * share));
       }
+      let full = true;
       p.parts.forEach((part, q) => {
         if (!part) return;
         let seen = p.next >= p.parts.length;
         if (seen && p.tile.z === 13) {
           // where the finer tile stands, this one is not needed
           const fine = this.puts.get(`14/${p.tile.x * 2 + (q & 1)}/${p.tile.y * 2 + (q >> 1)}`);
-          seen = !fine || fine.next < fine.parts.length;
+          seen = !fine?.full;
         }
         const away = Math.hypot(part.x - x, part.z - z);
         for (const m of part.meshes) {
-          if (m.visible !== seen) {
-            m.visible = seen;
-            this.version++;
+          const shown = seen && (m.visible || this.send(m, m.geometry));
+          if (seen && !shown) full = false;
+          if (m.visible !== shown) {
+            m.visible = shown;
+            this.changed = true;
           }
-          if (!seen || p.tile.z === 13) continue;
+          if (!shown || p.tile.z === 13) continue;
           const far = away > 900;
           if (m.userData.own) {
             m.material = far ? this.mats.shapeFar : this.mats.shape;
@@ -133,12 +170,18 @@ export class LiveTowns {
           m.material = far ? this.mats.far : this.mats.near;
           const { plain, rich } = m.userData as { plain: InstancedBufferGeometry; rich: InstancedBufferGeometry };
           const g = away - size * 0.16 < detail ? rich : plain;
-          if (m.geometry !== g) {
+          if (m.geometry !== g && this.send(m, g)) {
             m.geometry = g;
-            this.version++;
+            this.changed = true;
           }
         }
       });
+      if (!p.full && full && p.next >= p.parts.length) p.full = true;
+    }
+    if (this.changed && performance.now() - this.told > SHADOWS_MS) {
+      this.told = performance.now();
+      this.changed = false;
+      this.version++;
     }
   }
 
@@ -157,7 +200,7 @@ export class LiveTowns {
     const { x, z } = this.middle(t);
     const k = ((ROUND / s) * p.k) / t.reply.size;
     const group = new Group();
-    return { tile: t, group, parts: t.reply.chunks.map(() => null), next: 0, left: 2, x, z, k, boxes: t.reply.boxes.slice(), bins: new Map(), grove: new Map(), far: [] };
+    return { tile: t, group, parts: t.reply.chunks.map(() => null), next: 0, left: 2, full: false, x, z, k, boxes: t.reply.boxes.slice(), bins: new Map(), grove: new Map(), far: [] };
   }
 
   /** Once all its houses stand: one piece of the rest in each picture, or the flight would stop for a moment. */
@@ -200,6 +243,7 @@ export class LiveTowns {
     }
     let [sx, sz] = [0, 0];
     for (const m of meshes) {
+      m.visible = false; // until it is its turn to go to the card
       p.group.add(m);
       const c = (m.geometry.boundingSphere as Sphere).center;
       [sx, sz] = [sx + c.x / meshes.length, sz + c.z / meshes.length];
