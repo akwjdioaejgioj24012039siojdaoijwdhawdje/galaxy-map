@@ -140,9 +140,13 @@ export class FlightHud {
     }
     // far places are small, near ones big; those you have found are filled
     let ahead: { p: WorldPlace; away: number; a: number } | null = null;
-    for (const q of [...places].reverse()) {
+    // where several lie one behind the other, only the nearest gets a dot, unless you fly to another of them
+    const dots: number[] = [];
+    for (const q of [...places].sort((p, o) => Number(o.p.id === goal) - Number(p.p.id === goal))) {
       const a = wrap(bearing(at, q.p) - at.heading);
       if (Math.abs(a) > 60 / DEG) continue;
+      if (dots.some((o) => Math.abs(o - x(a)) < 12)) continue;
+      dots.push(x(a));
       const r = q.away < 100000 ? 5 : q.away < 1000000 ? 4 : 3;
       c.beginPath();
       c.arc(x(a), top + 23, r, 0, 7);

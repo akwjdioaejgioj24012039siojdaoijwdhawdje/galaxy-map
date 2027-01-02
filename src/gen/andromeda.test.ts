@@ -18,7 +18,7 @@ describe('Andromeda', () => {
     expect(looksLikePlace(hash!)).toBe(true);
     expect(placeFromHash(hash!, [], () => generatePlanets(star).map((p) => p.name))).toEqual({ ref: { kind: 'gen', star }, close: true, body: 'Halcyon', ground: true });
     const found = search(buildIndex(searchEntries(new Map(), [])), 'halcyon')[0];
-    expect(found).toMatchObject({ label: 'Cassia', match: 'Halcyon', ref: { kind: 'gen' } });
+    expect(found).toMatchObject({ label: 'Halcyon', ref: { kind: 'gen' }, body: 'Halcyon' });
   });
   it('lies where the catalogue and the picture put it', () => {
     const g = read('galaxies.json').find((r) => r[0] === 'Andromeda Galaxy')!;

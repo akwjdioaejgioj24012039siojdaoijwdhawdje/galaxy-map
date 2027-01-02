@@ -1,11 +1,22 @@
 import type { InfoRow } from './infoPanel';
 
+const timers = new WeakMap<Element, number>();
+/** Show a short message for a while. A later message, even the same one again, gets its full time. */
+export function tell(line: Element, text: string, ms: number): void {
+  clearTimeout(timers.get(line));
+  line.textContent = text;
+  timers.set(line, window.setTimeout(() => line.textContent === text && (line.textContent = ''), ms));
+}
+
 export function el(tag: string, cls = '', text = ''): HTMLElement {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
   if (text) e.textContent = text;
   return e;
 }
+
+/** How far the sidebar reaches over the picture, px. */
+export const sidebarEdge = (): number => (innerWidth > 720 && document.body.dataset.menus !== 'off' && !document.body.hasAttribute('data-tour') ? 268 : 0);
 
 /** Where panels go: into the sidebar. */
 export const sidebar = (): HTMLElement => document.getElementById('side-body') ?? document.body;

@@ -99,7 +99,7 @@ export class App {
   private readonly post: Post;
   /** the other galaxies (after the first stars) */
   galaxies: GalaxyLayer | null = null;
-  private readonly galaxyLabels: LabelLayer;
+  readonly galaxyLabels: LabelLayer;
   private galaxiesPromise: Promise<GalaxyLayer> | null = null;
   private cosmosAsked = false;
   /** Andromeda from within, made when you come near */
@@ -219,7 +219,7 @@ export class App {
 
   /** systems.json, fetched once; also builds the exoplanet-host markers. */
   loadSystems(): Promise<SystemRecord[]> {
-    this.systemsPromise ??= loadSystems().then((systems) => {
+    this.systemsPromise ??= patiently(loadSystems).then((systems) => {
       this.systems = systems;
       const map = new Map<number, number>();
       systems.forEach((s, i) => {
@@ -230,13 +230,16 @@ export class App {
       this.scene.add(this.systemLayer.points);
       this.onSystemsLoaded?.();
       return systems;
+    }).catch((err) => {
+      this.systemsPromise = null; // whoever asks next starts again
+      throw err;
     });
     return this.systemsPromise;
   }
 
   /** The other galaxies, fetched once. */
   loadGalaxies(): Promise<GalaxyLayer> {
-    this.galaxiesPromise ??= loadGalaxies().then((all) => {
+    this.galaxiesPromise ??= patiently(loadGalaxies).then((all) => {
       const layer = new GalaxyLayer(all, this.renderer.getPixelRatio());
       layer.setDensity(this.quality.current.density);
       this.galaxies = layer;
@@ -245,6 +248,9 @@ export class App {
       // those with a name of their own, not only a number
       this.galaxyLabels.setCandidates(all.flatMap((g, index) => (/^(NGC|IC|PGC|UGC|ESO|HCG)/.test(g.name) ? [] : [{ index, name: g.name, x: g.pos[0], y: g.pos[1], z: g.pos[2], absMag: g.absMag, radius: g.radiusPc }])));
       return layer;
+    }).catch((err) => {
+      this.galaxiesPromise = null;
+      throw err;
     });
     return this.galaxiesPromise;
   }
@@ -311,22 +317,20 @@ export class App {
 
   private async prepareSearch(): Promise<void> {
     try {
-      const [galaxies, names, systems] = await Promise.all([
-        this.loadGalaxies().then((l) => l.all, (err): readonly Galaxy[] => {
-          console.error('galaxies failed to load', err);
-          return [];
-        }),
-        // without the names file the index still covers the exoplanet systems
-        this.namesPromise!.catch(() => new Map<number, HygNameEntry>()),
-        this.loadSystems().catch((err) => {
-          console.error('systems.json failed to load', err);
-          return [] as SystemRecord[];
-        }),
-      ]);
-      // let frames render before the one-off index build (~250 ms for ~230k names)
-      await new Promise((r) => setTimeout(r, 50));
-      this.searchIndex = buildIndex(searchEntries(names, systems, galaxies));
-      this.onSearchReady?.();
+      const parts = [this.loadGalaxies(), this.namesPromise!, this.loadSystems()].map((p) => p.then(() => true, (err) => {
+        console.error('part of what can be searched failed to load', err);
+        return false;
+      }));
+      // one that takes very long on a bad connection doesn't hold up the others: it is added when it comes
+      const late = await Promise.race([Promise.all(parts).then(() => false), new Promise<boolean>((done) => setTimeout(done, 15_000, true))]);
+      const build = async (): Promise<void> => {
+        // let frames render before the one-off index build (~250 ms for ~230k names)
+        await new Promise((r) => setTimeout(r, 50));
+        this.searchIndex = buildIndex(searchEntries(this.hygNames ?? new Map<number, HygNameEntry>(), this.systems ?? [], this.galaxies?.all ?? []));
+        this.onSearchReady?.();
+      };
+      await build();
+      if (late && (await Promise.all(parts)).some(Boolean)) await build();
     } catch (err) {
       console.error('search index failed to build', err);
     }
@@ -392,6 +396,9 @@ export class App {
     }
   }
 
+  private openings = 0;
+  /** something to tell about a download that takes long; '' when it is over */
+  onSlow: ((text: string) => void) | null = null;
   /** the star or object whose close-up was opened last */
   openRef: StarRef | null = null;
 
@@ -400,7 +407,21 @@ export class App {
     const object = ref.kind === 'object' ? objectById(ref.id) : undefined;
     if (ref.kind === 'galaxy' || (object && !hasCloseUp(object))) return;
     // HYG stars learn their planets from systems.json
-    await this.loadSystems().catch((err) => console.error('systems.json failed to load', err));
+    const mine = ++this.openings;
+    if (!object && !this.systems) {
+      const wait = window.setTimeout(() => this.onSlow?.('Loading the planets. The connection is slow…'), 1500);
+      try {
+        await this.loadSystems();
+        this.onSlow?.('');
+      } catch (err) {
+        console.error('systems.json failed to load', err);
+        this.onSlow?.('Couldn’t load the planets. Check your connection and try again.');
+        return;
+      } finally {
+        clearTimeout(wait);
+      }
+      if (mine !== this.openings) return; // something else was opened meanwhile
+    }
     const local = this.localView();
     if (!local.isOpen) this.openRef = ref;
     if (object) return local.openObject(object);
@@ -411,7 +432,11 @@ export class App {
   /** Build the system of the star that is being zoomed in on, so that it is there on arrival. */
   async prepareSystem(ref: StarRef): Promise<void> {
     if (ref.kind === 'object' || ref.kind === 'galaxy') return;
-    await this.loadSystems().catch(() => {});
+    try {
+      await this.loadSystems();
+    } catch {
+      return;
+    }
     await this.localView().prepare(refKey(ref), () => systemModelFor(ref, this.starContext));
   }
 

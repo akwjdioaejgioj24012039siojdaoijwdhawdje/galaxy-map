@@ -538,6 +538,29 @@ function spire(b: Bricks, s: Solid, y: number, tall: boolean): void {
   for (let i = 0; i < 6; i++) round(b, x + Math.cos(i * 1.047) * 1.7, y + H + 4.6, z + Math.sin(i * 1.047) * 1.7, [[0.05, -0.4], [0.42, 0], [0.05, 0.4]], 5);
 }
 
+/** The middle tower of the Sagrada Família, for Jesus Christ: 172.5 m with its cross of glass and white tiles. */
+function middleTower(b: Bricks, x: number, y: number, z: number): void {
+  const n = 12;
+  const profile: [number, number][] = [[12.5, 56], [11.6, 74], [10.9, 92], [9.8, 108], [8.4, 122], [6.8, 134], [5.1, 144], [3.6, 150.5]];
+  [b.kind, b.mat, b.colour] = [1, 1, [206, 194, 168]];
+  round(b, x, y, z, profile, n, 2.6);
+  b.small(0, [222, 212, 188]);
+  for (let i = 0; i < n; i++) {
+    const a = (-i / n) * Math.PI * 2;
+    for (let j = 0; j + 1 < profile.length; j++) beam(b, new Vector3(x + Math.cos(a) * profile[j][0], y + profile[j][1], z + Math.sin(a) * profile[j][0]), new Vector3(x + Math.cos(a) * profile[j + 1][0], y + profile[j + 1][1], z + Math.sin(a) * profile[j + 1][0]), 0.55);
+  }
+  // blue and white tiles below the cross
+  b.small(1, [96, 142, 178]);
+  round(b, x, y, z, [[3.7, 150.4], [3.2, 153], [2.2, 155.4]], n, undefined, 0.15);
+  // the cross has four arms, so that it is one from every side; each arm widens to its end
+  b.small(1, [240, 240, 234]);
+  round(b, x, y, z, [[1.1, 155], [1, 160], [1.1, 163], [1, 166], [2.1, 171.4], [1.3, 172.5]], 8);
+  for (let i = 0; i < 4; i++) {
+    const [c, s] = [Math.cos((i * Math.PI) / 2 + 0.72), Math.sin((i * Math.PI) / 2 + 0.72)];
+    for (const [from, to, w] of [[0, 3.2, 1.9], [3, 5, 2.5], [4.8, 6.7, 3.3]]) beam(b, new Vector3(x + c * from, y + 164, z + s * from), new Vector3(x + c * to, y + 164, z + s * to), w);
+  }
+}
+
 /** The mast of the Empire State Building, and the wings at its foot. */
 function mast(b: Bricks, x: number, y: number, z: number, turn: number): void {
   const at = frame(x, y, z, turn);
@@ -600,10 +623,12 @@ export function dressUp(id: string, solids: Solid[]): void {
   } else if (id === 'singapore') {
     for (const s of solids) if (near(s, 80, -30) < 150 && ((s.top === 193 && s.kind === 2) || (s.low === 193 && s.top === 207))) s.ghost = true;
   } else if (id === 'barcelona') {
-    for (const s of solids) if (isSpire(s)) s.ghost = true;
+    for (const s of solids) if (isSpire(s) || isMiddle(s)) s.ghost = true;
     else if (s.kind === 1 && near(s, 0, 0) < 70) s.ink = [184, 168, 140];
   }
 }
+/** the map has the middle tower as a stack of drums */
+const isMiddle = (s: Solid): boolean => s.kind === 1 && s.top >= 80 && near(s, -4, 1) < 4;
 const isSpire = (s: Solid): boolean => s.kind === 1 && s.roof === 1 && s.roofHeight >= 60 && near(s, 0, 0) < 70;
 
 /** Draws them. Gives what you can bump into where the map has nothing. */
@@ -626,6 +651,9 @@ export function monuments(id: string, b: Bricks, solids: readonly Solid[], groun
   } else if (id === 'singapore') {
     const deck = gone.find((s) => s.low === 193);
     if (deck) marinaBay(b, gone.filter((s) => s !== deck), deck, ground(78, 0));
-  } else if (id === 'barcelona') for (const s of gone) spire(b, s, ground(0, 0), s.top > 120);
+  } else if (id === 'barcelona') {
+    for (const s of gone) if (!isMiddle(s)) spire(b, s, ground(0, 0), s.top > 120);
+    middleTower(b, -4.4, ground(0, 0), 1);
+  }
   return [];
 }

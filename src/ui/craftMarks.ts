@@ -1,3 +1,4 @@
+import { sidebarEdge } from './plain';
 import { AdditiveBlending, Group, Vector3, type PerspectiveCamera } from 'three';
 import { Line2 } from 'three/examples/jsm/lines/Line2.js';
 import { LineGeometry } from 'three/examples/jsm/lines/LineGeometry.js';
@@ -154,6 +155,7 @@ export class CraftMarks {
     const [sx, sy] = [(sun.x * 0.5 + 0.5) * w, (0.5 - sun.y * 0.5) * h];
     const sunSeen = Math.abs(sun.z) < 1;
     const near = camera.position.length() < SHOWN_WITHIN;
+    const left = sidebarEdge();
     const placed: [number, number, boolean][] = [];
     this.boxes.length = 0;
     // the one that is picked finds its place first
@@ -164,7 +166,7 @@ export class CraftMarks {
       p.applyMatrix4(camera.projectionMatrix);
       let [x, y] = [(p.x * 0.5 + 0.5) * w, (0.5 - p.y * 0.5) * h];
       if (sunSeen) [x, y] = apart([sx, sy], [x, y], placed);
-      el.hidden = outside || !near || !front || x < 0 || y < 0 || x > w || y > h;
+      el.hidden = outside || !near || !front || x < left || y < 0 || x > w || y > h;
       if (el.hidden) continue;
       const picked = m.name === this.selected;
       placed.push([x, y, picked]);

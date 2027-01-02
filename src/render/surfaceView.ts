@@ -38,16 +38,16 @@ import {
 } from 'three';
 import { airOf, AIR_TEXT, gravityOf, massFromSize, terrainOf, type Air, type RGB, type Terrain } from '../data/ground';
 import { actual, climateOf, earthClimate, isDesert, type Climate, type WeatherMode } from '../data/weather';
-import { Newsroom, sunHour, wordFor } from '../live/now';
+import { Newsroom, sunHour, wordFor, type Now } from '../live/now';
 import type { Moon } from '../data/moons';
 import { earthPlace } from '../data/places';
-import { WORLD_PLACES, worldPlace, type World } from '../data/worldPlaces';
+import { type WorldPlace, WORLD_PLACES, worldPlace, type World } from '../data/worldPlaces';
 import type { GlobeMap } from '../data/globe';
 import type { City } from './city';
 import { mulberry32 } from '../gen/rng';
 import type { InfoRow } from '../ui/infoPanel';
 import { el, factNodes, sidebar } from '../ui/plain';
-import { nameEl } from '../ui/names';
+import { nameEl, siteKey } from '../ui/names';
 import { Flight, STANCE, type FlightState } from './flight';
 import { HeightMap } from './heightMap';
 import { noiseVolumeSmooth } from './noiseTexture';
@@ -722,7 +722,16 @@ export class SurfaceView {
       this.gear = 0;
       this.pos.set(this.flight.x, field.height(this.flight.x, this.flight.z), this.flight.z);
     } else if (city) this.faceView(city);
-    else this.parkNear(-0.5);
+    else {
+      if (l.toward) this.pos.set(0, this.field.height(0, 0), 0);
+      this.parkNear(-0.5);
+      if (l.toward && this.round) {
+        // beside a machine, with the light on it
+        const to = bearing(this.round.patch.at, l.toward);
+        this.hour = this.bestHour(l.toStar, (sun) => -Math.abs(sun.y - 0.45) + 0.3 * (sun.x * -Math.sin(to) + sun.z * Math.cos(to))).hour;
+        this.yaw = -to;
+      }
+    }
     if (big) big.dir.copy(this.raised(this.hour, this.yaw, this.aboard ? -0.03 : this.pitch, big.angle));
     this.turnSky();
     // enough ground to stand on before anything is shown
@@ -1318,6 +1327,8 @@ export class SurfaceView {
   private readonly weathers: HTMLInputElement[] = [];
   private stormWord: HTMLElement | null = null;
   private told = 0;
+  private heardSky: Now | null = null;
+  private deafSky = false;
 
   /** The hour at which this place has the sun where it stands there now. */
   private realHour(at = new Date()): number {
@@ -1396,10 +1407,13 @@ export class SurfaceView {
       news.follow(at, performance.now() / 1000);
       const now = news.here(at);
       if (w) w.real = now && actual(now);
+      if (now !== this.heardSky || news.failed !== this.deafSky) this.told = 0; // say it at once, also where frames are slow
+      this.heardSky = now;
+      this.deafSky = news.failed;
     }
-    this.told -= dt;
-    if (this.told > 0) return;
-    this.told = 1;
+    const t = performance.now() / 1000;
+    if (t < this.told) return;
+    this.told = t + 1;
     this.tellNow();
     if (this.turning) return;
     const hour = this.realHour();
@@ -2658,6 +2672,17 @@ export class SurfaceView {
   get placeId(): string | undefined {
     return this.city?.id;
   }
+  /** The real place you are at or over, for links and the log. */
+  get nearPlace(): string | undefined {
+    const at = this.over;
+    if (this.placeId || !at || !this.round) return this.placeId;
+    const r = this.round.patch.r;
+    const here = WORLD_PLACES[this.world!].map((p) => ({ p, d: distance(at, p, r) / (p.wide ?? 9000) })).filter((q) => q.d < 1).sort((a, b) => a.d - b.d)[0];
+    if (here) return here.p.id;
+    // on the way in to one of them it is that one already
+    const to = this.landing?.toward as Partial<WorldPlace> | undefined;
+    return to?.id && distance(at, to as Geo, r) < (to.from?.km ?? 22) * 1300 ? to.id : undefined;
+  }
 
   // --- panel -------------------------------------------------------------------------------------
 
@@ -2694,7 +2719,7 @@ export class SurfaceView {
     const sky = this.weather && this.weatherChoice(this.weather);
     const title = el('h2');
     this.where = document.createTextNode('');
-    title.append(this.where, nameEl('span', '', name));
+    title.append(this.where, nameEl('span', '', name, place ? siteKey(place.id) : name));
     const back = el('button', 'back', 'Back to space');
     back.addEventListener('click', () => this.onBack());
     const real = solarName && solarMap(solarName);

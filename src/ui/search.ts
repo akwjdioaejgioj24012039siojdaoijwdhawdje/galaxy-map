@@ -47,6 +47,8 @@ export interface IndexEntry {
   ref: StarRef;
   /** 0 = proper/system/planet name (listed first), 1 = catalog id. Default 1. */
   rank?: number;
+  /** it leads to this planet, moon or spacecraft of the star `ref` */
+  body?: string;
 }
 
 export interface Result {
@@ -54,6 +56,8 @@ export interface Result {
   ref: StarRef;
   /** the name that matched (may be an alias of `label`) */
   match: string;
+  /** a planet, moon or spacecraft of the star `ref` */
+  body?: string;
 }
 
 interface Tier {
@@ -71,6 +75,7 @@ export interface SearchIndex {
   readonly raw: string[];
   readonly labels: string[];
   readonly refs: StarRef[];
+  readonly bodies: (string | undefined)[];
   readonly ranks: Uint8Array;
   /** one per rank, rank 0 first */
   readonly tiers: Tier[];
@@ -171,12 +176,14 @@ export function buildIndex(entries: readonly IndexEntry[]): SearchIndex {
   const raw: string[] = [];
   const labels: string[] = [];
   const refs: StarRef[] = [];
+  const bodies: (string | undefined)[] = [];
   const rankList: number[] = [];
   const push = (k: string, e: IndexEntry): void => {
     keys.push(k);
     raw.push(e.key);
     labels.push(e.label);
     refs.push(e.ref);
+    bodies.push(e.body);
     rankList.push(Math.max(0, Math.min(255, e.rank ?? 1)));
   };
   for (const e of entries) {
@@ -205,7 +212,7 @@ export function buildIndex(entries: readonly IndexEntry[]): SearchIndex {
     if (!parts.length) continue;
     tiers.push({ text: `\n${parts.join('\n')}\n`, starts: Int32Array.from(starts), entry: Int32Array.from(entry) });
   }
-  return { size: keys.length, keys, raw, labels, refs, ranks, tiers };
+  return { size: keys.length, keys, raw, labels, refs, bodies, ranks, tiers };
 }
 
 /** Entry whose key contains text offset `pos`. */
@@ -231,23 +238,29 @@ export function search(index: SearchIndex, q: string, limit = 12): Result[] {
   const nq = normalizeQuery(q);
   const out: Result[] = [];
   if (!nq || limit <= 0) return out;
+  // "the moon" is the Moon
+  const bare = q.replace(/^\s*the\s+(?=\S)/i, '');
+  if (bare !== q) {
+    out.push(...search(index, bare, limit));
+    if (out.length < limit) runSearch(index, nq, limit, out, new Set(out.map((r) => resultKey(r.ref, r.body))));
+    return out;
+  }
   const nx = expandQuery(q);
   // the plain key first (names such as "Alphard" start with a Greek word), then the prefix/split reading
   runSearch(index, nq, limit, out, new Set());
-  if (nx && nx !== nq && out.length < limit) runSearch(index, nx, limit, out, new Set(out.map((r) => resultKey(r.ref, r.label))));
+  if (nx && nx !== nq && out.length < limit) runSearch(index, nx, limit, out, new Set(out.map((r) => resultKey(r.ref, r.body))));
   return out;
 }
 
-/** Asteroids, comets and spacecraft all belong to the Sun, but each one is a result of its own. */
-const LITTLE_NAMES = new Set(LITTLE_ONES.map((b) => b.name));
-const resultKey = (ref: StarRef, label: string): string => refKey(ref) + (LITTLE_NAMES.has(label) ? `/${label}` : '');
+/** Each planet, moon and spacecraft is a result of its own, next to its star. */
+const resultKey = (ref: StarRef, body?: string): string => refKey(ref) + (body ? `/${body}` : '');
 
 function runSearch(index: SearchIndex, nq: string, limit: number, out: Result[], seen: Set<string>): Result[] {
   const add = (i: number): boolean => {
-    const k = resultKey(index.refs[i], index.labels[i]);
+    const k = resultKey(index.refs[i], index.bodies[i]);
     if (!seen.has(k)) {
       seen.add(k);
-      out.push({ label: index.labels[i], ref: index.refs[i], match: index.raw[i] });
+      out.push({ label: index.labels[i], ref: index.refs[i], match: index.raw[i], ...(index.bodies[i] && { body: index.bodies[i] }) });
     }
     return out.length >= limit;
   };
@@ -283,6 +296,40 @@ function runSearch(index: SearchIndex, nq: string, limit: number, out: Result[],
   return out;
 }
 
+/** What people call them. */
+const NICKNAMES: readonly (readonly [string, ...string[]])[] = [
+  ['Sol', 'Sun', 'Our Sun'],
+  ['Polaris', 'North Star', 'Pole Star', 'Northern Star'],
+  ['Sirius', 'Dog Star', 'Brightest star'],
+  ['Mars', 'Red Planet'],
+  ['Venus', 'Morning Star', 'Evening Star'],
+  ['Moon', 'Luna', 'Our Moon'],
+  ['International Space Station', 'Space station'],
+  ['Hubble Space Telescope', 'Space telescope'],
+  ['James Webb Space Telescope', 'James Webb', 'Webb telescope', 'Space telescope'],
+  ['Proxima Centauri', 'Proxima', 'Nearest star', 'Closest star'],
+  ['Proxima Centauri b', 'Proxima b', 'Nearest exoplanet', 'Closest exoplanet'],
+  ['Proxima Centauri c', 'Proxima c'],
+  ['Proxima Centauri d', 'Proxima d'],
+  ...['Perseverance', 'Curiosity', 'Opportunity', 'Spirit', 'Zhurong', 'Pathfinder'].map((n) => [n, 'Mars rover'] as const),
+  ...['Viking 1', 'Viking 2', 'InSight', 'Phoenix'].map((n) => [n, 'Mars lander'] as const),
+  ['Pathfinder', 'Sojourner'],
+  ['Perseverance', 'Ingenuity', 'Mars helicopter'],
+  ...['Lunokhod 1', 'Chang’e 3', 'Chang’e 4', 'Chandrayaan-3'].map((n) => [n, 'Moon rover'] as const),
+  ...['Apollo 11', 'Apollo 12', 'Apollo 14', 'Apollo 15', 'Apollo 16', 'Apollo 17'].map((n) => [n, 'Moon landing', 'Moon lander'] as const),
+];
+
+/** "Planet of the Sun", "Moon of Jupiter"... */
+export function bodyWhat(name: string, ref: StarRef, star: string): string {
+  const solar = ref.kind === 'hyg' && ref.index === 0;
+  const moon = solar && MOONS.find((m) => m.name === name);
+  const small = solar && LITTLE_ONES.find((b) => b.name === name);
+  if (moon) return `Moon of ${moon.planet}`;
+  if (small) return small.craft?.invented ? 'Invented space station' : small.craft ? 'Spacecraft' : 'Small world of the Sun';
+  if (solar && name === 'Pluto') return 'Dwarf planet of the Sun';
+  return `${ref.kind === 'gen' ? 'Invented planet' : 'Planet'} of ${solar ? 'the Sun' : star}`;
+}
+
 /** Search sources: HYG display + catalog names, system names + alt names, planet names (incl. the Solar System's). */
 export function searchEntries(names: Map<number, HygNameEntry>, systems: readonly SystemRecord[], galaxies: readonly Galaxy[] = []): IndexEntry[] {
   const out: IndexEntry[] = [];
@@ -291,7 +338,11 @@ export function searchEntries(names: Map<number, HygNameEntry>, systems: readonl
   // objects first, so that they win over a star of the same name
   for (const o of OBJECTS) for (const key of [o.name, ...o.alt]) out.push({ key, label: o.name, ref: { kind: 'object', id: o.id }, rank: 0 });
   for (const g of galaxies) for (const key of [g.name, ...g.alt]) out.push({ key, label: g.name, ref: { kind: 'galaxy', id: g.id }, rank: /^(PGC|IC|NGC)/.test(key) ? 1 : 0 });
-  for (const s of ANDROMEDA_STARS) for (const key of [s.name!, ...s.planets!.map((p) => p.name)]) out.push({ key, label: s.name!, ref: { kind: 'gen', star: s }, rank: 0 });
+  for (const s of ANDROMEDA_STARS) {
+    const ref: StarRef = { kind: 'gen', star: s };
+    out.push({ key: s.name!, label: s.name!, ref, rank: 0 });
+    for (const p of s.planets!) out.push({ key: p.name, label: p.name, body: p.name, ref, rank: 0 });
+  }
   for (const [i, n] of names) {
     const ref: StarRef = { kind: 'hyg', index: i };
     if (n.name) out.push({ key: n.name, label: n.name, ref, rank: /^(HD|HIP|HR|Gliese) /.test(n.name) ? 1 : 0 });
@@ -303,11 +354,22 @@ export function searchEntries(names: Map<number, HygNameEntry>, systems: readonl
     const label = s.hyg !== null ? names.get(s.hyg)?.name || s.name : s.name;
     if (s.name) out.push({ key: s.name, label, ref, rank: 0 });
     for (const k of s.alt) if (k) out.push({ key: k, label, ref, rank: 1 });
-    for (const p of s.planets) if (p.name) out.push({ key: p.name, label, ref, rank: 0 });
+    for (const p of s.planets) {
+      if (!p.name) continue;
+      out.push({ key: p.name, label: p.name, body: p.name, ref, rank: 0 });
+      // the other names of the star go for its planets too
+      if (i && p.name.startsWith(`${s.name} `)) for (const k of s.alt) if (k) out.push({ key: k + p.name.slice(s.name.length), label: p.name, body: p.name, ref, rank: 1 });
+    }
     if (i !== 0) return;
-    for (const m of MOONS) out.push({ key: m.name, label, ref, rank: 0 });
-    for (const b of LITTLE_ONES) for (const key of [b.name, ...(b.alt ?? [])]) out.push({ key, label: b.name, ref, rank: 0 });
+    for (const m of MOONS) out.push({ key: m.name, label: m.name, body: m.name, ref, rank: 0 });
+    for (const b of LITTLE_ONES) for (const key of [b.name, ...(b.alt ?? [])]) out.push({ key, label: b.name, body: b.name, ref, rank: 0 });
   });
+  const byLabel = new Map<string, IndexEntry>();
+  for (const e of out) if (!e.rank && !byLabel.has(e.label) && !(e.ref.kind === 'object' && e.ref.id.startsWith('show:'))) byLabel.set(e.label, e);
+  for (const [label, ...keys] of NICKNAMES) {
+    const e = byLabel.get(label);
+    if (e) for (const key of keys) out.push({ ...e, key });
+  }
   return out;
 }
 
@@ -338,6 +400,8 @@ export interface SearchBoxOptions {
   /** loaded Gaia star with this id, as a result, or null */
   findGaia(id: bigint): Promise<Result | null>;
   onChoose(r: Result): void;
+  /** the name of a star */
+  nameOf(ref: StarRef): string;
 }
 
 /** Dropdown of results under the search input: arrows move, Enter chooses (the first by default), Esc closes. */
@@ -369,6 +433,7 @@ export class SearchBox {
     input.addEventListener('blur', () => this.close());
     // mousedown (not click) so the input's blur does not close the list first
     this.list.addEventListener('mousedown', (e) => {
+      if (e.button) return; // only a plain click or tap
       const li = (e.target as HTMLElement).closest('li');
       const i = li ? Number(li.dataset.i) : -1;
       if (i >= 0 && this.results[i]) {
@@ -420,10 +485,11 @@ export class SearchBox {
       li.setAttribute('role', 'option');
       if (i === this.active) li.className = 'active';
       li.textContent = r.label;
-      if (r.match && normalizeQuery(r.match) !== normalizeQuery(r.label)) {
+      const note = r.body ? bodyWhat(r.body, r.ref, this.opts.nameOf(r.ref)) : r.match && normalizeQuery(r.match) !== normalizeQuery(r.label) ? r.match : '';
+      if (note) {
         const alias = document.createElement('span');
         alias.className = 'alias';
-        alias.textContent = r.match;
+        alias.textContent = note;
         li.append(alias);
       }
       return li;
@@ -457,11 +523,14 @@ export class SearchBox {
       e.preventDefault();
       if (!n) return;
       this.active = (this.active + (e.key === 'ArrowDown' ? 1 : n - 1)) % n;
-      this.list.querySelectorAll('li').forEach((li, k) => li.classList.toggle('active', k === this.active));
+      this.list.querySelectorAll('li').forEach((li, k) => {
+        li.classList.toggle('active', k === this.active);
+        if (k === this.active) li.scrollIntoView({ block: 'nearest' });
+      });
       this.list.hidden = false;
     } else if (e.key === 'Enter') {
       e.preventDefault();
-      if (n) this.choose(Math.max(0, this.active));
+      if (this.active >= 0) this.choose(this.active);
     } else if (e.key === 'Escape') {
       this.close();
       this.input.blur();

@@ -1,3 +1,5 @@
+import { worldOf, worldPlace, type WorldPlace } from './worldPlaces';
+
 /** A place in the log. */
 export interface Visit {
   /** the place as a link hash, without "--view" and "--ground" */
@@ -21,6 +23,10 @@ export interface Visit {
 
 export const placeId = (hash: string): string => hash.replace(/--(view|ground)$/, '');
 
+/** The real place on the Earth, the Moon or Mars that an entry is about, if it is one. */
+export const siteOf = (id: string): WorldPlace | undefined => worldPlace(/--at-([a-z0-9-]+?)(--|$)/.exec(id)?.[1] ?? '');
+export const siteWhat = (p: WorldPlace): string => `Real place on ${{ Earth: 'Earth', Moon: 'the Moon', Mars: 'Mars' }[worldOf(p.id)]}`;
+
 const MAX_NAME = 40;
 export const cleanName = (s: string): string => s.replace(/\s+/g, ' ').trim().slice(0, MAX_NAME);
 
@@ -31,8 +37,10 @@ export function readVisit(v: unknown): Visit | null {
   const str = (k: string): string => (typeof o[k] === 'string' ? o[k] : '');
   const num = (k: string): number => (typeof o[k] === 'number' && Number.isFinite(o[k]) ? o[k] : 0);
   if (!/^[a-z0-9-]{2,180}$/.test(str('id')) || !str('name')) return null;
+  // such places were once written down as the world they are on
+  const site = siteOf(str('id'));
   return {
-    id: str('id'), name: str('name').slice(0, 120), what: str('what').slice(0, 160), invented: o.invented === true, own: cleanName(str('own')),
+    id: str('id'), name: site?.name ?? str('name').slice(0, 120), what: site ? siteWhat(site) : str('what').slice(0, 160), invented: o.invented === true, own: cleanName(str('own')),
     fav: o.fav === true, landed: o.landed === true, first: num('first'), last: num('last'), edited: num('edited'), gone: o.gone === true,
   };
 }

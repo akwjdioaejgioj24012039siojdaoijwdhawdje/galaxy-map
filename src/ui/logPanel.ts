@@ -1,6 +1,12 @@
-import type { Logbook, Visit } from '../data/logbook';
-import { nameEl } from './names';
+import { type Logbook, siteOf, type Visit } from '../data/logbook';
+import { nameEl, siteKey } from './names';
 import { el } from './plain';
+
+/** What its own name is kept under. */
+export const keyOf = (v: Pick<Visit, 'id' | 'name'>): string => {
+  const site = siteOf(v.id);
+  return site ? siteKey(site.id) : v.name;
+};
 
 export interface LogHandlers {
   onGo(v: Visit): void;
@@ -79,7 +85,7 @@ export class LogPanel {
       this.hideNote(1200);
     });
     const text = el('span', '', `First visit${v.landed ? ' and landing' : ''}: `);
-    text.append(nameEl('strong', '', v.name));
+    text.append(nameEl('strong', '', v.name, keyOf(v)));
     this.note.replaceChildren(text, name, fav);
     this.note.hidden = false;
     this.hideNote(7000);
@@ -153,7 +159,7 @@ export class LogPanel {
     }
     const go = el('button', 'go');
     const bits = [v.own ? `${v.name}. ${v.what}` : v.what, v.landed ? 'Landed' : '', v.id === this.here ? 'You’re here' : `Visited ${when(v.last)}`];
-    go.append(nameEl('span', 'place', v.name), el('span', 'type', `${bits.filter(Boolean).join('. ')}.`));
+    go.append(nameEl('span', 'place', v.name, keyOf(v)), el('span', 'type', `${bits.filter(Boolean).join('. ')}.`));
     go.addEventListener('click', () => this.handlers.onGo(v));
     const tool = (text: string, label: string, act: () => void, cls = ''): HTMLElement => {
       const b = el('button', `tool ${cls}`, text);

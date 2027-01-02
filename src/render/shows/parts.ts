@@ -20,6 +20,8 @@ export interface Tag {
   dot?: number;
   /** centred under the spot, not beside it */
   under?: boolean;
+  /** the name of a land: written over the middle of it, and only while all of it fits on the ball */
+  across?: boolean;
 }
 
 /** Names written over a show. Those earlier in the list win where two would cover each other. */
@@ -28,6 +30,8 @@ export class Tags {
   private readonly v = new Vector3();
   private shown = 0;
   list: Tag[] = [];
+  /** how big the ball is that `across` names lie on, its middle at 0, 0, 0 */
+  ball = 1;
 
   constructor() {
     this.canvas.className = 'sky-names';
@@ -53,6 +57,10 @@ export class Tags {
     const taken: [number, number, number][] = [];
     const font = (px: number): string => `${px}px "Atkinson Hyperlegible Next Variable", "Atkinson Hyperlegible Next", sans-serif`;
     camera.updateMatrixWorld();
+    const middle = this.v.set(0, 0, 0).project(camera);
+    const [bx, by] = [(middle.x + 1) * 0.5 * w, (1 - middle.y) * 0.5 * h];
+    const far = camera.position.length();
+    const disc = far > this.ball ? (camera.projectionMatrix.elements[5] * h * 0.5 * this.ball) / Math.sqrt(far * far - this.ball ** 2) : Infinity;
     for (const t of this.list) {
       if (t.show < 0.03) continue;
       const p = this.v.copy(t.at).applyMatrix4(camera.matrixWorldInverse);
@@ -65,12 +73,13 @@ export class Tags {
       const first = c.measureText(t.text).width;
       c.font = font(size - 1);
       const long = first + (t.more ? 7 + c.measureText(t.more).width : 0);
-      let [left, mid] = t.under ? [x - long / 2, y + 20] : [x + (t.ring ? 16 : 10), y];
+      let [left, mid] = t.across ? [x - long / 2, y] : t.under ? [x - long / 2, y + 20] : [x + (t.ring ? 16 : 10), y];
       // whole at the right edge: it slides back over its dot
       const over = left + long + 6 - w;
       if (over > 0) [left, mid] = [Math.max(6, left - over), mid - (t.under ? 0 : Math.min(16, over))];
       const gone = t.more && x < 0 ? Math.max(0, 1 + x / 40) : 1;
       if (!gone) continue;
+      if (t.across && Math.hypot(Math.abs(x - bx) + long / 2 + 4, Math.abs(y - by) + size / 2) > disc) continue;
       if (t.dot) {
         c.globalAlpha = t.show * this.shown;
         c.fillStyle = t.color ?? '#fff';

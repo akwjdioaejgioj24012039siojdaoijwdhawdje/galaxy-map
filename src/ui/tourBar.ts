@@ -9,6 +9,8 @@ export interface TourHost {
   halt(): void;
   /** the tour began (true) or ended */
   changed(on: boolean): void;
+  /** the list of tours was opened */
+  listed(): void;
   home(): void;
   /** play one of the shows */
   watch(id: string): void;
@@ -64,6 +66,7 @@ export class TourBar {
   }
 
   private choose(): void {
+    this.host.listed();
     const close = this.closer('Close');
     const list = el('ul', 'tour-list');
     for (const t of TOURS) {

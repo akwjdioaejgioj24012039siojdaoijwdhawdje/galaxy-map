@@ -27,6 +27,8 @@ export const EARTH_PLACES: readonly EarthPlace[] = [
   { id: 'sanfrancisco', name: 'San Francisco, Transamerica Pyramid', alt: ['Transamerica Pyramid', 'SF'], lat: 37.7952, lon: -122.4028, about: 'The hills of North Beach running down to the towers of the financial district.' },
   { id: 'barcelona', name: 'Barcelona, Sagrada Família', alt: ['Sagrada Familia', 'Sagrada Família'], lat: 41.4036, lon: 2.1744, about: 'Gaudí’s church, begun in 1882, among the cut-off corners of the Eixample blocks.' },
 ];
+/** Better places to start from than the ones in the files: with nothing tall in front of what you came for. Metres east and south. */
+const STANDS: Record<string, [number, number]> = { tokyo: [181, 59], singapore: [-614, -368] };
 export const earthPlace = (id: string): EarthPlace | undefined => EARTH_PLACES.find((p) => p.id === id);
 
 export type Ring = Float32Array; // x, z, x, z, ...
@@ -185,5 +187,6 @@ export async function loadPlace(id: string): Promise<{ data: PlaceData; photo: I
     return r.blob();
   }).then((b) => createImageBitmap(b));
   const open = new Response(new Blob([await zipped]).stream().pipeThrough(new DecompressionStream('gzip')));
-  return { data: decodePlace(await open.arrayBuffer()), photo: await photo };
+  const data = decodePlace(await open.arrayBuffer());
+  return { data: { ...data, stand: STANDS[id] ?? data.stand }, photo: await photo };
 }

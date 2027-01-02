@@ -33,8 +33,8 @@ import type { SkyObject } from '../data/objects';
 import { hasTail, LITTLE_ONES, periodDays, smallBodyAt, smallBodyPath, smallKm, type SmallBody, type SmallKind } from '../data/smallBodies';
 import type { SystemPlanet, SystemRecord } from '../data/systems';
 import { generatePlanets } from '../gen/planets';
-import { describeStar, matchSystemByPosition, type StarContext } from '../ui/infoPanel';
-import { el, sidebar } from '../ui/plain';
+import { describeStar, matchSystemByPosition, planetCount, type StarContext } from '../ui/infoPanel';
+import { el, sidebar, sidebarEdge } from '../ui/plain';
 import { nameEl } from '../ui/names';
 import type { StarRef } from '../ui/search';
 import { Controls } from './controls';
@@ -213,7 +213,7 @@ export function systemModelFor(ref: StarRef, ctx: StarContext): SystemModel {
     radiusSun = record.star.radius;
     if (!spect) spect = record.star.spect ?? '';
     planets = toSysPlanets(record.planets, massSun);
-    if (planets.length) planetsText = `${planets.length} known planet${planets.length === 1 ? '' : 's'}`;
+    if (planets.length) planetsText = planetCount(planets);
   }
   if (teff === null) {
     teff = estimateTeff(bpRp);
@@ -222,7 +222,6 @@ export function systemModelFor(ref: StarRef, ctx: StarContext): SystemModel {
   const solar = record !== null && systemIndex === 0;
   // the catalogue's system name ("Solar System", "51 Peg") reads better than a bare HYG id
   const title = record ? record.name : info.title;
-  if (solar && planets.some((p) => p.name === 'Pluto')) planetsText = `${planets.length - 1} planets and dwarf planet Pluto`;
   return { title, mark: info.title, source: info.source, generated: false, solar, star: { name: title, teff, teffEst, spect, massSun, radiusSun }, planets, planetsText };
 }
 
@@ -1018,7 +1017,7 @@ export class SystemView {
     if (this.busy || this.mode === 'galaxy') return null;
     if (this.mode === 'object' && this.closeUp === this.showView) return null; // not a place
     if (this.mode === 'system' || this.mode === 'object') return { ground: false };
-    return { body: this.selectedMoon || this.slots[this.selected]?.p.name, ground: this.mode === 'surface' && this.surface.onFoot, place: this.mode === 'surface' ? this.surface.placeId : undefined };
+    return { body: this.selectedMoon || this.slots[this.selected]?.p.name, ground: this.mode === 'surface' && this.surface.onFoot, place: this.mode === 'surface' ? this.surface.nearPlace : undefined };
   }
 
   private leaveGalaxy(): void {
@@ -1161,7 +1160,8 @@ export class SystemView {
 
   /** Back to the galaxy, camera where it was. */
   async close(): Promise<void> {
-    if (!this.isOpen || this.busy) return;
+    await this.settled(); // half open, it can't be left yet
+    if (!this.isOpen) return;
     this.busy = true;
     try {
       await this.swap(0.8, () => {
@@ -1235,6 +1235,15 @@ export class SystemView {
     // from the side of the equator, so that the sun is behind you
     const from = { lat: p.lat - (p.lat > 0 ? 0.17 : -0.17), lon: p.lon - 0.12 };
     return this.land(true, '', from, p);
+  }
+
+  /** On foot beside a machine on the Moon or Mars. */
+  standBeside(id: string): Promise<void> {
+    const p = worldPlace(id)!;
+    const world = this.world();
+    if (world !== 'Moon' && world !== 'Mars') return Promise.resolve();
+    const side = ((p.from?.side ?? 180) * Math.PI) / 180;
+    return this.land(false, '', new Patch(p, GLOBES[world].radius).geo(Math.sin(side) * 24, -Math.cos(side) * 24), p);
   }
 
   /** Down from the globe to a plane in the air, to fly beside it. */
@@ -2162,7 +2171,8 @@ export class SystemView {
     const cam = this.camera;
     cam.updateMatrixWorld();
     const pxPerUnit = h / 2 / Math.tan((cam.fov * Math.PI) / 360);
-    const placed: Box[] = [];
+    const edge = this.flying ? 0 : sidebarEdge();
+    const placed: Box[] = edge ? [[-1e5, -1e5, edge, 1e5]] : []; // no name goes under the sidebar
     const rank = (i: number): number => (i === this.hovered ? -2 : i === this.selected ? -1 : i);
     const near = this.controls ? this.controls.distance < this.outer * 1.2 : false;
     const order = this.slots.map((_, i) => i).sort((a, b) => rank(a) - rank(b));
@@ -2184,7 +2194,7 @@ export class SystemView {
       // where the mark of a picked star has its name, out in the galaxy
       const [x, y] = [sx + Math.max(26, r * 1.5 + 10), sy - 10];
       sun = { x: sx, y: sy, r: Math.max(8, r * 1.3) };
-      starLabel.style.display = v.z < 1 ? '' : 'none';
+      starLabel.style.display = v.z < 1 && x > edge ? '' : 'none';
       starLabel.style.transform = `translate(${x}px, ${y}px)`;
       if (v.z < 1) placed.push([x, y, x + starLabel.textContent!.length * 8, y + 20]);
     }

@@ -26,7 +26,7 @@ const ENTRIES: IndexEntry[] = [
   { key: 'HD 209458 b', label: 'HD 209458', ref: hyg(99063), rank: 0 },
   { key: 'HD 20945', label: 'HD 20945', ref: hyg(1234), rank: 1 },
   { key: 'Gliese 581', label: 'Gliese 581', ref: { kind: 'system', index: 7 }, rank: 0 },
-  { key: 'Earth', label: 'Sol', ref: hyg(0), rank: 0 },
+  { key: 'Earth', label: 'Earth', body: 'Earth', ref: hyg(0), rank: 0 },
 ];
 
 describe('normalizeQuery', () => {
@@ -97,7 +97,9 @@ describe('search', () => {
     expect(search(index, 'a', 3)).toHaveLength(3);
     const r = first('alpha cma');
     expect(r.match).toBe('Alpha CMa');
-    expect(first('earth').label).toBe('Sol');
+    expect(first('earth')).toMatchObject({ label: 'Earth', body: 'Earth', ref: hyg(0) });
+    expect(first('the earth').label).toBe('Earth');
+    expect(search(index, 'the')).toBeDefined();
   });
 
   it('never throws on odd input', () => {
@@ -209,7 +211,12 @@ describe.skipIf(!haveData)('search over the real catalogue', async () => {
     expect(label('HD209458')).toBe(names.get(99063)!.name);
     expect(label('alpha centauri')).toMatch(/Rigil Kentaurus|Toliman|Alpha Centauri/);
     expect(label('proxima')).toBe('Proxima Centauri');
-    expect(label('earth')).toBe('Sol');
+    expect(label('earth')).toBe('Earth');
+    for (const q of ['moon', 'the moon', 'The Moon']) expect(label(q), q).toBe('Moon');
+    for (const q of ['sun', 'the sun', 'sol']) expect(label(q), q).toBe('Sol');
+    for (const q of ['north star', 'the north star', 'pole star']) expect(label(q), q).toBe('Polaris');
+    for (const q of ['proxima b', 'proxima cen b']) expect(label(q), q).toBe('Proxima Centauri b');
+    expect(search(index, 'mars rover').map((r) => r.label).slice(0, 3)).toEqual(['Perseverance', 'Curiosity', 'Opportunity']);
     expect(search(index, 'gaia dr3 123')).toEqual([]);
     expect(search(index, '')).toEqual([]);
   });

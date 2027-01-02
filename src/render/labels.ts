@@ -62,6 +62,8 @@ export class LabelLayer {
   limit = LABEL_MAG_LIMIT;
   /** places that are taken by something else: left edge, middle height, width */
   blocked: readonly [number, number, number][] = [];
+  /** how much of the left side is covered, px: nothing is named there */
+  inset = 0;
   /** no labels at all */
   off = false;
 
@@ -94,7 +96,7 @@ export class LabelLayer {
       if (r > height * 0.45) continue;
       const px = ((this.v.x + 1) / 2) * width - (r > 14 ? w / 2 : 0);
       const py = ((1 - this.v.y) / 2) * height + (r > 14 ? r * 0.85 + 12 : 0);
-      if (placed.some(([x, y, pw]) => Math.abs(y - py) < 16 && px < x + pw && x < px + w)) continue;
+      if (px + 8 < this.inset || placed.some(([x, y, pw]) => Math.abs(y - py) < 16 && px < x + pw && x < px + w)) continue;
       placed.push([px, py, w]);
       const el = this.pool[used] ?? this.makeLabel();
       if (el.textContent !== c.name) el.textContent = c.name;
@@ -131,7 +133,7 @@ export class LabelLayer {
       this.v.project(camera);
       const px = ((this.v.x + 1) / 2) * width;
       const py = ((1 - this.v.y) / 2) * height;
-      const off = this.v.z > 1 || this.v.z < -1 || Math.abs(this.v.x) > 1 || Math.abs(this.v.y) > 1;
+      const off = px < this.inset || this.v.z > 1 || this.v.z < -1 || Math.abs(this.v.x) > 1 || Math.abs(this.v.y) > 1;
       // from close by you see the thing itself; and marks never pile up
       if (off || near < 9 || covers.some((c) => dist > c.d && Math.hypot(c.x - px, c.y - py) < c.r) || icons.some(([x, y]) => Math.hypot(x - px, y - py) < 17)) {
         if (m) m.style.display = 'none';

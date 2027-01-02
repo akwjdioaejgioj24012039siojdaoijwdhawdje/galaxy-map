@@ -34,6 +34,10 @@ describe('Logbook', () => {
     a.merge([{ ...old, edited: 30 }]);
     expect(a.get(mars.id)!.own).toBe('Old');
   });
+  it('knows places that were once written down as the world they are on', () => {
+    expect(readVisit({ ...mars, id: 'h0-sol--earth--at-paris', name: 'Earth', own: 'Tower' })).toMatchObject({ name: 'Paris, Eiffel Tower', what: 'Real place on Earth', own: 'Tower' });
+    expect(readVisit({ ...mars, id: 'h0-sol--moon--at-moon-at-apollo-11', name: 'Moon' })).toMatchObject({ name: 'Apollo 11', what: 'Real place on the Moon' });
+  });
   it('drops malformed entries', () => {
     expect(readVisit({ id: '../x', name: 'a' })).toBeNull();
     expect(readVisit(null)).toBeNull();

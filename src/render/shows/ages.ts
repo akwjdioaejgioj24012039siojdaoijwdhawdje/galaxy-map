@@ -335,7 +335,7 @@ export const agesShow = (maps: AgeMaps): MakeShow => (sky, renderer, camera) => 
     return bytes[(l.part < 0.5 ? l.a : l.b) * 259_200 + at] > SHALLOW;
   };
   const tags = new Tags();
-  const names = NAMES.map((n) => tags.add(n, new Vector3(), { size: 13 }));
+  const names = NAMES.map((n) => tags.add(n, new Vector3(), { size: 13, across: true }));
   const mine = tags.add('', new Vector3(), { ring: true, color: '#ffc65c', size: 15, show: 0 });
   tags.list.unshift(tags.list.pop()!); // it wins
   let city = '';

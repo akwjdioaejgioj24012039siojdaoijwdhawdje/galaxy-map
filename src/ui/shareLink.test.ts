@@ -39,3 +39,18 @@ describe('share links', () => {
     expect(slug('!!')).toBe('x');
   });
 });
+
+describe('links to real places', () => {
+  const ref = { kind: 'hyg' as const, index: 0 };
+  const all = (): string[] => ['Earth', 'Moon', 'Mars'];
+  const there = (p: Place): Place | null => placeFromHash(placeToHash(p, 'Sol', [])!, [], all);
+  it('remember which place it was, on every world', () => {
+    for (const [body, site, ground] of [['Earth', 'paris', true], ['Moon', 'moon-at-apollo-11', false], ['Moon', 'moon-at-apollo-11', true], ['Mars', 'mars-sharp', false], ['Mars', 'mars-olympus', true]] as const) {
+      expect(there({ ref, body, site, ground }), site).toEqual({ ref, close: true, body, site, ground });
+    }
+  });
+  it('do not put a place on another world', () => {
+    expect(placeFromHash('h0-sol--moon--at-paris', [], all)).toEqual({ ref, close: true, body: 'Moon', ground: false });
+    expect(placeFromHash('h0-sol--moon--at-nowhere--ground', [], all)).toEqual({ ref, close: true, body: 'Moon', ground: true });
+  });
+});

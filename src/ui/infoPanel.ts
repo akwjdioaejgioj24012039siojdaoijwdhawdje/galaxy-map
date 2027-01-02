@@ -96,6 +96,12 @@ function leadText(teff: number | null, d: number, planets: number, known: string
   return `${star}${where}${with_}.`;
 }
 
+/** Pluto is listed with the planets of the Sun, but it isn't counted as one. */
+export function planetCount(ps: readonly { name: string }[]): string {
+  const n = ps.length;
+  return ps.some((p) => p.name === 'Pluto') ? `${n - 1} planets and dwarf planet Pluto` : `${n} known planet${n === 1 ? '' : 's'}`;
+}
+
 const ARCSEC = Math.PI / (180 * 3600);
 
 /** Index of the systems.json entry at the same place as a Gaia star, or -1: within 0.002 pc, or within
@@ -255,7 +261,7 @@ export function describeStar(ref: StarRef, ctx: StarContext): StarInfo {
     if (others.length) ids = ids ? `${ids}; ${others.join('; ')}` : others.join('; ');
     if (!spect) spect = system.star.spect ?? '';
     const ps = system.planets;
-    if (ps.length) planets = { text: `${ps.length} known planet${ps.length === 1 ? '' : 's'}`, gen: false, names: ps.map((p) => p.name) };
+    if (ps.length) planets = { text: planetCount(ps), gen: false, names: ps.map((p) => p.name) };
   }
 
   const d = Math.hypot(...pos);
@@ -281,7 +287,7 @@ export function describeStar(ref: StarRef, ctx: StarContext): StarInfo {
   if (system?.star.mass != null) row('Mass', `${sig(system.star.mass)} × Sun`);
   if (system?.star.radius != null) row('Radius', `${sig(system.star.radius)} × Sun`);
 
-  const lead = leadText(measuredTeff ?? estTeff, d, system?.planets.length ?? 0, 'known ');
+  const lead = leadText(measuredTeff ?? estTeff, d, system?.planets.filter((p) => p.name !== 'Pluto').length ?? 0, system?.planets.some((p) => p.name === 'Pluto') ? '' : 'known ');
   const teff = measuredTeff ?? estTeff;
   return { title, lead, source, generated: false, ids, rows, planets, pos, teff, fate: fateOf({ absMag, teff, mass: system?.star.mass }) };
 }

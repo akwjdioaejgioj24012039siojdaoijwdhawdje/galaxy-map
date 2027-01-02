@@ -58,6 +58,17 @@ const smooth = (a: number, b: number, x: number): number => {
 export const density = (x: number, z: number, t: Quarter): number =>
   1 - smooth(0.62, 1, Math.hypot(x - t.x, z - t.z) / t.radius + 0.75 * (noise(x / (t.radius * 1.1), z / (t.radius * 1.1), t.own) - 0.5));
 
+/** Whether the ground shows the streets of this town at a spot, where several towns meet; the same choice as `townAt` in earthShaders.ts. */
+export function owns(x: number, z: number, q: Quarter, all: readonly Quarter[]): boolean {
+  const d = density(x, z, q);
+  const mine = all.indexOf(q);
+  return all.every((o, i) => {
+    if (i === mine || Math.hypot(o.x - x, o.z - z) > o.radius * 1.35) return true;
+    const other = density(x, z, o);
+    return other < d || (other === d && mine < i);
+  });
+}
+
 /** 0..1: how much of a big city it is. */
 export const bigness = (q: Pick<Quarter, 'people' | 'town'>, tall = 1): number =>
   Math.min(1, Math.max(0, Math.log10(Math.max(1, q.people / 90)) * 0.55)) * (!q.town && tall < 0.2 ? 0.35 : 1); // round Rome or Giza nothing overlooks the old middle
@@ -335,6 +346,8 @@ export class TownHouses {
       hi = Math.max(hi, y + h + Math.max(top, 4));
     };
     const big = bigness(q, this.style.tall);
+    // where two towns meet, only one of them builds on a spot
+    const near = q.town ? this.quarters.filter((o) => o === q || Math.hypot(o.x - mx, o.z - mz) < o.radius * 1.35 + 400) : [q];
     for (let bi = pi * PIECE[0]; bi < (pi + 1) * PIECE[0]; bi++)
       for (let bj = pj * PIECE[1]; bj < (pj + 1) * PIECE[1]; bj++) {
         const [u0, v0] = [bi * BLOCK[0], bj * BLOCK[1]];
@@ -342,6 +355,9 @@ export class TownHouses {
         const mid = world(u0 + BLOCK[0] / 2, v0 + BLOCK[1] / 2);
         const thick = q.town ? density(...mid, q) : 0.9;
         if (thick < 0.45 || Math.hypot(...mid) < this.clear) continue;
+        const mine = (u: number, v: number, w: number, d: number): boolean =>
+          [[-w, -d], [w, -d], [-w, d], [w, d], [0, 0]].every(([a, b]) => owns(...world(u + a, v + b), q, near));
+        const shared = near.length > 1 && !mine(u0 + BLOCK[0] / 2, v0 + BLOCK[1] / 2, BLOCK[0] / 2, BLOCK[1] / 2);
         const [h0, h1, h2, h3] = [[6, 6], [98, 6], [6, 62], [98, 62]].map(([u, v]) => land.height(...world(u0 + u, v0 + v)));
         if (Math.min(h0, h1, h2, h3) < land.sea + 0.9 || Math.max(h0, h1, h2, h3) - Math.min(h0, h1, h2, h3) > 22) continue;
         const ground = (u: number, v: number): number => {
@@ -354,7 +370,7 @@ export class TownHouses {
         const many = high.length > 0;
         high.forEach((t, k) => {
           const spot = land.seen?.(...world(t.u, t.v));
-          if (spot && spot[3] !== 1) return;
+          if ((spot && spot[3] !== 1) || (shared && !mine(t.u, t.v, t.w / 2, t.d / 2))) return;
           put(plot(bi, bj, 13 + k) < 0.55 ? 5 : 6, t.u, t.v, ground(t.u, t.v), t.w, t.h, t.d, 3.2, t.wall, [128, 124, 118], t.seed, 6 + 16 * t.face);
         });
         for (let i = 0; i < LOTS[0]; i++)
@@ -362,6 +378,7 @@ export class TownHouses {
             const [a, b] = [bi * 8 + i, bj * 8 + j];
             const [n, free, narrow] = [plot(a, b, 0), plot(a, b, 1), plot(a, b, 6)];
             const [u, v] = [u0 + 6 + (i + 0.51) * LOT[0], v0 + 6 + (j + 0.49) * LOT[1]];
+            if (shared && !mine(u, v, LOT[0] / 2, LOT[1] / 2)) continue;
             const spot = land.seen ? land.seen(...world(u, v)) : null;
             if (spot && (!spot[3] || (spot[3] === 2 && free < 0.12))) continue;
             const y = ground(u, v);

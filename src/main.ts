@@ -1,6 +1,6 @@
 import '@fontsource-variable/atkinson-hyperlegible-next';
 import { fullScreen } from './ui/fullScreen';
-import { relabel } from './ui/plain';
+import { relabel, sidebarEdge, tell } from './ui/plain';
 import './style.css';
 import { Vector3 } from 'three';
 import { App } from './render/scene';
@@ -11,7 +11,7 @@ import { flyThrough, joinFrom } from './render/flyThrough';
 import { CraftMarks } from './ui/craftMarks';
 import { StarMarker } from './ui/marker';
 import { systemModelFor } from './render/systemView';
-import { refKey, SearchBox, type StarRef } from './ui/search';
+import { bodyWhat, refKey, SearchBox, type StarRef } from './ui/search';
 import { MOONS } from './data/moons';
 import { arrivalPc, hasCloseUp, OBJECT_KIND, objectById } from './data/objects';
 import { LITTLE_ONES } from './data/smallBodies';
@@ -21,10 +21,11 @@ import { generatePlanets } from './gen/planets';
 import { classifyPlanet } from './core/planetClass';
 import { looksLikePlace, type Place, placeFromHash, placeToHash } from './ui/shareLink';
 import { Sound } from './ui/sound';
-import { called, setNames } from './ui/names';
-import { LogPanel } from './ui/logPanel';
+import { called, setNames, siteKey } from './ui/names';
+import { keyOf, LogPanel } from './ui/logPanel';
 import { worldOf, worldPlace } from './data/worldPlaces';
-import { Logbook, placeId, type Visit } from './data/logbook';
+import type { SystemRecord } from './data/systems';
+import { Logbook, placeId, siteWhat, type Visit } from './data/logbook';
 import { saveFile, syncLog } from './data/host';
 import { encodeTiff } from './data/tiff';
 import { PhotoMode } from './ui/photo';
@@ -179,10 +180,9 @@ void app.ready.then(() => setTimeout(() => {
   if (!app.local?.isOpen && !selected) void app.prepareSystem({ kind: 'hyg', index: 0 }).catch(() => {});
 }, 2500));
 const hint = (text: string, ms = Math.max(2500, 1000 + text.length * 50)): void => {
-  const line = document.getElementById('hint')!;
-  line.textContent = text;
-  setTimeout(() => line.textContent === text && (line.textContent = ''), ms);
+  tell(document.getElementById('hint')!, text, ms);
 };
+app.onSlow = (text) => (text || document.getElementById('hint')!.textContent!.endsWith('…') ? hint(text, text.endsWith('…') ? 90_000 : 8000) : undefined);
 app.onFrame = (camera, w, h) => {
   document.body.toggleAttribute('data-jump', app.controls.warp > 0.05);
   app.controls.drift = tours.running ? DRIFT : 0;
@@ -190,6 +190,7 @@ app.onFrame = (camera, w, h) => {
   selectedMarker.update(camera, w, h);
   craftMarks.update(camera, w, h, app.outside);
   app.labels.blocked = craftMarks.boxes;
+  app.labels.inset = app.galaxyLabels.inset = app.worldMarks.inset = sidebarEdge();
   // zoomed right in to a black hole or neutron star
   const o = selected?.kind === 'object' && !opening ? objectById(selected.id) : undefined;
   if (o && hasCloseUp(o) && !app.local?.isOpen && !app.controls.travelling && app.refPosition(selected!, near).distanceTo(camera.position) < 0.006) void app.openSystem(selected!);
@@ -272,7 +273,7 @@ function showSelection(): void {
   const at = selected && app.refPosition(selected);
   // zooming in on a far spacecraft goes to the Sun first
   app.controls.target = at && Number.isFinite(at.x) ? at.clone() : craftMarks.selected ? new Vector3() : null;
-  selectedMarker.inset = innerWidth > 720 && document.body.dataset.menus !== 'off' ? 268 : 0;
+  selectedMarker.inset = sidebarEdge();
   selectedMarker.radius = radiusOf(selected);
   selectedMarker.set(at, selected ? markerName(selected) : '');
   app.labels.skipObject = selected?.kind === 'object' ? selected.id : '';
@@ -486,6 +487,7 @@ const picker = new Picker(
 const searchBox = new SearchBox(document.getElementById('search') as HTMLInputElement, {
   index: () => app.searchIndex,
   findGaia: (id) => app.findGaia(id),
+  nameOf: (ref) => starName(ref, app.starContext),
   onChoose(r) {
     if (r.ref.kind === 'object' && r.ref.id.startsWith('show:')) {
       searchBox.clear();
@@ -498,18 +500,8 @@ const searchBox = new SearchBox(document.getElementById('search') as HTMLInputEl
       return;
     }
     select(r.ref);
-    // a planet or moon by name: go straight to it
-    const i = r.ref.kind === 'hyg' ? app.hygSystem?.get(r.ref.index) : r.ref.kind === 'system' ? r.ref.index : undefined;
-    if (r.ref.kind === 'gen' && r.match !== r.label) {
-      void openFrom(r.ref, r.match);
-      return;
-    }
-    const isBody = i !== undefined && (app.systems?.[i].planets.some((p) => p.name === r.match) || (i === 0 && (MOONS.some((m) => m.name === r.match) || LITTLE_ONES.some((b) => b.name === r.label))));
-    if (isBody) {
-      void openFrom(r.ref, LITTLE_ONES.some((b) => b.name === r.label) ? r.label : r.match);
-      return;
-    }
-    void flyTo(r.ref);
+    // a planet or moon: go straight to it
+    void (r.body ? openFrom(r.ref, r.body) : flyTo(r.ref));
   },
 });
 app.onSearchReady = () => {
@@ -517,12 +509,18 @@ app.onSearchReady = () => {
 };
 
 window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && about.open) return void (about.open = false);
   // in the system/planet view Escape goes back (handled there)
   if (e.key === 'Escape' && !(e.target instanceof HTMLInputElement) && !app.local?.isOpen) {
     if (tours.running) tours.stop();
     else letGo();
   }
 });
+
+const about = document.querySelector<HTMLDetailsElement>('#legend details')!;
+window.addEventListener('pointerdown', (e) => {
+  if (about.open && !about.contains(e.target as Node)) about.open = false;
+}, true);
 
 // --- hide and show the menus ------------------------------------------------------------------
 const menuButton = document.getElementById('menus') as HTMLButtonElement;
@@ -601,25 +599,37 @@ function placeHash(place = placeNow()): string | null {
   return placeToHash(place, starName(place.ref, app.starContext), app.systems);
 }
 
-async function openLink(hash: string): Promise<void> {
-  const mine = ++opening;
+/** everything a link or the log may need to find a place */
+const loadPlaces = async (id: string): Promise<readonly SystemRecord[]> =>
+  (await Promise.all([app.loadSystems(), app.loadNames().catch(() => {}), id.startsWith('g-') ? app.loadGalaxies() : null]))[0];
+
+/** Opens the place a link names. One link at a time: a later one waits until the one before can be left, and then takes over. */
+let links: Promise<void> = Promise.resolve();
+let asked = 0;
+function openLink(hash: string): Promise<void> {
+  const mine = (opening = ++asked);
+  return (links = links.then(() => (mine === opening ? followLink(hash, mine) : undefined)));
+}
+async function followLink(hash: string, mine: number): Promise<void> {
   const failed = (text: string): void => {
-    statusLine.textContent = text;
-    setTimeout(() => statusLine.textContent === text && (statusLine.textContent = ''), 6000);
+    tell(statusLine, text, 8000);
   };
   try {
     await app.ready;
     statusLine.textContent = 'Opening the link…';
-    const [systems] = await Promise.all([app.loadSystems(), app.loadNames().catch(() => {}), hash.startsWith('g-') ? app.loadGalaxies() : null]);
+    const systems = await loadPlaces(hash);
     if (mine !== opening) return;
     const place = placeFromHash(hash, systems, bodiesOf);
     const at = place && app.refPosition(place.ref);
     if (!place || !at || !Number.isFinite(at.x)) return failed('This link doesn’t lead anywhere on the map.');
-    if (app.local?.isOpen) await app.local.close();
+    await toGalaxy();
+    if (mine !== opening) return;
     select(place.ref);
     app.controls.setView(at, stopAt(place.ref), at.lengthSq() ? at.clone().normalize() : GC_DIR);
     if (place.close) await app.openSystem(place.ref, { planet: place.body });
-    if (place.ground || place.site) await app.local?.land(false, place.site);
+    if (mine !== opening) return;
+    if (place.site && worldOf(place.site) !== 'Earth') await (place.ground && place.site.includes('-at-') ? app.local?.standBeside(place.site) : app.local?.flyTo(place.site));
+    else if (place.ground || place.site) await app.local?.land(false, place.site);
     statusLine.textContent = '';
   } catch (err) {
     console.error('could not open the link', err);
@@ -656,7 +666,7 @@ const log = new Logbook((() => {
 const logPanel = new LogPanel(document.getElementById('log') as HTMLElement, document.getElementById('log-open') as HTMLButtonElement, document.getElementById('note') as HTMLElement, log, {
   onGo: (v) => void goTo(v),
 });
-const useNames = (): void => setNames(log.all.filter((v) => v.own).map((v) => [v.name, v.own]));
+const useNames = (): void => setNames(log.all.filter((v) => v.own).map((v) => [keyOf(v), v.own]));
 log.onChange = () => {
   useNames();
   if (selected) selectedMarker.set(app.refPosition(selected), markerName(selected));
@@ -668,13 +678,9 @@ void syncLog(log).catch((err) => console.warn('the log is only saved in this bro
 function describePlace(place: Place): Pick<Visit, 'name' | 'what' | 'invented'> {
   const star = starName(place.ref, app.starContext);
   const invented = place.ref.kind === 'gen';
-  if (place.body) {
-    const moon = MOONS.find((m) => m.name === place.body);
-    const small = LITTLE_ONES.find((b) => b.name === place.body);
-    const solar = place.ref.kind === 'hyg' && place.ref.index === 0;
-    const what = solar && moon ? `Moon of ${moon.planet}` : solar && small ? (small.craft?.invented ? 'Invented space station' : small.craft ? 'Spacecraft' : 'Small world of the Sun') : `${invented ? 'Invented planet' : 'Planet'} of ${solar ? 'the Sun' : star}`;
-    return { name: place.body, what, invented };
-  }
+  const site = place.site && worldPlace(place.site);
+  if (site) return { name: site.name, what: siteWhat(site), invented: false };
+  if (place.body) return { name: place.body, what: bodyWhat(place.body, place.ref, star), invented };
   if (place.ref.kind === 'object') return { name: star, what: OBJECT_KIND[objectById(place.ref.id)!.type], invented };
   if (place.ref.kind === 'galaxy') return { name: star, what: KIND_WORDS[app.galaxy(place.ref.id)!.kind], invented };
   return { name: star, what: `${invented ? 'Invented. ' : ''}${describeStar(place.ref, app.starContext).lead.replace(/\.$/, '')}`, invented };
@@ -704,11 +710,25 @@ function writeDown(): void {
 }
 
 /** Go back to a place in the log. */
+let going = 0;
 async function goTo(v: Visit): Promise<void> {
+  const mine = ++going;
   logPanel.toggle(false);
-  const place = placeFromHash(v.id, await app.loadSystems(), bodiesOf);
-  if (!place) return;
-  if (app.local?.isOpen) await app.local.close();
+  let place: Place | null = null;
+  const slow = setTimeout(() => hint(`Getting the way to ${v.own || v.name}…`, 20_000), 600);
+  try {
+    place = placeFromHash(v.id, await loadPlaces(v.id), bodiesOf);
+  } catch (err) {
+    console.error('could not load the way to a place in the log', err);
+  }
+  clearTimeout(slow);
+  if (mine !== going) return;
+  hint('');
+  const at = place && app.refPosition(place.ref);
+  if (!place || !at || !Number.isFinite(at.x)) return hint(`Couldn’t find the way to ${v.own || v.name}. Check your connection and try again.`, 6000);
+  if (place.site) return visitPlace(place.site);
+  await toGalaxy();
+  if (mine !== going) return;
   select(place.ref);
   if (place.body) await openFrom(place.ref, place.body);
   else await flyTo(place.ref);
@@ -770,6 +790,7 @@ const timePanel = new TimePanel(document.getElementById('time') as HTMLElement, 
   },
   changed(open) {
     if (app.constellations) app.constellations.shown = open;
+    if (open) tours.stop(); // they share the foot of the page
   },
 });
 
@@ -860,6 +881,7 @@ const tours: TourBar = new TourBar(document.getElementById('tour') as HTMLElemen
     }
     showSelection();
   },
+  listed: () => timePanel.toggle(false),
   watch: (id) => void watch(id),
   home: () => void toGalaxy().then(() => {
     panel.hide();
@@ -890,9 +912,7 @@ function choose(b: HTMLElement | null): void {
 new Gamepads({
   found(id) {
     const [a, b, , y] = buttonNames(id);
-    statusLine.textContent = `Controller connected. ${a} selects, ${b} goes back, ${y} does the main thing, and the arrow buttons pick from the panels.`;
-    const said = statusLine.textContent;
-    setTimeout(() => statusLine.textContent === said && (statusLine.textContent = ''), 9000);
+    tell(statusLine, `Controller connected. ${a} selects, ${b} goes back, ${y} does the main thing, and the arrow buttons pick from the panels.`, 9000);
   },
   gone() {
     aim.hidden = true;
@@ -951,7 +971,9 @@ new Gamepads({
 const photo = new PhotoMode({
   place: () => {
     const place = placeNow();
-    return place ? called(describePlace(place).name) : 'Milky Way';
+    if (!place) return 'Milky Way';
+    const { name } = describePlace(place);
+    return called(name, place.site && siteKey(place.site));
   },
   setLens: (k) => app.setLens(k),
   canBlur: () => app.onGround,
@@ -977,7 +999,7 @@ document.getElementById('photo')!.addEventListener('click', (e) => {
 window.addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey || (e.target instanceof HTMLInputElement && e.target.type !== 'range')) return;
   if (e.code === 'KeyP' && !e.repeat) photo.toggle();
-  if (photo.on && (e.code === 'KeyH' || e.code === 'KeyL' || e.code === 'KeyT' || e.code === 'KeyG')) e.stopImmediatePropagation(); // no panels in the picture
+  if (photo.on && (e.code === 'KeyH' || e.code === 'KeyL' || e.code === 'KeyT' || e.code === 'KeyG' || e.code === 'KeyX')) e.stopImmediatePropagation(); // no panels in the picture
   if (e.code === 'Escape' && photo.on) {
     e.stopImmediatePropagation();
     photo.toggle(false);

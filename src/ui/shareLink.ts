@@ -2,7 +2,7 @@ import { andromedaStar } from '../gen/andromeda';
 import { hashString } from '../gen/rng';
 import { generateSector, MIN_SECTOR_SUN_DIST, sectorCenter } from '../gen/sectors';
 import { objectById } from '../data/objects';
-import { earthPlace } from '../data/places';
+import { worldOf, worldPlace } from '../data/worldPlaces';
 import type { SystemRecord } from '../data/systems';
 import type { StarRef } from './search';
 
@@ -15,13 +15,16 @@ export interface Place {
   /** looking at the system or object from close up, not from the galaxy */
   close?: boolean;
   ground?: boolean;
-  /** the real place on Earth being visited, by its id */
+  /** the real place on the Earth, the Moon or Mars being visited, by its id */
   site?: string;
 }
 
 const CLOSE = 'view';
 const GROUND = 'ground';
 const AT = 'at-';
+
+/** A link to a real place on Earth always sets you down in it. */
+const onEarth = (site?: string): boolean => !!site && worldOf(site) === 'Earth';
 
 export const slug = (name: string): string =>
   name
@@ -60,7 +63,7 @@ function starPart(ref: StarRef, name: string, systems: readonly SystemRecord[] |
 export function placeToHash(p: Place, name: string, systems: readonly SystemRecord[] | null): string | null {
   const parts = [starPart(p.ref, name, systems)];
   if (parts[0] === null) return null;
-  if (p.body) parts.push(slug(p.body), ...(p.site ? [`${AT}${p.site}`] : p.ground ? [GROUND] : []));
+  if (p.body) parts.push(slug(p.body), ...(p.site ? [`${AT}${p.site}`] : []), ...(p.ground && !onEarth(p.site) ? [GROUND] : []));
   else if (p.close) parts.push(CLOSE);
   return parts.join('--');
 }
@@ -101,12 +104,13 @@ export const looksLikePlace = (hash: string): boolean => /^(h\d|(sys|gaia|gen|o|
 
 /** The place a link points to, or null. `bodies`: names of the planets, moons and asteroids of a star. */
 export function placeFromHash(hash: string, systems: readonly SystemRecord[], bodies: (ref: StarRef) => string[]): Place | null {
-  const [star, second, third] = hash.split('--');
+  const [star, second, ...more] = hash.split('--');
   const ref = starFrom(star, systems);
   if (!ref) return null;
   if (second === CLOSE) return { ref, close: true };
   const body = second ? bodies(ref).find((n) => slug(n) === second) : undefined;
   if (!body) return { ref };
-  const site = body === 'Earth' && third?.startsWith(AT) ? earthPlace(third.slice(AT.length))?.id : undefined;
-  return { ref, close: true, body, ground: third === GROUND || !!site, ...(site && { site }) };
+  const at = more[0]?.startsWith(AT) ? more[0].slice(AT.length) : '';
+  const site = at && worldOf(at) === body ? worldPlace(at)?.id : undefined;
+  return { ref, close: true, body, ground: more.includes(GROUND) || onEarth(site), ...(site && { site }) };
 }
