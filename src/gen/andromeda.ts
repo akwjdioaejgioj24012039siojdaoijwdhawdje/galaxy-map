@@ -34,7 +34,7 @@ export function fromAndromeda(p: readonly number[]): V3 {
 }
 
 /** distance from the middle and turn (degrees) in the disc, and height above it */
-const inDisc = (R: number, deg: number, up: number): V3 => {
+export const inDisc = (R: number, deg: number, up: number): V3 => {
   const a = (deg * Math.PI) / 180;
   const [x, y, z] = GALACTIC_CENTER_SCENE;
   return toAndromeda([x + R * Math.cos(a), y + up, z - R * Math.sin(a)]);

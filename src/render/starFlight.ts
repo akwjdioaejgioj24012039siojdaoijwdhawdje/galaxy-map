@@ -7,7 +7,7 @@ import type { SmallBody } from '../data/smallBodies';
 import { mulberry32 } from '../gen/rng';
 import { el, sidebar } from '../ui/plain';
 import { CRAFT_F, CRAFT_V, THREAD_F, THREAD_V } from './battleShaders';
-import { Cockpit, keepSeat, savedSeat } from './cockpit';
+import { Cockpit, Gaze, keepSeat, savedSeat } from './cockpit';
 import { CraftObject } from './craft';
 import type { Steer } from './cruise';
 import { friend } from './foes';
@@ -171,6 +171,9 @@ export class StarFlight {
   private room = { left: 0, bottom: 0, at: -1, slip: [0, 0, 0, 0] as [number, number, number, number], hands: [] as [number, number, number, number][] };
   private seat = false;
   private cockpit: Cockpit | null = null;
+  private readonly gaze = new Gaze();
+  /** this drag turns your head when you sit in the cockpit */
+  private looking = false;
   private climb = 0;
 
   constructor(private readonly host: StarHost) {
@@ -260,6 +263,7 @@ export class StarFlight {
 
   private sit(on: boolean): void {
     this.seat = on;
+    this.gaze.front();
     this.climb = on ? 1 : 0;
     keepSeat(on);
     this.seatBtn.textContent = on ? 'Outside view' : 'Cockpit view';
@@ -334,7 +338,7 @@ export class StarFlight {
     this.change(savedShip());
     this.sit(savedSeat());
     this.head_();
-    this.lead.textContent = this.coarse ? 'Drag to steer. Push the round stick up to go faster, down to slow down.' : 'Drag to steer. W faster, S slower, A and D to turn, Q and E to roll, Shift to boost.';
+    this.lead.textContent = this.coarse ? 'Drag to steer, with two fingers to look round from the cockpit. Push the round stick up to go faster, down to slow down.' : 'Drag to steer, or to look round from the cockpit. W faster, S slower, A and D to turn, arrows up and down move the nose, Q and E to roll, Shift to boost.';
     if (!this.told) this.host.hint(this.coarse ? 'You are in space. Point at a world to jump there, or fly down to land.' : 'You are in space. Point at a world and press F to jump there, or fly down to land.');
     this.told = true;
     window.addEventListener('keydown', this.onKey);
@@ -394,7 +398,10 @@ export class StarFlight {
     this.touch.clear();
     this.fast = false;
   };
-  private readonly onDown = (e: PointerEvent): void => void this.touch.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  private readonly onDown = (e: PointerEvent): void => {
+    this.touch.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    this.looking = e.pointerType === 'mouse' || this.touch.size > 1;
+  };
   private readonly onMove = (e: PointerEvent): void => {
     const t = this.touch.get(e.pointerId);
     if (!t) return;
@@ -408,15 +415,24 @@ export class StarFlight {
     }
     // a finger pulls the view along; a mouse points where to look
     if (e.pointerType === 'mouse' && !this.host.pulls()) k = -k;
+    // in the seat the mouse (or a second finger) turns your head, and the ship flies on
+    if (this.inside && this.looking) {
+      this.gaze.turn(dx * k * (this.touch.size > 1 ? 1 : 1.4), dy * k);
+      return;
+    }
     this.drag.x += dx * k;
     this.drag.y += dy * k;
   };
-  private readonly onUp = (e: PointerEvent): void => void this.touch.delete(e.pointerId);
+  private readonly onUp = (e: PointerEvent): void => {
+    this.touch.delete(e.pointerId);
+    this.looking &&= this.touch.size > 0 && e.pointerType !== 'mouse';
+  };
 
   get forward(): Vector3 {
     return new Vector3(0, 0, -1).applyQuaternion(this.q);
   }
 
+  private steers = false;
   // --- every frame ------------------------------------------------------------------------------------
 
   /** Steer, move and place the system's camera. `sun`: radius of the star in the middle. */
@@ -434,6 +450,7 @@ export class StarFlight {
     const roll = on('KeyQ') - on('KeyE');
     const gas = clamp(on('KeyW') - on('KeyS') - (Math.abs(push.y) > 0.15 ? push.y : 0) + pad.y);
     const boost = this.fast || pad.boost || !!on('ShiftLeft', 'ShiftRight');
+    this.steers = !!(turn || nose || roll);
     if (this.visiting && (gas > 0.3 || turn || nose || roll || boost)) this.flyOn();
     this.go = clamp(this.go + gas * 0.55 * ship.pull * dt, 0, 1);
     this.boost += ((boost ? 1 : 0) - this.boost) * (1 - Math.exp(-dt * 3));
@@ -828,6 +845,10 @@ export class StarFlight {
     const shake = this.heat * (inside ? 0.5 : 1);
     const wob = new Quaternion().set(0.005 * shake * Math.sin(this.now * 61), 0.005 * shake * Math.sin(this.now * 73 + 1), 0.006 * shake * Math.sin(this.now * 57 + 2), 1).normalize();
     lens.quaternion.copy(this.head).multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), inside ? this.rolled : 0.3 * Math.sin(this.rolled) - this.lean * 0.18)).multiply(wob);
+    if (inside) {
+      this.gaze.update(dt, this.looking, this.steers);
+      lens.quaternion.multiply(this.gaze.q);
+    }
     lens.position.copy(this.eye);
     if (this.visit > 0 && this.met) {
       // round the satellite, with your ship beside it
@@ -1001,7 +1022,7 @@ export class StarFlight {
     r.clearDepth();
     r.render(this.scene, lens);
     if (!first) craft();
-    if (this.inside) this.cockpit!.render(r, lens);
+    if (this.inside) this.cockpit!.render(r, lens, this.gaze);
     this.signsOn(camera);
   }
 

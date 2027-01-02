@@ -645,7 +645,6 @@ export class App {
     this.labels.update(this.camera, this.width, this.height);
     this.worldMarks.off = !this.outside || this.camera.position.distanceTo(this.middleOfAndromeda) > MARKED_PC;
     this.worldMarks.update(this.camera, this.width, this.height);
-    this.hiddenMarks.off = this.outside;
     this.hiddenMarks.update(this.camera, this.width, this.height);
     this.galaxyLabels.limit = this.outside ? 11 - 3.5 * (this.andromeda?.share ?? 0) : 7.5;
     this.galaxyLabels.update(this.camera, this.width, this.height);

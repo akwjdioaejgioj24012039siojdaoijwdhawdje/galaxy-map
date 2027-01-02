@@ -57,7 +57,7 @@ import { Motes, motesFor } from './motes';
 import { Plants } from './plants';
 import type { Post } from './post';
 import { ShipModel } from './ship';
-import { Cockpit, keepSeat, savedSeat } from './cockpit';
+import { Cockpit, Gaze, keepSeat, savedSeat } from './cockpit';
 import { keepShip, savedShip, SHIPS, type ShipDesign } from './ships';
 import { BEAM_AIR_F, BEAM_AIR_V } from './shipShaders';
 import { Trails } from './trails';
@@ -330,6 +330,7 @@ export class SurfaceView {
   /** you look out from the pilot's seat */
   private seat = savedSeat();
   private cockpit: Cockpit | null = null;
+  private readonly gaze = new Gaze();
   private seatButton: HTMLButtonElement | null = null;
   private nearAt = { t: 0, text: '' };
   private throttle = 0;
@@ -1049,6 +1050,8 @@ export class SurfaceView {
       this.turn.setFromEuler(new Euler(flight.lookPitch, flight.lookYaw, flight.roll + this.tilt, 'YXZ'));
       eye.set(0, 1.1, -2.6).applyQuaternion(new Quaternion().setFromEuler(new Euler(flight.pitch, flight.yaw, flight.roll + this.tilt, 'YXZ')));
       eye.add(new Vector3(flight.x, flight.y, flight.z));
+      this.gaze.update(dt, this.looking, ['KeyA', 'KeyD', 'KeyJ', 'KeyK', 'KeyQ', 'KeyE', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].some((k) => this.keys.has(k)) || Math.abs(this.push.x) > 0.3);
+      this.turn.multiply(this.gaze.q);
     } else if (this.aboard) {
       this.turn.setFromEuler(new Euler(flight.lookPitch, flight.lookYaw, Math.sin(flight.roll) * 0.3 + this.tilt, 'YXZ'));
       const back = (21 + 9 * Math.min(1, flight.speed / 500)) * this.ship!.design.back;
@@ -1182,7 +1185,7 @@ export class SurfaceView {
     r.autoClear = true;
     if (inside) {
       this.pilot(clock);
-      this.cockpit!.render(r, this.camera);
+      this.cockpit!.render(r, this.camera, this.gaze);
     }
   }
 
@@ -1207,7 +1210,7 @@ export class SurfaceView {
     if (performance.now() - this.nearAt.t > 900) this.nearAt = { t: performance.now(), text: this.whereabouts().replace(/^, /, '') };
     const near = this.nearAt.text;
     this.cockpit!.update(dt, this.ship!.design, {
-      ship: this.ship!.group.quaternion, head: this.camera.quaternion, sun, light, high, low, ground,
+      ship: this.ship!.group.quaternion, head: this.camera.quaternion.clone().multiply(this.gaze.q.clone().invert()), sun, light, high, low, ground,
       x: Math.max(-1, Math.min(1, -2.5 * swing + on('KeyD', 'ArrowRight') - on('KeyA', 'ArrowLeft') + this.push.x)), y: Math.max(-1, Math.min(1, 3 * (f.lookPitch - f.pitch) + on('KeyJ', 'ArrowUp', 'Space') - on('KeyK', 'ArrowDown'))),
       rain: this.rain, shake: 0, fine: this.share > 0.6, away: this.glide / 0.45,
     }, {
@@ -1239,6 +1242,7 @@ export class SurfaceView {
   private sit(on: boolean): void {
     if (this.glide > 0.3 || this.frozen) return;
     this.seat = on;
+    this.gaze.front();
     keepSeat(on);
     this.showControls();
   }
@@ -2406,8 +2410,8 @@ export class SurfaceView {
         ? `You fly beside ${this.traffic.nameOf(this.traffic.beside)}. Drag to look round. ${touch ? 'Push the round stick' : 'Steer with W, A, S, D'} to fly away.`
         : this.aboard
         ? touch
-          ? 'Drag to steer. Push the round stick up to go faster, down to slow down.'
-          : 'Drag to steer. W faster, S slower, A and D to turn, Q and E to roll, J to climb, K to dive, Space to rise, Shift to boost. Fly up out of the sky to get back to space.'
+          ? `Drag to steer${this.seat ? ', with two fingers to look round' : ''}. Push the round stick up to go faster, down to slow down.`
+          : `${this.seat ? 'Drag to look round. Arrows up and down move the nose.' : 'Drag to steer.'} W faster, S slower, A and D to turn, Q and E to roll, J to climb, K to dive, Space to rise, Shift to boost. Fly up out of the sky to get back to space.`
         : touch
           ? 'Drag to look and pinch to zoom. Push the round stick to walk.'
           : 'Drag to look and scroll to zoom. WASD to walk, Shift to run, Space to jump.';
@@ -2824,7 +2828,10 @@ export class SurfaceView {
   };
   private readonly onDown = (e: PointerEvent): void => {
     this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    this.looking = e.pointerType === 'mouse' || this.touches.size > 1;
   };
+  /** this drag turns your head when you sit in the cockpit */
+  private looking = false;
   private stickId = -1;
   private readonly onStick = (e: PointerEvent): void => {
     this.stickId = e.pointerId;
@@ -2841,7 +2848,8 @@ export class SurfaceView {
     }
     const t = this.touches.get(e.pointerId);
     if (!t) return;
-    if (this.touches.size === 2) {
+    const seated = this.aboard && this.seated && !this.frozen;
+    if (this.touches.size === 2 && !seated) {
       const other = [...this.touches].find(([id]) => id !== e.pointerId)![1];
       const before = Math.hypot(t.x - other.x, t.y - other.y);
       const now = Math.hypot(e.clientX - other.x, e.clientY - other.y);
@@ -2850,7 +2858,9 @@ export class SurfaceView {
       let k = (((this.fov * Math.PI) / 180) / this.canvas.clientHeight) * 1.15;
       // a finger pulls the view along; a mouse points where to look
       if (e.pointerType === 'mouse' && !this.pull) k = -k;
-      if (this.aboard && !this.frozen) {
+      // in the seat the mouse (or a second finger) turns your head, and the ship flies on
+      if (seated && this.looking) this.gaze.turn((e.clientX - t.x) * k * (this.touches.size > 1 ? 1 : 1.4), (e.clientY - t.y) * k);
+      else if (this.aboard && !this.frozen) {
         const f = this.flight!;
         this.course = ''; // beside a plane it only looks round
         f.steer((e.clientX - t.x) * k, (e.clientY - t.y) * k);
@@ -2863,6 +2873,7 @@ export class SurfaceView {
   };
   private readonly onUp = (e: PointerEvent): void => {
     this.touches.delete(e.pointerId);
+    this.looking &&= this.touches.size > 0 && e.pointerType !== 'mouse';
     if (e.pointerId !== this.stickId) return;
     this.stickId = -1;
     this.push.set(0, 0);

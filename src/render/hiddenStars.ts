@@ -8,11 +8,13 @@ import { createStarPoints, DEFAULT_MAG_LIMIT, STREAM_MAG_LIMIT } from './starMat
 /** The hidden stars as points of light among the others. Only close by do they get a mark and a name. */
 export const HIDDEN_MARKS: readonly Marked[] = HIDDEN_STARS.map((s) => ({ id: s.id, name: s.name!, type: 'world', pos: s.pos, within: HIDDEN_NEAR_PC }));
 
+const HERE = HIDDEN_STARS.filter((s) => !s.galaxy); // those in Andromeda are drawn with it
+
 export function hiddenPoints(pixelRatio: number): Points {
   return createStarPoints({
-    pos: Float32Array.from(HIDDEN_STARS.flatMap((s) => s.pos)),
-    bpRpQ: Uint8Array.from(HIDDEN_STARS, (s) => Math.round(((s.bpRp + 0.5) / 4.5) * 255)),
-    absMagQ: Uint8Array.from(HIDDEN_STARS, (s) => Math.round((s.absMag + 10) * 10)),
+    pos: Float32Array.from(HERE.flatMap((s) => s.pos)),
+    bpRpQ: Uint8Array.from(HERE, (s) => Math.round(((s.bpRp + 0.5) / 4.5) * 255)),
+    absMagQ: Uint8Array.from(HERE, (s) => Math.round((s.absMag + 10) * 10)),
   }, { pixelRatio, magLimit: STREAM_MAG_LIMIT });
 }
 

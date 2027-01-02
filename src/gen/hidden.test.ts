@@ -13,6 +13,9 @@ describe('hidden stars', () => {
       for (const t of HIDDEN_STARS) if (t !== s) expect(Math.hypot(...s.pos.map((c, k) => c - t.pos[k]))).toBeGreaterThan(20);
     }
   });
+  it('has one in Andromeda', () => {
+    expect(HIDDEN_STARS.filter((s) => s.galaxy).map((s) => s.name)).toEqual(['Seravilyn']);
+  });
   it('is found by the whole name only', () => {
     expect(hiddenNamed(' SERAVILYN ')?.star.name).toBe('Seravilyn');
     expect(hiddenNamed('seravil')).toBeNull();

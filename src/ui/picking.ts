@@ -52,6 +52,8 @@ export function pickStar(src: PickSources, ray: Ray, maxAngle: number): StarRef 
     // the two stars in Andromeda have a mark that is bigger than a star
     const star = pickWorld(ray, maxAngle * 2.4);
     if (star) return { kind: 'gen', star };
+    const hidden = pickHidden(ray, maxAngle, new ConePick(ray, maxAngle));
+    if (hidden) return { kind: 'gen', star: hidden.star };
     const g = src.galaxies?.pick(ray, maxAngle * 1.3);
     return g ? { kind: 'galaxy', id: g.id } : null;
   }

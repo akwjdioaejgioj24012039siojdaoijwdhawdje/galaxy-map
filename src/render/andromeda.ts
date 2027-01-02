@@ -1,5 +1,6 @@
 import { Group, LinearMipmapLinearFilter, Matrix3, Matrix4, PerspectiveCamera, Quaternion, Texture, Vector3, type Points, type Ray, type ShaderMaterial, type WebGLRenderer } from 'three';
 import { loadPicture } from '../data/shapes';
+import { HIDDEN_STARS } from '../gen/hidden';
 import { ACROSS, ANDROMEDA_STARS, fromAndromeda, MIDDLE, RADIUS, toAndromeda, UP } from '../gen/andromeda';
 import { mulberry32 } from '../gen/rng';
 import { makeStar, selectSectors, SECTOR_STAR_BUDGET, type GenStar } from '../gen/sectors';
@@ -121,7 +122,7 @@ export class Andromeda {
     // its stars are laid out round our own galaxy's middle
     this.stars.group.quaternion.copy(WAY);
     this.stars.group.position.set(...toAndromeda([0, 0, 0]));
-    this.two = ANDROMEDA_STARS.map((s) => {
+    this.two = [...ANDROMEDA_STARS, ...HIDDEN_STARS.filter((s) => s.galaxy)].map((s) => {
       const p = createStarPoints({ pos: new Float32Array(3), bpRpQ: Uint8Array.of(Math.round(((s.bpRp + 0.5) / 4.5) * 255)), absMagQ: Uint8Array.of(Math.round((s.absMag + 10) * 10)) }, { pixelRatio, magLimit: STREAM_MAG_LIMIT });
       p.position.set(...s.pos);
       return p;

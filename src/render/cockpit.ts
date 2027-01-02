@@ -1,4 +1,4 @@
-import { CanvasTexture, CustomBlending, DepthTexture, BackSide, DoubleSide, FloatType, LinearFilter, LinearMipmapLinearFilter, Matrix4, Mesh, MeshBasicMaterial, NearestFilter, NoColorSpace, OneFactor, OneMinusSrcAlphaFactor, OrthographicCamera, PerspectiveCamera, Quaternion, Scene, ShaderMaterial, Vector3, Vector4, WebGLRenderTarget, type BufferGeometry, type IUniform, type WebGLRenderer } from 'three';
+import { CanvasTexture, CustomBlending, DepthTexture, BackSide, DoubleSide, Euler, FloatType, LinearFilter, LinearMipmapLinearFilter, Matrix4, Mesh, MeshBasicMaterial, NearestFilter, NoColorSpace, OneFactor, OneMinusSrcAlphaFactor, OrthographicCamera, PerspectiveCamera, Quaternion, Scene, ShaderMaterial, Vector3, Vector4, WebGLRenderTarget, type BufferGeometry, type IUniform, type WebGLRenderer } from 'three';
 import { CABIN_F, CABIN_V, PANE_F, PANE_V } from './cockpitShaders';
 import { cabin, CABINS, glass, pilot, standing, stick, throttle, type Slow } from './cockpitShapes';
 import { noiseVolumeSmooth } from './noiseTexture';
@@ -98,6 +98,37 @@ const WINDS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 
 /** "850 m" or "12.4 km" */
 export const length = (m: number): string => (m < 995 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(m < 99_500 ? 1 : 0)} km`);
+
+/** Looking round from the pilot's seat: your head turns, the ship flies straight on. Let go or steer, and you look ahead again. */
+export class Gaze {
+  readonly q = new Quaternion();
+  yaw = 0;
+  pitch = 0;
+  private rest = 9;
+
+  /** rad, to the left and up */
+  turn(yaw: number, pitch: number): void {
+    this.yaw = clamp(this.yaw + yaw, -GAZE_SIDE, GAZE_SIDE);
+    this.pitch = clamp(this.pitch + pitch, -0.75, 1.1);
+    this.rest = 0;
+  }
+  /** `held`: the button is still down; `steers`: the hands are busy flying. */
+  update(dt: number, held: boolean, steers: boolean): void {
+    this.rest = held && !steers ? 0 : this.rest + (steers ? dt * 6 : dt);
+    if (this.rest > 1.2) {
+      const k = Math.exp(-dt * 3.2);
+      this.yaw *= k;
+      this.pitch *= k;
+    }
+    this.q.setFromEuler(new Euler(this.pitch, this.yaw, 0, 'YXZ'));
+  }
+  front(): void {
+    this.yaw = this.pitch = 0;
+    this.q.identity();
+  }
+}
+// the cabin ends behind the seat
+const GAZE_SIDE = 1.45;
 
 export class Cockpit {
   private readonly scene = new Scene();
@@ -261,7 +292,8 @@ export class Cockpit {
     }
   }
 
-  render(r: WebGLRenderer, eye: PerspectiveCamera): void {
+  /** `gaze`: how your head is turned in the cabin, which itself stays with the ship. */
+  render(r: WebGLRenderer, eye: PerspectiveCamera, gaze?: Gaze): void {
     const { lens, u } = this;
     // --- shadows of the bars, the dash and your own head ---
     const sun = u.uSun.value as Vector3;
@@ -288,6 +320,7 @@ export class Cockpit {
     const up = Math.tan((eye.fov * Math.PI) / 360);
     const back = clamp(Math.max(0.505 / (0.97 * up) - 0.8, 0.42 / (up * eye.aspect) - 0.78), 0, 0.42);
     lens.position.set(0, 0.12 * back, back);
+    if (gaze) lens.quaternion.copy(gaze.q);
     lens.updateProjectionMatrix();
     // on an upright phone the dash sits higher, clear of the stick and the buttons
     if (eye.aspect < 0.8) lens.projectionMatrix.elements[9] = -0.24;
