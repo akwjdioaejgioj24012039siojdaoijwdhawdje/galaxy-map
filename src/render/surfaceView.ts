@@ -1789,7 +1789,7 @@ export class SurfaceView {
       (u.uBare.value as Vector3).set(...(next ? earth.patch.local(next) : ([0, 0] as [number, number])), next ? (next.id === 'giza' ? 1100 : 130) : 0);
     }
     const o = this.over;
-    live.slices = this.share > 0.45 ? 4 : 16;
+    live.slices = this.share > 0.45 ? 4 : 8;
     live.update({ ...at, up, speed: o?.speed ?? 0, heading: o?.heading ?? 0 }, this.land, this.share > 0.45 ? 2048 : 1024);
     this.read();
     u.uLive.value = live.picture(this.renderer);
