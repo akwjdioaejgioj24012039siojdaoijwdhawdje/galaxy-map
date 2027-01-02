@@ -461,6 +461,7 @@ export class SurfaceView {
       uParked: { value: new Vector4() },
       uBeam: { value: 0 },
       uEarth: { value: null },
+      uLights: { value: null },
       uGeo: { value: new Vector4() },
       uTowns: { value: Array.from({ length: 16 }, () => new Vector4()) },
       uDip: { value: 0 },
@@ -555,6 +556,7 @@ export class SurfaceView {
       const { patch } = earth;
       const by = 1 / (patch.k * 6371000);
       u.uEarth.value = earth.map.picture;
+      u.uLights.value = solarMap('Earth')?.cloudsWater ?? null;
       (u.uGeo.value as Vector4).set((patch.at.lon + 180) / 360, -patch.z0 / 6371000, by / (2 * Math.PI), by);
       this.follow(0, 0);
     }
@@ -1440,6 +1442,12 @@ export class SurfaceView {
     return Math.atan2(Math.sin(h), Math.cos(h));
   }
 
+  /** What the slider shows: 0 with the sun at its highest, midnight at both ends. */
+  private clock(): string {
+    const h = this.hour - (this.landing ? this.sunEast() : 0);
+    return String((Math.atan2(Math.sin(h), Math.cos(h)) * 180) / Math.PI);
+  }
+
   /** The hour at which this place has the sun where it stands there now. */
   private realHour(at = new Date()): number {
     const first = -this.sunEast();
@@ -1528,7 +1536,7 @@ export class SurfaceView {
     if (Math.abs(hour - this.hour) < 0.0012) return;
     this.hour = hour;
     this.turnSky();
-    if (this.slider) this.slider.value = String((this.hour * 180) / Math.PI);
+    if (this.slider) this.slider.value = this.clock();
   }
 
   private turnTo(hour: number, towards: Vector3, pitch?: number): void {
@@ -1640,7 +1648,7 @@ export class SurfaceView {
       this.yaw = go.yaw + (go.goal.yaw - go.yaw) * s;
       this.pitch = go.pitch + (go.goal.pitch - go.pitch) * s;
       if (go.k >= 1) this.turning = null;
-      if (this.slider) this.slider.value = String(((((this.hour * 180) / Math.PI + 540) % 360) + 360) % 360 - 180);
+      if (this.slider) this.slider.value = this.clock();
       this.turnSky();
     }
     if (this.eclipse < 0) return;
@@ -2052,7 +2060,7 @@ export class SurfaceView {
     this.townsAt = null;
     this.follow(x, z);
     this.turnSky();
-    if (this.slider) this.slider.value = String(((((this.hour * 180) / Math.PI + 540) % 360) + 360) % 360 - 180);
+    if (this.slider) this.slider.value = this.clock();
     this.tellSky();
     this.tellNow();
     this.showControls();
@@ -3055,12 +3063,13 @@ export class SurfaceView {
     slider.type = 'range';
     slider.min = '-180';
     slider.max = '180';
-    slider.value = String((this.hour * 180) / Math.PI);
+    slider.value = this.clock();
     slider.addEventListener('input', () => {
       this.byHand();
       this.turning = null;
       this.stopEclipse();
-      this.hour = (Number(slider.value) * Math.PI) / 180;
+      const h = (Number(slider.value) * Math.PI) / 180 + this.sunEast();
+      this.hour = Math.atan2(Math.sin(h), Math.cos(h));
       this.turnSky();
     });
     time.append(el('span', '', 'Time of day'), slider);

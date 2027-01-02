@@ -350,7 +350,13 @@ vec3 light(vec3 n, float shade) {
   amb = mix(amb, dot(amb, vec3(0.3, 0.59, 0.11)) * vec3(1.17, 1.1, 1.02), gGrey);
   // light thrown back by the ground around you, and enough starlight to find your way
   vec3 bounce = uSunColor * 0.045 * high * (1.0 - 0.5 * n.y);
-  return uSunColor * warm * (direct * gSun + sunk) + gOpen * (amb * gFill + bounce + uGlow * (0.15 + max(dot(n, uGlowDir), 0.0)) + vec3(0.03, 0.034, 0.044) + vec3(0.11, 0.1, 0.1) * uUrban * (1.0 - day) + (uSunset * 0.1 + uZenith * 0.05) * sq(1.0 - uDim)) + vec3(0.4, 0.45, 0.6) * uFlash * up;
+  #ifdef EARTH
+  // the light of a pale moon from one side, so that hills keep their shape at night
+  vec3 pale = vec3(0.06, 0.08, 0.125) * (0.3 + 1.1 * max(dot(n, vec3(0.64, 0.6, 0.48)), 0.0)) * (1.0 - day) * (1.0 - 0.6 * thick);
+  #else
+  vec3 pale = vec3(0.0);
+  #endif
+  return uSunColor * warm * (direct * gSun + sunk) + gOpen * (pale + amb * gFill + bounce + uGlow * (0.15 + max(dot(n, uGlowDir), 0.0)) + vec3(0.03, 0.034, 0.044) + vec3(0.11, 0.1, 0.1) * uUrban * (1.0 - day) + (uSunset * 0.1 + uZenith * 0.05) * sq(1.0 - uDim)) + vec3(0.4, 0.45, 0.6) * uFlash * up;
 }
 uniform float uBend, uGround; // how fast the ground drops away, and how high it is here
 vec3 haze(vec3 c, vec3 p, float dist) {
@@ -679,7 +685,7 @@ void main() {
   gOpen = clamp(gOpen * underShip(p), 0.12, 1.1);
   #ifdef EARTH
   // streets and yards are flat, and the walls round them throw light into the shade
-  gOpen = mix(gOpen, max(gOpen, 0.82) * 1.45 * clamp(underShip(p), 0.2, 1.0), known * (1.0 - snow) * (1.0 - smoothstep(0.1, 0.3, steep)));
+  gOpen = mix(gOpen, max(gOpen, 0.82) * 1.45 * clamp(underShip(p), 0.2, 1.0), known * (1.0 - snow) * (1.0 - smoothstep(0.1, 0.3, steep)) * mix(1.0 - smoothstep(4.0, 25.0, size), 1.0, dayLight()));
   #endif
   float frost = max(snow, uIcy);
   gDeep = frost * (0.75 - 0.35 * bare);
@@ -708,10 +714,11 @@ void main() {
     c = mix(c, mix(vec3(0.05, 0.1, 0.11) * light(w, shade), skyMirror(reflect(-v, w)), 0.1 + 0.85 * pow(1.0 - max(dot(v, w), 0.0), 4.0)), pool * (1.0 - snow));
   }
   float late = 1.0 - smoothstep(-0.12, 0.06, uSun.y);
-  c += vec3(1.0, 0.7, 0.36) * town.a * built.x * late * 0.9;
-  // from high up towns are patches of light, as they are from space
-  if (built.x * late > 0.0) c += vec3(1.0, 0.7, 0.38) * built.x * late * smoothstep(40.0, 220.0, size) * (0.12 + 1.5 * pow(grain(p.xz / 2600.0, 0.3), 4.0));
-  if (lamp > 0.0 && late > 0.0) c += lampLight(p.xz, col, size) * lamp * late;
+  c += vec3(1.0, 0.7, 0.36) * town.a * built.x * late * 0.9 * (1.0 - smoothstep(5.0, 25.0, size));
+  // farther off the lights are where they are from space; close by the streets of the real map have their own
+  float off_ = max(1.0 - max(known, built.x), smoothstep(5.0, 25.0, size));
+  if (late * off_ > 0.0) c += cityLights(p.xz, size) * late * off_ * (1.0 - step(p.y, uSea));
+  if (lamp > 0.0 && late > 0.0) c += lampLight(p.xz, col, size) * lamp * late * (1.0 - smoothstep(5.0, 25.0, size));
   #endif
   if (uLava > 0.0) {
     float r = texture(uNoise, vec3(p.xz / 44.0, 0.17)).g;

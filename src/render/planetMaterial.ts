@@ -877,7 +877,7 @@ void main() {
       float lanes = fineAt(o, 130.0, px, fine1).w, streets = fineAt(o, 410.0, px, fine2).w;
       grainy = lanes;
       float net = pow(1.0 - min(1.0, 1.6 * abs(fine1)), 6.0) + 0.9 * pow(1.0 - min(1.0, 1.6 * abs(streets)), 5.0) * (0.5 + 0.5 * lanes) + 0.3 * sq(max(fine2, 0.0));
-      towns = mix(1.0, 0.03 + 0.5 * net * smoothstep(0.05, 0.5, town), low);
+      towns = mix(1.0, 0.05 + 0.85 * net * smoothstep(0.05, 0.5, town), low);
     }
     emis += vec3(1.0, 0.72, 0.4) * town * (0.25 + town) * (4.5 + 3.5 * grainy) * late * towns * mix(0.3, 1.0, smoothstep(0.02, 0.5, length(cameraPosition - vPosW) / vSize));
   }

@@ -55,6 +55,16 @@ describe('AdaptiveQuality', () => {
     run(q, 60, 600);
     expect(q.level).toBe(0);
   });
+  it('does not stay blurry after a city, also when a window now and then is a little slower', () => {
+    const q = new AdaptiveQuality();
+    run(q, 15, 20);
+    expect(q.level).toBe(LAST);
+    for (let i = 0; i < 8; i++) {
+      run(q, 59, 5);
+      run(q, 56.5, 1.2);
+    }
+    expect(q.level).toBeLessThanOrEqual(2);
+  });
   it('ignores single stops, such as a shader being made ready, and hidden tabs', () => {
     const q = new AdaptiveQuality();
     run(q, 57, 10);

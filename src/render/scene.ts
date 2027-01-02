@@ -642,7 +642,7 @@ export class App {
     const t = performance.now();
     this.paint(dt);
     this.work += (performance.now() - t - this.work) * 0.1;
-    this.load = `${this.work.toFixed(0)} ms, ${(info.render.triangles / 1e6).toFixed(1)}M triangles in ${info.render.calls}`;
+    this.load = `${this.work.toFixed(0)} ms, ${(info.render.triangles / 1e6).toFixed(1)}M triangles, ${info.render.calls} draws`;
   };
   /** What a picture takes: time on the processor, and what the graphics card gets. Shown beside the frames per second. */
   load = '';

@@ -95,6 +95,29 @@ vec3 lampLight(vec2 p, vec3 col, float size) {
   vec3 kind = mix(vec3(1.0, 0.66, 0.32), vec3(1.0, 0.86, 0.66), step(0.62, own2(floor(p / 700.0))));
   return kind * (min(col, vec3(0.5)) * 1.1 + 0.05) * pools * glitter * mix(2.3, 5.2, smoothstep(6.0, 40.0, size));
 }
+uniform sampler2D uLights; // blue: how light it is there at night, as satellites saw it
+// the same lights of towns that you see from space: thousands of single ones, close together where it is bright
+vec3 cityLights(vec2 p, float size) {
+  vec2 w = p + (vec2(texture(uNoise, vec3(p / 17000.0, 0.31)).r, texture(uNoise, vec3(p / 17000.0, 0.83)).r) - 0.5) * 9000.0;
+  vec2 full = vec2(textureSize(uLights, 0)), at = vec2(earthUv(w).x, 1.0 - earthUv(w).y) * full - 0.5, f = fract(at);
+  f = f * f * (3.0 - 2.0 * f);
+  float town = textureLod(uLights, (floor(at) + 0.5 + f) / full, 0.0).b;
+  town = max(town - 0.012, 0.0);
+  if (town <= 0.0) return vec3(0.0);
+  // districts and villages, with dark land between them
+  float patch_ = smoothstep(0.62 - 0.5 * sqrt(town), 0.86 - 0.3 * sqrt(town), 0.6 * texture(uNoise, vec3(p / 5200.0, 0.47)).r + 0.4 * texture(uNoise, vec3(p / 1500.0, 0.12)).r + 0.12);
+  float octave = log2(max(size * 2.6, 45.0)), lod = floor(octave), k = octave - lod;
+  float points = 0.0;
+  for (int i = 0; i < 2; i++) {
+    float cell = exp2(lod + float(i));
+    vec2 g = p / cell, id = floor(g);
+    vec2 off = fract(g) - 0.5 - 0.5 * (vec2(own2(mod(id, 977.0)), own2(mod(id, 977.0) + 7.3)) - 0.5);
+    float here = own2(mod(id, 991.0) + 3.7);
+    points += (i == 0 ? 1.0 - k : k) * step(1.0 - 0.75 * sqrt(town), here) * exp(-dot(off, off) * 26.0) * (0.25 + 2.8 * pow(own2(mod(id, 983.0) + 1.9), 4.0));
+  }
+  vec3 kind = mix(vec3(1.0, 0.64, 0.3), vec3(1.0, 0.84, 0.6), own2(floor(p / 900.0)));
+  return kind * (0.25 + town) * patch_ * (town * 0.3 + points * 3.6);
+}
 // fields: a patchwork that lies another way in every district. rgb: what to multiply with, a: how much of an edge
 vec4 fields(vec2 p, float size) {
   vec2 w = p + (vec2(texture(uNoise, vec3(p / 4300.0, 0.4)).r, texture(uNoise, vec3(p / 4300.0, 0.9)).r) - 0.5) * 900.0;

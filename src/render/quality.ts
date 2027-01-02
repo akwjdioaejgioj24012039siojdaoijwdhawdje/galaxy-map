@@ -40,7 +40,7 @@ const MIN_FPS = [56, 56, 56, 48, 36, 0];
 /** Slower than this for one window: two levels down at once. */
 const HEAVY_FPS = 26;
 /** As fast as this for five windows: one level up. */
-const SMOOTH_FPS = 58;
+const SMOOTH_FPS = 57;
 const WINDOW_S = 1;
 /** Longer gaps mean a hidden tab, not slow drawing. */
 const MAX_GAP_S = 2;
@@ -48,6 +48,9 @@ const MAX_GAP_S = 2;
 const WARMUP_S = 3;
 const PAUSE_S = 1;
 const PATIENCE = 20;
+/** Blurry levels are left sooner: from this one on, this many smooth windows are enough at first. */
+const BLURRY = 3;
+const SOON = 6;
 /** A picture that took this many times as long as most of them was a stop, such as a shader being made ready: it doesn't count. */
 const STOP = 5;
 /** Two levels down should give at least this much more speed. If not, the drawing isn't what holds it back (a 50 Hz
@@ -144,7 +147,8 @@ export class AdaptiveQuality {
     const last = QUALITY_LEVELS.length - 1;
     this.slowWindows = fps < MIN_FPS[0] ? this.slowWindows + 1 : 0;
     this.fastWindows = fps >= SMOOTH_FPS ? this.fastWindows + 1 : 0;
-    this.calm = fps >= SMOOTH_FPS ? this.calm + 1 : 0;
+    // one slower window among smooth ones doesn't start the count anew
+    this.calm = fps >= SMOOTH_FPS ? this.calm + 1 : fps >= MIN_FPS[3] ? Math.max(0, this.calm - 2) : 0;
     const heavy = fps < HEAVY_FPS;
     if (heavy && this.level < last) {
       if (this.trying) this.patience *= 2;
@@ -164,7 +168,7 @@ export class AdaptiveQuality {
       this.from = null;
       if (this.level <= this.best) {
         if (this.calm >= this.patience * 2) this.trying = false; // it holds
-        if (this.calm < this.patience || this.best <= this.top) return false;
+        if (this.calm < (this.level >= BLURRY ? (SOON * this.patience) / PATIENCE : this.patience) || this.best <= this.top) return false;
         this.best--;
         this.trying = true;
       }
