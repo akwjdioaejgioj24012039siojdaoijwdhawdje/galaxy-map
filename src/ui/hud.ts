@@ -57,7 +57,7 @@ export function cardName(raw: string): string {
 
 const CORNER = 'map-speed';
 /** On-screen FPS counter driven by its own animation-frame loop, with the size of the picture that is drawn and what draws it. */
-export function startFpsCounter(el: HTMLElement, canvas: HTMLCanvasElement, card = ''): void {
+export function startFpsCounter(el: HTMLElement, canvas: HTMLCanvasElement, card = '', load = (): string => ''): void {
   const meter = new FpsMeter();
   const corner = document.getElementById('speed') as HTMLElement;
   const box = document.getElementById('speed-on') as HTMLInputElement;
@@ -80,7 +80,7 @@ export function startFpsCounter(el: HTMLElement, canvas: HTMLCanvasElement, card
     if (fps !== null) {
       const text = `${fps < 10 ? fps.toFixed(1) : Math.round(fps)} fps at ${canvas.width} × ${canvas.height}`;
       el.textContent = card ? `${text}, ${card}` : text;
-      corner.textContent = text;
+      corner.textContent = load() ? `${text} · ${load()}` : text;
     }
     requestAnimationFrame(loop);
   };

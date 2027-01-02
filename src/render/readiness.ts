@@ -1,4 +1,4 @@
-import { WebGLRenderTarget, type BufferAttribute, type Camera, type Material, type Mesh, type Object3D, type Scene, type WebGLProgram, type WebGLRenderer } from 'three';
+import { HalfFloatType, WebGLRenderTarget, type BufferAttribute, type Camera, type Material, type Mesh, type Object3D, type Scene, type WebGLProgram, type WebGLRenderer } from 'three';
 
 /** Getting things onto the graphics card before they are needed, a little in each frame. */
 
@@ -43,7 +43,7 @@ export function nextStep(all: readonly { bytes: number; fresh: unknown }[], i: n
 export async function drawAhead(r: WebGLRenderer, scene: Scene, camera: Camera, go: () => boolean = () => true, tell?: (share: number) => void): Promise<void> {
   const all: Object3D[] = [];
   scene.traverseVisible((o) => void (((o as Mesh).isMesh || (o as unknown as { isPoints?: boolean }).isPoints || (o as unknown as { isLine?: boolean }).isLine) && all.push(o)));
-  const tiny = new WebGLRenderTarget(4, 4);
+  const tiny = new WebGLRenderTarget(4, 4, { type: HalfFloatType });
   const shown = all.map((m) => m.frustumCulled);
   const sent = new Set<unknown>();
   const program = (o: Object3D): WebGLProgram | undefined => {
@@ -87,5 +87,19 @@ export async function drawAhead(r: WebGLRenderer, scene: Scene, camera: Camera, 
   } finally {
     holdPrograms(r, scene);
     tiny.dispose();
+  }
+}
+
+let small: WebGLRenderTarget | null = null;
+/** Build the shaders of a scene for where it is really drawn: into the picture that gets its finishing touches. For the canvas itself three makes others,
+ *  and then the right ones are built again in the middle of the flight. */
+export function compileAhead(r: WebGLRenderer, scene: Scene, camera: Camera): Promise<unknown> {
+  small ??= new WebGLRenderTarget(1, 1, { type: HalfFloatType });
+  const into = r.getRenderTarget();
+  r.setRenderTarget(small);
+  try {
+    return r.compileAsync(scene, camera); // what it needs to know about the target is read right away
+  } finally {
+    r.setRenderTarget(into);
   }
 }

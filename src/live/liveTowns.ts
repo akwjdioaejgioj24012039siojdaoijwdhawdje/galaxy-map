@@ -19,6 +19,8 @@ interface Put {
   parts: (Part | null)[];
   /** next chunk to be made */
   next: number;
+  /** what is still to be done once all of them stand: 2 who stands where, 1 trees, 0 nothing */
+  left: number;
   /** middle, m, and how much its metres are stretched here */
   x: number;
   z: number;
@@ -71,10 +73,11 @@ export class LiveTowns {
 
   /** Everything that is here stands. */
   get settled(): boolean {
-    return this.puts.size > 0 && [...this.puts.values()].every((p) => p.next >= p.parts.length);
+    return this.puts.size > 0 && [...this.puts.values()].every((p) => p.next >= p.parts.length && p.left <= 0);
   }
   /** Once a frame. */
   update(x: number, z: number, up: number, share: number): void {
+    this.grow();
     const { map } = this;
     const low = up < 2600;
     this.group.visible = low;
@@ -94,7 +97,8 @@ export class LiveTowns {
       this.raise(todo[0], x, z);
       if (todo[0].next >= todo[0].parts.length) todo.shift();
     }
-    const detail = up > 420 ? 0 : RICH * (0.55 + 0.45 * share);
+    // a slower machine gets them only right round you, or not at all
+    const detail = up > 420 || share < 0.08 ? -Infinity : RICH * (0.55 + 0.45 * share) - 380 * (1 - Math.min(1, share / 0.45));
     for (const [key, p] of this.puts) {
       const { size } = p.tile.reply;
       const out = Math.hypot(Math.max(0, Math.abs(p.x - x) - size / 2), Math.max(0, Math.abs(p.z - z) - size / 2));
@@ -153,7 +157,31 @@ export class LiveTowns {
     const { x, z } = this.middle(t);
     const k = ((ROUND / s) * p.k) / t.reply.size;
     const group = new Group();
-    return { tile: t, group, parts: t.reply.chunks.map(() => null), next: 0, x, z, k, boxes: t.reply.boxes.slice(), bins: new Map(), grove: new Map(), far: [] };
+    return { tile: t, group, parts: t.reply.chunks.map(() => null), next: 0, left: 2, x, z, k, boxes: t.reply.boxes.slice(), bins: new Map(), grove: new Map(), far: [] };
+  }
+
+  /** Once all its houses stand: one piece of the rest in each picture, or the flight would stop for a moment. */
+  private grow(): void {
+    for (const p of this.puts.values()) {
+      if (p.next < p.parts.length || p.left <= 0) continue;
+      if (--p.left) this.sort(p);
+      else if (p.tile.reply.trees.length) this.plant(p);
+      return;
+    }
+  }
+  /** For shadows houses need only their walls and roofs. Gives a way back. */
+  bare(): () => void {
+    const rich: Mesh[] = [];
+    for (const p of this.puts.values())
+      for (const part of p.parts)
+        for (const m of part?.meshes ?? []) {
+          if (!m.visible || m.userData.own || !m.userData.rich || m.geometry !== m.userData.rich) continue;
+          m.geometry = m.userData.plain as BufferGeometry;
+          rich.push(m);
+        }
+    return () => {
+      for (const m of rich) m.geometry = m.userData.rich as BufferGeometry;
+    };
   }
 
   /** Puts up the next part of a tile. */
@@ -177,11 +205,7 @@ export class LiveTowns {
       [sx, sz] = [sx + c.x / meshes.length, sz + c.z / meshes.length];
     }
     p.parts[p.next++] = { meshes, x: meshes.length ? sx : p.x, z: meshes.length ? sz : p.z };
-    if (p.next === p.parts.length) {
-      this.sort(p);
-      if (p.tile.reply.trees.length) this.plant(p);
-      this.version++;
-    }
+    if (p.next === p.parts.length) this.version++;
   }
 
   private kit(p: Put, c: Chunk['kits'][number], wide: boolean): Mesh | null {

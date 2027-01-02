@@ -64,7 +64,7 @@ const trueAu = (drawn: number): number => (10 ** (Math.max(0, drawn - 2) / 6) - 
 const TURN_S = 0.65;
 const JUMP_S = 2.3;
 /** how many worlds get a sign */
-const SIGNS = 14;
+const SIGNS = 1;
 export const roughKm = (km: number): string => `${number(km < 1000 ? Math.max(1, km) : Number(km.toPrecision(3)))} km`;
 
 interface Met { i: number; model: CraftModel; own: boolean; size: number; grown: boolean; obj: CraftObject; scene: Scene; at: Vector3; km: number; age: number; up: Quaternion; /** how far off it goes by, m */ pass: number }
@@ -1115,11 +1115,9 @@ export class StarFlight {
     const { left, bottom } = this.room;
     const high = innerWidth <= 720 ? 54 : 6;
     const near = this.near;
-    const family = near && this.gap < 12 ? `${near.key.split('/')[0]}/` : '-';
-    const list = this.met || this.jump ? [] : this.host.worlds()
-      .filter((q) => (q.kind === 'planet' || (q.kind === 'moon' && q.key.startsWith(family)) || q.key === this.home) && !(q === near && this.gap < 0.8))
-      .map((q) => ({ q, far: this.pos.distanceTo(q.at) }))
-      .sort((a, b) => Number(b.q.key === this.home) - Number(a.q.key === this.home) || a.far - b.far).slice(0, SIGNS);
+    // only the world you point at says its name; the one right beside you is on the card
+    const aim = this.met || this.jump ? null : this.lock;
+    const list = aim && !(aim === near && this.gap < 0.8) ? [{ q: aim, far: this.pos.distanceTo(aim.at) }] : [];
     const taken: [number, number, number, number][] = [this.room.slip, ...this.room.hands];
     const v = new Vector3();
     const half = Math.tan((this.lens.fov * Math.PI) / 360);

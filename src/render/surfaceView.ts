@@ -77,7 +77,7 @@ import { HeightField, LEVELS, TileField } from './terrain';
 import { EarthField, earthTerrain } from './earthField';
 import { GlobeField, globeTerrain } from './globeField';
 import { FAR_TOWNS, live, onlyLive, type LiveMap } from '../live/liveMap';
-import { holdPrograms, breath, drawAhead } from './readiness';
+import { breath, compileAhead, drawAhead, holdPrograms } from './readiness';
 import { LiveTowns } from '../live/liveTowns';
 import { lookOf } from '../live/lands';
 import { bearing, distance, type EarthMap, type Geo, placesNear, type Patch } from '../data/earth';
@@ -867,7 +867,7 @@ export class SurfaceView {
 
   /** Get shaders ready without stalling the picture on screen. */
   async compile(): Promise<void> {
-    await Promise.all([this.renderer.compileAsync(this.scene, this.camera), this.renderer.compileAsync(this.sky, this.skyCamera)]).catch(() => {});
+    await Promise.all([compileAhead(this.renderer, this.scene, this.camera), compileAhead(this.renderer, this.sky, this.skyCamera)]).catch(() => {});
   }
 
   /** Send all of it to the graphics card before it is needed, a little in each frame: all at once, that is a standstill. */
@@ -1126,7 +1126,7 @@ export class SurfaceView {
       if (this.plants?.update(this.pos.x, this.pos.z)) this.shadowKey = '';
     }
     // the ship's own shadow moves with it; slower machines draw it every third time
-    if (this.aboard && up < 70 && ++this.turns % (this.share > 0.8 ? 2 : 4) === 0) this.shadowKey = '';
+    if (this.aboard && up < 70 && ++this.turns % (this.share > 0.8 ? 2 : 4) === 0 && performance.now() - this.shadowAt > (this.share > 0.3 ? 60 : 160)) this.shadowKey = '';
     this.breathe(clock, eye.y);
     u.uWave.value = this.calmWave * (1 + 1.1 * (this.weather?.strength ?? 0));
     const inside = this.aboard && this.seated && !free && this.glide < 0.45;
@@ -1789,6 +1789,7 @@ export class SurfaceView {
       (u.uBare.value as Vector3).set(...(next ? earth.patch.local(next) : ([0, 0] as [number, number])), next ? (next.id === 'giza' ? 1100 : 130) : 0);
     }
     const o = this.over;
+    live.slices = this.share > 0.45 ? 4 : 16;
     live.update({ ...at, up, speed: o?.speed ?? 0, heading: o?.heading ?? 0 }, this.land, this.share > 0.45 ? 2048 : 1024);
     this.read();
     u.uLive.value = live.picture(this.renderer);
@@ -2735,7 +2736,9 @@ export class SurfaceView {
     const into = r.getRenderTarget();
     r.setRenderTarget(this.shadow);
     r.clear();
+    const back = this.liveTowns?.bare();
     r.render(this.scene, c);
+    back?.();
     r.setRenderTarget(into);
     this.scene.overrideMaterial = null;
     everyone(false);

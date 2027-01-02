@@ -1,4 +1,5 @@
 import { AdditiveBlending, BufferAttribute, BufferGeometry, CustomBlending, DynamicDrawUsage, Euler, Group, InstancedBufferAttribute, InstancedMesh, Matrix4, Mesh, OneFactor, OneMinusSrcAlphaFactor, Points, Quaternion, Vector3, type IUniform, type PerspectiveCamera, type ShaderMaterial } from 'three';
+import { coarse } from './coarse';
 import type { Patch } from '../data/earth';
 import { airborne, flightName, flightWay, geoOf, heightAt, minuteOf, pointAt, WIDE, wayDone, type Flights } from '../data/planes';
 import { el } from '../ui/plain';
@@ -143,8 +144,8 @@ export class Traffic {
 
   constructor(private readonly data: Flights, private readonly land: Below, u: Record<string, IUniform>, mat: (v: string, f: string, extra?: object) => ShaderMaterial, private readonly host: HTMLElement, public ms: number, private readonly onPick: (flight: number) => void) {
     const skin = mat(PLANE_V, PLANE_F);
-    shapes ??= SHAPES.map(airliner);
-    this.tails = SHAPES.map(() => new InstancedBufferAttribute(new Float32Array(MOST * 4), 4).setUsage(DynamicDrawUsage));
+    shapes ??= ((fine) => [...fine, ...fine.map((g, k) => coarse(g, SHAPES[k].r * 0.8))])(SHAPES.map(airliner)); // near ones, then far ones
+    this.tails = shapes.map(() => new InstancedBufferAttribute(new Float32Array(MOST * 4), 4).setUsage(DynamicDrawUsage));
     this.bodies = shapes.map((g, k) => {
       const own = new BufferGeometry();
       own.copy(g);
@@ -288,7 +289,7 @@ export class Traffic {
     const { data, planes } = this;
     const eye = camera.position;
     this.pixels.value = pixels;
-    const counts = [0, 0, 0];
+    const counts = [0, 0, 0, 0, 0, 0];
     const [tp, td, ta] = ['position', 'aDir', 'aTrail'].map((n) => this.trail.geometry.attributes[n] as BufferAttribute);
     const [lp, lc] = ['position', 'aLamp'].map((n) => this.lamps.geometry.attributes[n] as BufferAttribute);
     const tell: { p: Plane; x: number; y: number }[] = [];
@@ -301,13 +302,15 @@ export class Traffic {
       const gone = airborne(data, i, minuteOf(this.ms)) < 0;
       if (gone || p.far > FAR) continue;
       // far off they are drawn larger than life, so that there is something to see
-      const big = Math.max(1, Math.min(9, (p.far * 9) / (pixels * shape.long)));
+      const small = (p.far * 9) / (pixels * shape.long);
+      const big = Math.max(1, Math.min(9, small));
       this.q.setFromEuler(this.e.set(p.pitch, p.yaw, 0));
-      const k = counts[s]++;
+      const body = s + (small > 0.22 ? SHAPES.length : 0);
+      const k = counts[body]++;
       this.m.compose(p.at, this.q, this.v.copy(this.one).multiplyScalar(big));
-      this.bodies[s].setMatrixAt(k, this.m);
+      this.bodies[body].setMatrixAt(k, this.m);
       const c = colourOf(data.airlines[data.airline[i]].icao);
-      this.tails[s].setXYZW(k, c[0], c[1], c[2], (data.airline[i] * 0.618) % 1);
+      this.tails[body].setXYZW(k, c[0], c[1], c[2], (data.airline[i] * 0.618) % 1);
       lightsOf(shape).forEach((l, n) => {
         this.v.set(...l).applyMatrix4(this.m);
         lp.setXYZ(lamps, this.v.x, this.v.y, this.v.z);

@@ -70,7 +70,7 @@ import { loadGlobe } from '../data/globe';
 import { GLOBES, type GlobeName } from '../live/globes';
 import { liveGlobe } from '../live/liveMap';
 import { earthMap, loadEarth, Patch, type Geo } from '../data/earth';
-import { drawAhead } from './readiness';
+import { compileAhead, drawAhead } from './readiness';
 import { live } from '../live/liveMap';
 import { EarthFlight } from './earthFlight';
 import { GO_AWAY, isBarred } from '../gen/hidden';
@@ -1650,7 +1650,7 @@ export class SystemView {
 
   /** Get shaders ready without stalling the picture that is on screen. */
   private async compile(scene: Scene): Promise<void> {
-    await Promise.race([this.host.renderer.compileAsync(scene, this.camera), sleep(5000)]).catch(() => {});
+    await Promise.race([compileAhead(this.host.renderer, scene, this.camera), sleep(5000)]).catch(() => {});
   }
 
   private async loadMaps(names: readonly string[]): Promise<void> {

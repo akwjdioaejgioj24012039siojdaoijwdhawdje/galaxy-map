@@ -246,6 +246,9 @@ export class LiveMap {
       }
   }
 
+  /** in how many pieces a picture goes to the graphics card: more on a slow machine */
+  slices = 4;
+
   /** The pictures of the ground, for the shaders. Sends a new one to the graphics card in strips, one in each frame. */
   picture(renderer: WebGLRenderer): DataArrayTexture {
     const { px } = this;
@@ -260,7 +263,7 @@ export class LiveMap {
     }
     const job = (this.upload ??= ((w) => (w ? { ...w, row: 0 } : null))(this.waiting.shift()));
     if (job) {
-      const rows = px / 4;
+      const rows = px / this.slices;
       const strip = new DataTexture(job.pixels.subarray(job.row * px * this.deep, (job.row + rows) * px * this.deep) as Uint8Array<ArrayBuffer>, px, rows, this.deep === 1 ? RedFormat : RGBAFormat);
       strip.unpackAlignment = 1;
       const last = job.row + rows >= px;

@@ -67,7 +67,7 @@ app.onCounts = (c) => {
   legendGen.textContent = t.generated;
 };
 const glCard = app.renderer.getContext();
-startFpsCounter(document.getElementById('fps') as HTMLElement, app.renderer.domElement, cardName(String(glCard.getParameter(glCard.getExtension('WEBGL_debug_renderer_info')?.UNMASKED_RENDERER_WEBGL ?? glCard.RENDERER))));
+startFpsCounter(document.getElementById('fps') as HTMLElement, app.renderer.domElement, cardName(String(glCard.getParameter(glCard.getExtension('WEBGL_debug_renderer_info')?.UNMASKED_RENDERER_WEBGL ?? glCard.RENDERER))), () => app.load);
 // the error itself is shown in the HUD status line by App
 app.ready.catch(() => {});
 

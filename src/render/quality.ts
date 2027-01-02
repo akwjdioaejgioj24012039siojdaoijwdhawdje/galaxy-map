@@ -110,6 +110,8 @@ export class AdaptiveQuality {
     this.best = top;
     this.level = Math.max(top, (what && known(what)) || START_LEVEL);
     if (what && known(what) === 0) this.level = Math.max(top, 1);
+    // a bad moment the last time, such as a city coming in, is no reason to start blurry
+    this.level = Math.min(this.level, Math.max(top, 3));
   }
 
   get current(): QualityLevel {

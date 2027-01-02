@@ -626,10 +626,29 @@ export class App {
       this.resize();
     }
     if (walking) this.local!.surface.growth = this.speed.current.growth;
+    const { info } = this.renderer;
+    info.autoReset = false;
+    info.reset();
+    const t = performance.now();
     this.paint(dt);
+    this.work += (performance.now() - t - this.work) * 0.1;
+    this.load = `${this.work.toFixed(0)} ms, ${(info.render.triangles / 1e6).toFixed(1)}M triangles in ${info.render.calls}`;
   };
+  /** What a picture takes: time on the processor, and what the graphics card gets. Shown beside the frames per second. */
+  load = '';
+  private work = 0;
+
+  /** how many of the built shaders are held on to */
+  private held = 0;
+  /** A shader that was built once stays. three throws it away with the last thing that is painted with it, and then the next city has to build it
+   *  again in mid-flight: on Windows that stops everything, each time. */
+  private holdShaders(): void {
+    const all = this.renderer.info.programs as unknown as { usedTimes: number }[] | null;
+    if (all) for (; this.held < all.length; this.held++) all[this.held].usedTimes++;
+  }
 
   private paint(dt: number): void {
+    this.holdShaders();
     if (this.local?.active) {
       this.local.frame(dt);
       return;
